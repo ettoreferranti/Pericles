@@ -88,6 +88,7 @@ ALLOWED_NUMBERS: dict[tuple[str, str, float], str] = {
     ("mapgen.py", "_smooth", 2.0): "smoothstep 3t^2 - 2t^3",
     ("mapgen.py", "value_noise", 2): "the lattice needs one padding cell on each side",
     ("mapgen.py", "generate_map", 6): "decimal places kept when serialising elevation",
+    ("exchange.py", "<module>", 6): "decimal places kept when recording implied exchange rates",
     ("buildings.py", "Ownership.__post_init__", 2): "shared ownership means at least two owners",
     ("engine.py", "Engine._cost_field", 2): "index of the field in the cache tuple",
     ("life.py", "<module>", 60): "MINUTES_PER_HOUR, a unit definition",

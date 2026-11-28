@@ -117,3 +117,57 @@ class ProposeCouple(Intent):
 class AcceptCouple(Intent):
     proposer: str
     kind: ClassVar[str] = "accept_couple"
+
+
+Bundle = tuple[tuple[str, int], ...]
+"""Sorted `(item, qty)` pairs, each with `qty >= 1`."""
+
+
+@dataclass(frozen=True)
+class Give(Intent):
+    target: str
+    items: Bundle
+    kind: ClassVar[str] = "give"
+
+
+@dataclass(frozen=True)
+class TradeOutcome:
+    """The initiator gives `gives` and gets `gets`."""
+
+    gives: Bundle
+    gets: Bundle
+
+
+@dataclass(frozen=True)
+class GiftOutcome:
+    giver: str
+    items: Bundle
+
+
+@dataclass(frozen=True)
+class PromiseOutcome:
+    promisor: str
+    give: Bundle
+    due_tick: int
+
+
+@dataclass(frozen=True)
+class TeachOutcome:
+    teacher: str
+    knowledge: str
+
+
+@dataclass(frozen=True)
+class CoupleOutcome:
+    pass
+
+
+Outcome = TradeOutcome | GiftOutcome | PromiseOutcome | TeachOutcome | CoupleOutcome
+
+
+@dataclass(frozen=True)
+class Converse(Intent):
+    partner: str
+    dialogue: str
+    outcomes: tuple[Outcome, ...]
+    kind: ClassVar[str] = "converse"

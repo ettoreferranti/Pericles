@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from functools import partial
 
-from pericles.core import construction, life, lifecycle, work
+from pericles.core import construction, exchange, life, lifecycle, work
 from pericles.core.config import EngineConfig
 from pericles.core.content.registry import Registry
 from pericles.core.context import Context
@@ -14,10 +14,12 @@ from pericles.core.geometry import Coord
 from pericles.core.intents import (
     AcceptCouple,
     Construct,
+    Converse,
     Craft,
     Deliver,
     Deposit,
     Eat,
+    Give,
     Intent,
     MoveTo,
     PlaceBuilding,
@@ -68,6 +70,8 @@ class Engine:
             SetHome: partial(lifecycle.set_home, self.context),
             ProposeCouple: partial(lifecycle.propose_couple, self.context),
             AcceptCouple: partial(lifecycle.accept_couple, self.context),
+            Give: partial(exchange.give, self.context),
+            Converse: partial(exchange.converse, self.context),
         }
         self._cache: tuple[TileMap, tuple[tuple[str, str, Coord], ...], TerrainCostField] | None = (
             None  # pragma: no mutate - cache sentinel; any non-matching value just forces a rebuild
