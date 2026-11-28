@@ -134,7 +134,7 @@ def test_first_tick_plans_on_idle_and_records_the_trigger(
     assert len(backend.calls) == 1
     made = dict(notes)["plan_made"]
     assert made["triggers"] == ["idle"] and made["model"] == "m" and made["template"] == "plan.v4"
-    assert made["steps"][0] == {"action": "gather", "target": "berries", "qty": 2}
+    assert made["steps"][0] == {"action": "gather", "target": "berries", "item": None, "qty": 2}
     assert backend.calls[0].seed == seed_for(7, "ada", 0)
 
 
@@ -686,8 +686,8 @@ def test_events_carry_their_full_payloads(registry: Registry, make_world: MakeWo
         "triggers": ["idle"],
         "goal": "food",
         "steps": [
-            {"action": "gather", "target": "berries", "qty": 2},
-            {"action": "eat", "target": None, "qty": None},
+            {"action": "gather", "target": "berries", "item": None, "qty": 2},
+            {"action": "eat", "target": None, "item": None, "qty": None},
         ],
         "reason": "hungry",
         "retries": 0,

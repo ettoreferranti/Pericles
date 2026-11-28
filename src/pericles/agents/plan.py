@@ -33,9 +33,8 @@ Action = Literal[
 ACTIONS: tuple[str, ...] = typing.get_args(Action)
 NO_TARGET = frozenset({"sleep", "rest", "go_home", "move_in"})
 OPTIONAL_TARGET = frozenset({"eat", "store"})
-UNLISTED = frozenset({"store"})
-# `give` writes its target as "<villager> <item>"; the catalog lists the villagers only.
-PAIRED = frozenset({"give"})  # accepts any item id in the packs; listing them all is noise
+UNLISTED = frozenset({"store"})  # accepts any item id in the packs; listing them all is noise
+HAS_ITEM = frozenset({"give"})  # takes a villager as target and an item in `item`
 USAGE = {
     "gather": "gather <item> [qty]: collect a raw item from the land",
     "eat": "eat [food]: eat food you carry, or fetch it from a store you may use",
@@ -59,6 +58,7 @@ class Step(BaseModel):
 
     action: Action
     target: str | None = None
+    item: str | None = None  # only for `give`: what to hand over
     qty: int | None = Field(default=None, ge=1)
 
 
@@ -78,6 +78,7 @@ class Catalog:
 
     targets: Mapping[str, tuple[str, ...]]
     unavailable: Mapping[str, str] = field(default_factory=dict)
+    items: tuple[str, ...] = ()  # every item id in the packs, for `give`
 
     def lines(self) -> list[str]:
         out = []
@@ -90,7 +91,7 @@ class Catalog:
                 continue
             line = f"- {USAGE[action]}"
             if valid and action not in UNLISTED:
-                line += f"; {'villagers' if action in PAIRED else 'targets'}: {', '.join(valid)}"
+                line += f"; targets: {', '.join(valid)}"
             out.append(line)
         return out
 
@@ -160,28 +161,11 @@ def catalog_for(view: View, villager: Villager) -> Catalog:
         unavailable["eat"] = (
             f"you are not hungry enough (eating works from {eat_at:.0f}, you are at {hunger:.0f})"
         )
-    return Catalog(targets, unavailable)
+    return Catalog(targets, unavailable, tuple(sorted(registry.items)))
 
 
 def _listing(valid: tuple[str, ...]) -> str:
     return ", ".join(valid) if valid else "none right now"
-
-
-def _paired_problem(
-    action: str, target: str, villagers: tuple[str, ...], items: tuple[str, ...]
-) -> str | None:
-    """What is wrong with a `"<villager> <item>"` target, or None."""
-    try:
-        villager, item = target.split()
-    except ValueError:
-        return (
-            f"{action} needs a villager and an item, like 'bram wood'; valid: {_listing(villagers)}"
-        )
-    if villager not in villagers:
-        return f"{villager!r} is not a valid target for {action}; valid: {_listing(villagers)}"
-    if item not in items:
-        return f"unknown item {item!r} for {action}"
-    return None
 
 
 def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
@@ -190,6 +174,8 @@ def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
         return f"steps: at most {max_steps} steps, got {len(plan.steps)}"
     for i, step in enumerate(plan.steps):
         where = f"steps[{i}].target"
+        if step.item is not None and step.action not in HAS_ITEM:
+            return f"steps[{i}].item: {step.action} takes no item (only give does)"
         if step.action in catalog.unavailable:
             reason = catalog.unavailable[step.action]
             return f"steps[{i}].action: {step.action} is not possible now: {reason}"
@@ -200,18 +186,13 @@ def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
             if step.action in OPTIONAL_TARGET:
                 continue
             return f"{where}: {step.action} needs a target; valid: {_listing(valid)}"
-        if step.action in PAIRED:
-            problem = _paired_problem(
-                step.action, step.target, valid, catalog.targets.get("store", ())
-            )
-            if problem is not None:
-                return f"{where}: {problem}"
-            continue
         if step.target not in valid:
             return (
                 f"{where}: {step.target!r} is not a valid target for {step.action}; "
                 f"valid: {_listing(valid)}"
             )
+        if step.action in HAS_ITEM and step.item not in catalog.items:
+            return f"steps[{i}].item: {step.action} needs an item id; got {step.item!r}"
     return None
 
 

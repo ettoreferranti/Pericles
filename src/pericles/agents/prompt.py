@@ -184,6 +184,7 @@ def _plan(situation: Situation) -> Section:
         for n, step in enumerate(plan.steps):
             mark = "✓" if n < situation.index else "→" if n == situation.index else " "
             target = f" {step.target}" if step.target else ""
+            target += f" {step.item}" if step.item else ""
             qty = f" x{step.qty}" if step.qty else ""
             lines.append(f"{mark} {n + 1}. {step.action}{target}{qty}")
     if situation.failure:
@@ -364,11 +365,11 @@ def _when(view: View, tick: int) -> str:
 
 def _promises(view: View, villager: Villager) -> Section:
     lines = []
-    for _, promise in sorted(view.state.promises.items()):
+    for promise in sorted(view.state.promises.values(), key=lambda p: (p.due_tick, p.id)):
         if villager.id not in (promise.promisor, promise.promisee):
             continue
         owed = _bundle(dict(promise.give))
-        due = f"by {_when(view, promise.due_tick)}; delivered {_bundle(promise.delivered)}"
+        due = f"due {_when(view, promise.due_tick)}; delivered {_bundle(promise.delivered)}"
         if promise.promisor == villager.id:
             lines.append(f"- you promised {_name(view, promise.promisee)} {owed} {due}")
         else:

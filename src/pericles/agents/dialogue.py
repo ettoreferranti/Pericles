@@ -222,6 +222,11 @@ def apply_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> None:
         talk.ended = ENDED_MAX_TURNS
 
 
+def _one_line(text: str) -> str:
+    """`text` with every whitespace run as one space, so a speaker cannot forge sections."""
+    return " ".join(text.split())
+
+
 def _carrying(villager: Villager) -> Section:
     totals = villager.inventory.totals()
     lines = tuple(f"- {qty} {item}" for item, qty in sorted(totals.items()) if qty > 0)
@@ -273,7 +278,7 @@ def dialogue_messages(
     frame = template.user.substitute(sections="", **numbers)
     fixed = len(system) + 1 + len(frame)
     teachable = tuple(f"- {ident}" for ident in sorted(speaker.knowledge))
-    said = tuple(f"- {_name(view, who)}: {t.say} [{t.intent}]" for who, t in talk.turns)
+    said = tuple(f"- {_name(view, who)}: {_one_line(t.say)} [{t.intent}]" for who, t in talk.turns)
     parts = [
         _you(view, speaker),
         _traits(view, speaker),
