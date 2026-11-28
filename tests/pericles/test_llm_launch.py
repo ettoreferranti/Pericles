@@ -316,7 +316,7 @@ def test_villagers_with_a_model_plan_through_the_gateway(tmp_path: Path) -> None
     assert made[0].data["triggers"] == ["idle"] and made[0].data["model"] == "m"
     assert {e.data["actor"] for e in made} == {"a", "b"}
     assert not [e for e in events if e.kind in ("plan_invalid", "mind_fallback")]
-    versions = {"plan": "plan.v3", "reflection": "reflect.v1"}
+    versions = {"plan": "plan.v4", "reflection": "reflect.v1"}
     assert rows and all(r.template == versions[r.kind] for r in rows)
     assert {r.kind for r in rows} == {"plan", "reflection"}
     assert [e.data["actor"] for e in events if e.kind == "reflected"] == ["a", "b"]
@@ -330,7 +330,7 @@ def test_template_version_is_in_meta_json(tmp_path: Path) -> None:
     session = start(load_experiment(experiment_file(tmp_path, GOOD)), out)
     session.close()
     meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
-    assert meta["templates"] == {"plan": "plan.v3", "reflect": "reflect.v1"}
+    assert meta["templates"] == {"plan": "plan.v4", "reflect": "reflect.v1"}
     assert meta["llm_mode"] == "wait"  # the gateway's run metadata stays
 
 
@@ -422,7 +422,7 @@ def test_runs_with_an_embedder_log_embed_calls_and_meta_lists_reflect(tmp_path: 
     embeds = [r for r in rows if r.kind == "embed"]
     assert embeds and all(r.valid and r.backend_model == "fake-embed" for r in embeds)
     meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
-    assert meta["templates"] == {"plan": "plan.v3", "reflect": "reflect.v1"}
+    assert meta["templates"] == {"plan": "plan.v4", "reflect": "reflect.v1"}
 
 
 @pytest.mark.req("REQ-NFR-001")

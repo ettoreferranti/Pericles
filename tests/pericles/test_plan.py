@@ -32,7 +32,7 @@ def view_of(registry: Registry, state: WorldState) -> View:
     return View(ctx, state, config, NodeIndex(state.nodes.values(), config.index_cell), {})
 
 
-def test_actions_are_the_twelve_village_jobs() -> None:
+def test_actions_are_the_twelve_village_jobs_then_talk_and_give() -> None:
     assert ACTIONS == (
         "gather",
         "eat",
@@ -46,6 +46,8 @@ def test_actions_are_the_twelve_village_jobs() -> None:
         "build",
         "craft",
         "research",
+        "talk",
+        "give",
     )
 
 

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pericles.agents import rules
 from pericles.agents.view import View
+from pericles.core.life import sleeping
 from pericles.core.state import Villager
 
 Action = Literal[
@@ -26,11 +27,15 @@ Action = Literal[
     "build",
     "craft",
     "research",
+    "talk",
+    "give",
 ]
 ACTIONS: tuple[str, ...] = typing.get_args(Action)
 NO_TARGET = frozenset({"sleep", "rest", "go_home", "move_in"})
 OPTIONAL_TARGET = frozenset({"eat", "store"})
-UNLISTED = frozenset({"store"})  # accepts any item id in the packs; listing them all is noise
+UNLISTED = frozenset({"store"})
+# `give` writes its target as "<villager> <item>"; the catalog lists the villagers only.
+PAIRED = frozenset({"give"})  # accepts any item id in the packs; listing them all is noise
 USAGE = {
     "gather": "gather <item> [qty]: collect a raw item from the land",
     "eat": "eat [food]: eat food you carry, or fetch it from a store you may use",
@@ -44,6 +49,8 @@ USAGE = {
     "build": "build <building>: start or continue a building; carry its materials to it",
     "craft": "craft <recipe> [qty]: make a recipe at its workplace, qty times",
     "research": "research <technology>: study a technology at its workplace",
+    "talk": "talk <villager>: walk up to them and talk",
+    "give": "give <villager> <item> [qty]: hand items over",
 }
 
 
@@ -83,7 +90,7 @@ class Catalog:
                 continue
             line = f"- {USAGE[action]}"
             if valid and action not in UNLISTED:
-                line += f"; targets: {', '.join(valid)}"
+                line += f"; {'villagers' if action in PAIRED else 'targets'}: {', '.join(valid)}"
             out.append(line)
         return out
 
@@ -116,6 +123,13 @@ def catalog_for(view: View, villager: Villager) -> Catalog:
                 and rules.compatible(view, villager, other)
             )
         )
+    in_sight = [
+        other
+        for _, other in sorted(state.villagers.items())
+        if other.id != villager.id and villager.pos.manhattan(other.pos) <= radius
+    ]
+    # LLM-minded means a model is set; the catalog cannot see which models have a planner.
+    talkable = tuple(o.id for o in in_sight if o.adult and o.model is not None and not sleeping(o))
     researchable = sorted(
         tech.id
         for tech in registry.technologies.values()
@@ -137,6 +151,8 @@ def catalog_for(view: View, villager: Villager) -> Catalog:
         "build": tuple(sorted(k for k in registry.buildings if ctx.available(state, villager, k))),
         "craft": tuple(sorted(r for r in registry.recipes if ctx.available(state, villager, r))),
         "research": tuple(researchable),
+        "talk": talkable,
+        "give": tuple(o.id for o in in_sight),
     }
     unavailable = {}
     hunger, eat_at = view.level(villager, "eat"), view.config.act_at["eat"]
@@ -149,6 +165,23 @@ def catalog_for(view: View, villager: Villager) -> Catalog:
 
 def _listing(valid: tuple[str, ...]) -> str:
     return ", ".join(valid) if valid else "none right now"
+
+
+def _paired_problem(
+    action: str, target: str, villagers: tuple[str, ...], items: tuple[str, ...]
+) -> str | None:
+    """What is wrong with a `"<villager> <item>"` target, or None."""
+    try:
+        villager, item = target.split()
+    except ValueError:
+        return (
+            f"{action} needs a villager and an item, like 'bram wood'; valid: {_listing(villagers)}"
+        )
+    if villager not in villagers:
+        return f"{villager!r} is not a valid target for {action}; valid: {_listing(villagers)}"
+    if item not in items:
+        return f"unknown item {item!r} for {action}"
+    return None
 
 
 def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
@@ -167,6 +200,13 @@ def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
             if step.action in OPTIONAL_TARGET:
                 continue
             return f"{where}: {step.action} needs a target; valid: {_listing(valid)}"
+        if step.action in PAIRED:
+            problem = _paired_problem(
+                step.action, step.target, valid, catalog.targets.get("store", ())
+            )
+            if problem is not None:
+                return f"{where}: {problem}"
+            continue
         if step.target not in valid:
             return (
                 f"{where}: {step.target!r} is not a valid target for {step.action}; "

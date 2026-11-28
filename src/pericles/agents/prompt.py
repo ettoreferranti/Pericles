@@ -24,6 +24,8 @@ PARTS = ("system", "user", "retry")
 ALWAYS = 99  # a rank: sections at this rank are never trimmed
 # Ranks, first trimmed to last (ADR-0019 §9).
 RECIPES, NEARBY, MEMORIES, OPINIONS, STORES, FAMILY, BELONGINGS = 1, 2, 3, 4, 5, 6, 7
+# The dialogue prompt's own ranks, first trimmed to last: teachables, memories (3), said lines.
+TEACHABLE, SAID = 1, 4
 # How a memory that was not witnessed is marked, by its source.
 MARKED = {"hearsay": " (heard)", "reflection": " (your thought)"}
 # What relieves a need, by its relief; eating works only from `act_at["eat"]` (the executor).
@@ -337,6 +339,43 @@ def _nearby(view: View, villager: Villager) -> Section:
     return Section("Nearby", tuple(f"- {text}" for _, text in sorted(entries)), NEARBY)
 
 
+def _name(view: View, vid: str) -> str:
+    other = view.state.villagers.get(vid)
+    return other.name if other is not None else vid
+
+
+def _watchers(view: View, villager: Villager) -> Section:
+    lines = tuple(f"- {other.name} ({other.id})" for other in view.watchers(villager))
+    return Section("Who could see you", lines, NEARBY)
+
+
+def _when(view: View, tick: int) -> str:
+    calendar = view.ctx.config.calendar
+    days = calendar.time_of(tick).day - calendar.time_of(view.state.tick).day
+    hour = calendar.time_of(tick).minute_of_day // MINUTES_PER_HOUR
+    if days < 0:
+        day = _days_ago(-days)
+    elif days == 0:
+        day = "today"
+    else:
+        day = "tomorrow" if days == 1 else f"in {days} days"
+    return f"{day}, hour {hour}"
+
+
+def _promises(view: View, villager: Villager) -> Section:
+    lines = []
+    for _, promise in sorted(view.state.promises.items()):
+        if villager.id not in (promise.promisor, promise.promisee):
+            continue
+        owed = _bundle(dict(promise.give))
+        due = f"by {_when(view, promise.due_tick)}; delivered {_bundle(promise.delivered)}"
+        if promise.promisor == villager.id:
+            lines.append(f"- you promised {_name(view, promise.promisee)} {owed} {due}")
+        else:
+            lines.append(f"- {_name(view, promise.promisor)} promised you {owed} {due}")
+    return Section("Your promises", tuple(lines), ALWAYS)
+
+
 def _stores(view: View, villager: Villager) -> Section:
     totals: dict[str, int] = {}
     for building in view.stores(villager):
@@ -375,6 +414,7 @@ def sections(
 ) -> list[Section]:
     remembered = situation.recall
     goals = _goals(remembered.goals)
+    promises = _promises(view, villager)
     return [
         _you(view, villager),
         _traits(view, villager),
@@ -386,6 +426,8 @@ def sections(
         _belongings(view, villager),
         _family(view, villager),
         _nearby(view, villager),
+        _watchers(view, villager),
+        *([promises] if promises.lines else []),  # never trimmed, but left out when there are none
         _stores(view, villager),
         _knowledge(view, villager, catalog),
         _actions(catalog),

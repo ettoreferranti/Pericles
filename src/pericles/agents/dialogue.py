@@ -11,6 +11,22 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from pericles.agents.prompt import (
+    ALWAYS,
+    SAID,
+    TEACHABLE,
+    Recall,
+    Section,
+    Template,
+    _bundle,
+    _memories,
+    _name,
+    _needs,
+    _traits,
+    _you,
+    fit,
+    render,
+)
 from pericles.agents.view import View
 from pericles.core.context import knows
 from pericles.core.intents import (
@@ -22,6 +38,8 @@ from pericles.core.intents import (
     TeachOutcome,
     TradeOutcome,
 )
+from pericles.core.state import Villager
+from pericles.llm.types import Message
 
 Intent = Literal[
     "offer",
@@ -79,7 +97,7 @@ class Talk:
     ended: str | None = None
 
 
-def _bundle(items: dict[str, int]) -> Bundle:
+def _pairs(items: dict[str, int]) -> Bundle:
     return tuple(sorted(items.items()))
 
 
@@ -153,14 +171,14 @@ def _agree(talk: Talk, proposer: str, turn: Turn, view: View) -> Outcome | None:
         assert terms.due_days is not None
         ticks_per_day = view.ctx.config.calendar.ticks_per_day
         due = view.state.tick + terms.due_days * ticks_per_day
-        return PromiseOutcome(proposer, _bundle(terms.give), due)
+        return PromiseOutcome(proposer, _pairs(terms.give), due)
     if terms.partner:
         return CoupleOutcome()
     if not terms.get:
-        return GiftOutcome(proposer, _bundle(terms.give))
+        return GiftOutcome(proposer, _pairs(terms.give))
     if proposer == talk.initiator:
-        return TradeOutcome(_bundle(terms.give), _bundle(terms.get))
-    return TradeOutcome(_bundle(terms.get), _bundle(terms.give))
+        return TradeOutcome(_pairs(terms.give), _pairs(terms.get))
+    return TradeOutcome(_pairs(terms.get), _pairs(terms.give))
 
 
 def apply_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> None:
@@ -202,3 +220,70 @@ def apply_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> None:
             talk.ended = ENDED_LEAVE
     if talk.ended is None and len(talk.turns) >= view.config.max_dialogue_turns:
         talk.ended = ENDED_MAX_TURNS
+
+
+def _carrying(villager: Villager) -> Section:
+    totals = villager.inventory.totals()
+    lines = tuple(f"- {qty} {item}" for item, qty in sorted(totals.items()) if qty > 0)
+    return Section("What you carry", lines or ("- nothing",), ALWAYS)
+
+
+def _partner(view: View, talk: Talk, speaker: Villager, recall: Recall) -> list[Section]:
+    other = _listener(talk, speaker.id)
+    title = f"You are talking with {_name(view, other)} ({other})"
+    opinion = next((op for vid, _, op in recall.opinions if vid == other), None)
+    lines = [f"Trust: {opinion.trust if opinion else 0.0:+.1f}"]
+    if opinion is not None and opinion.note:
+        lines.append(f"Note: {opinion.note}")
+    about = _memories(view, recall.memories, "What you remember of them")
+    return [Section(title, tuple(lines), ALWAYS), about]
+
+
+def _on_the_table(view: View, talk: Talk) -> Section:
+    if talk.open is None:
+        return Section("On the table", ("nothing",), ALWAYS)
+    proposer, turn = talk.open
+    who, terms = _name(view, proposer), turn.terms
+    if turn.intent == "teach":
+        words = f"{who} offers to teach {turn.about}"
+    elif turn.intent == "promise" and terms is not None:
+        words = f"{who} promises {_bundle(terms.give)} within {terms.due_days} days"
+    else:
+        parts = []
+        if terms is not None:
+            if terms.give:
+                parts.append(f"gives {_bundle(terms.give)}")
+            if terms.get:
+                parts.append(f"wants {_bundle(terms.get)}")
+            if terms.partner:
+                parts.append("to become partners")
+        words = f"{who} offers: {'; '.join(parts)}"
+    return Section("On the table", (words,), ALWAYS)
+
+
+def dialogue_messages(
+    view: View, speaker: Villager, talk: Talk, recall: Recall, template: Template
+) -> tuple[Message, Message]:
+    """The system and user messages for `speaker`'s next turn, within the prompt budget."""
+    config = view.config
+    other = _name(view, _listener(talk, speaker.id))
+    system = template.system.substitute(name=speaker.name, partner=other, max_say=MAX_SAY)
+    turn = len(talk.turns) + 1
+    numbers = {"turn": turn, "max_turns": config.max_dialogue_turns}
+    frame = template.user.substitute(sections="", **numbers)
+    fixed = len(system) + 1 + len(frame)
+    teachable = tuple(f"- {ident}" for ident in sorted(speaker.knowledge))
+    said = tuple(f"- {_name(view, who)}: {t.say} [{t.intent}]" for who, t in talk.turns)
+    parts = [
+        _you(view, speaker),
+        _traits(view, speaker),
+        _needs(view, speaker),
+        _carrying(speaker),
+        Section("What you could teach", teachable, TEACHABLE),
+        *_partner(view, talk, speaker, recall),
+        Section("Said so far", said, SAID, trim_front=True),
+        _on_the_table(view, talk),
+    ]
+    kept = fit(parts, config.prompt_budget_tokens, config.chars_per_token, fixed)
+    user = template.user.substitute(sections=render(kept), **numbers)
+    return Message("system", system), Message("user", user)

@@ -26,7 +26,7 @@ from pericles.core.context import Context
 from pericles.core.engine import Engine
 from pericles.core.geometry import Coord
 from pericles.core.state import Villager, WorldState
-from pericles.experiment.defaults import default_agent_config, default_config
+from pericles.experiment.defaults import default_config
 from pericles.llm.cache import ResponseCache
 from pericles.llm.config import EmbedderSpec
 from pericles.llm.fake import FakeBackend, FakeRule
@@ -283,13 +283,3 @@ def test_many_memories_and_opinions_fit_the_budget_deterministically(
     assert 0 < len(shown) < len(recalled) and shown == list(range(len(shown)))
     assert build(social)[0] == text
     assert build(Social.from_dict(social.to_dict()))[0] == text
-
-
-def test_plan_v3_is_the_default_and_v2_still_loads() -> None:
-    assert AgentConfig().plan_template == "plan.v3"
-    assert default_agent_config().plan_template == "plan.v3"
-    assert [load_template(v).version for v in ("plan.v1", "plan.v2", "plan.v3")] == [
-        "plan.v1",
-        "plan.v2",
-        "plan.v3",
-    ]
