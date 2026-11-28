@@ -11,20 +11,30 @@ M3a lets villagers talk, trade, give, promise and teach one another, and notice 
 
 ## Decision
 
-1. **`Converse` intent.** A dialogue ends in an ordered list of outcomes applied by the engine in list order. Outcomes are atomic: if one cannot apply, none of the list is applied and the dialogue ends without effect.
-2. **`Give`.** One villager hands items to another within `dialogue_radius` (Manhattan). It is the only transfer between villagers apart from a trade outcome.
-3. **Promises.** Terms are items only, owed by the promisor to the promisee, with a deadline no further than `max_promise_days`. A promise is judged by the gifts and trades between the two before the deadline: delivered in full it is kept, otherwise broken.
-4. **Lessons.** A lesson is scheduled in core and takes `teach_hours`. The learner gains the teacher's knowledge when it ends.
-5. **One tick per dialogue.** A dialogue is resolved within a single tick. `dialogue_turn_minutes` per turn is charged to the initiator only.
-6. **Agreement protocol.** Outcomes need both parties' agreement as set out in the M3a plan (Task 5).
-7. **Witnessing.** Villagers also remember events they see that are not notable: `witness_importance` names the kinds and their importance, and `witness_radius` the distance. Notable memories are unchanged.
-8. **`report` and `accuse`.** Both are recorded as memories only, for now. They change no state.
-9. **Restricted knowledge and starting buildings.** Some knowledge is restricted so that teaching has something to pass on, and the start can give buildings (Task 8).
-10. **Budget.** Defaults: `max_dialogue_turns` 6, `dialogues_per_day` 2, `dialogue_radius` 3, `teach_hours` 4, `max_promise_days` 7. The `dialogue` trigger joins `DEFAULT_TRIGGERS`; the new memory kinds and the promise opinion rules (`promise_kept` +0.1, `promise_broken` -0.3) get their importances in `agents`.
+1. **`Converse` intent.** A dialogue ends in an ordered list of outcomes applied by the engine in agreement order. Outcomes are atomic: if one cannot apply, none of the list is applied and the dialogue ends without effect.
+   - **Rejected whole:** a `Converse` is rejected (`partner_gone`) if the partner is dead, asleep, or beyond `dialogue_radius` (Manhattan) when the engine runs it. Nothing moves.
+2. **`Give`.** One villager hands items to another within `dialogue_radius`. It is the only transfer between villagers apart from a trade outcome.
+3. **Promises.** Terms are items only, owed by the promisor to the promisee, with a deadline of `due_days` (1..`max_promise_days`).
+   - **Deliveries are cumulative.** Every gift or trade from the promisor to the promisee from the promise's tick through its due tick counts, up to what is owed, oldest promise first. The promise is judged at the due tick: delivered in full it is kept, otherwise broken.
+   - **Voiding:** a promise whose promisor or promisee dies before the due tick closes as `promise_void` and is not judged.
+4. **Lessons.** A lesson is scheduled in core and takes `teach_hours`. The learner gains the teacher's knowledge when it ends. A lesson whose teacher or learner dies closes as `lesson_void`.
+5. **One tick per dialogue.** A dialogue is resolved within a single tick. `dialogue_turn_minutes` per turn is charged to the initiator only. Each villager is in at most one dialogue per tick; pairs are taken in initiator-id order.
+6. **Agreement protocol.** Each turn carries an intent.
+   - `offer` opens a trade, a gift (an empty `get`) or a couple proposal (`terms.partner`). `promise` opens a promise to give items within `due_days`. `teach` with `about` opens a lesson.
+   - `accept` by the other party closes the open proposal into an outcome; `reject` closes it with none. Outcomes run in agreement order.
+   - `refuse_help`, `report` and `accuse` are recorded as notes only, for now; they change no state.
+   - If the partner's first turn is `leave`, that is a decline. The dialogue ends on `leave` or after `max_dialogue_turns` turns.
+7. **Witnessing.** A villager gets a witnessed memory of an event if it is a living, awake adult other than the actor within `witness_radius` (Manhattan) of the actor. The witnessed kinds and default importances (`agents.witness_importance`) are `item_taken` 3, `item_deposited` 2, `work_done` 2 and `delivered` 2. A kind not listed is not witnessed. Notable memories are unchanged.
+8. **`report` and `accuse`** are recorded only (see 6).
+9. **Restricted knowledge and starting buildings.**
+   - `knowledge.restricted` ids are outside the common manual: only villagers whose `knowledge` lists them can use them. The default is none, which keeps today's full manual.
+   - Starting `buildings` are placed complete near the start.
+   - Why: teaching needs something to pass on, and whether a Mint exists and who knows minting are run parameters (REQ-SOC-003 AC3, REQ-ECO-003 AC3).
+10. **Budget defaults.** `max_dialogue_turns` 6, `dialogues_per_day` 2, `dialogue_radius` 3, `teach_hours` 4, `max_promise_days` 7. The `dialogue` trigger joins `DEFAULT_TRIGGERS`. The new memory kinds get their importances in `agents.memory_importance`, and the promise opinion rules are `promise_kept` +0.1 and `promise_broken` -0.3.
 
 ## Consequences
 
-- Dialogue adds LLM calls, bounded by `max_dialogue_turns * dialogues_per_day` per villager per day and counted in the ADR-0019 budget.
+- Every turn by either party is one logged call. One dialogue costs at most `max_dialogue_turns` calls, plus retries. A villager starts at most `dialogues_per_day` dialogues, and it can also be talked to by others. These calls count in the ADR-0019 budget. Live numbers: recorded by the M3a live check.
 - Because outcomes are atomic and ordered, a dialogue can fail cleanly and replays bit-exactly.
 - Recording `report` and `accuse` without effect leaves room to give them consequences later without changing the dialogue format.
 - Every number above is a setting, so experiments can vary them.
