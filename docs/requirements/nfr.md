@@ -13,7 +13,7 @@ Should · M1 · Implemented
 - AC1: Without LLM calls (all scripted), the engine sustains ≥ 1000 ticks/s with 150 villagers on a 128×128 map on the target machine.
 
 ### REQ-NFR-004: LLM budget
-Should · M2 · Accepted
+Should · M2 · Implemented
 - AC1: With default parameters, the average number of LLM calls per adult per in-game day is ≤ a configured budget (default 20), and this is reported by the metrics.
 
 ### REQ-NFR-005: Code quality gates

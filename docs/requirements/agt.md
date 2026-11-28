@@ -7,7 +7,7 @@ Must · M2 · Implemented
 - AC3: The trigger kind is recorded with each decision event.
 
 ### REQ-AGT-002: Prompt builder
-Must · M2 · Accepted
+Must · M2 · Implemented
 - AC1: The prompt contains identity and traits, needs, inventory and property, the critical state of family members when known, perception, known recipes and costs, retrieved memories (including hearsay), opinions of the villagers involved, and current goals and plan. The society sections (laws, sanctions, witnesses, board) are REQ-AGT-011.
 - AC2: Perception is limited to `perception_radius` plus the village store summary. No hidden state is leaked.
 - AC3: The prompt stays under a configured token budget (default 2000) by trimming lower-priority sections in a documented order.
@@ -31,13 +31,13 @@ Must · M2 · Implemented
 - AC3: Every invalid output, retry and fallback is logged with model and reason.
 
 ### REQ-AGT-006: Memory
-Must · M2 · Accepted
+Must · M2 · Implemented
 - AC1: Notable events involving or perceived by a villager are stored as memories with tick, text, importance and embedding.
 - AC2: Retrieval returns the top-K memories by a documented score combining recency, importance and relevance.
 - AC3: Memory retrieval works with a deterministic fake embedder in tests.
 
 ### REQ-AGT-007: Reflection
-Must · M2 · Accepted
+Must · M2 · Implemented
 - AC1: Once per in-game day (parameter), each adult performs a reflection call producing durable memories, opinion updates and goal revisions.
 - AC2: Reflection outputs are validated and applied atomically. Invalid reflection is skipped and logged.
 

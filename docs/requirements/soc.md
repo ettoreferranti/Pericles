@@ -60,7 +60,7 @@ Must · M3 · Accepted
 - AC3: An optional LLM-judge pass classifies possible violations of laws that have no predicate. Its results are logged in a separate stream and never affect the simulation.
 
 ### REQ-SOC-010: Opinions
-Must · M2 · Accepted
+Must · M2 · Implemented
 - AC1: Each adult keeps a trust score in [-1, 1] and a short note per known villager.
 - AC2: Opinions are updated by reflection outputs and by built-in event rules (e.g. promise broken → trust decrease).
 
