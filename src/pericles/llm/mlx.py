@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
 from pericles.llm.backend import BackendError, LLMSetupError
-from pericles.llm.types import BackendCall, Completion, Sampling
+from pericles.llm.types import BackendCall, Completion, Sampling, Vector
 
 
 class MLXRuntime(Protocol):
@@ -86,3 +86,6 @@ class MLXBackend:
                 raise
             except Exception as error:
                 raise BackendError(f"mlx: {error}") from None
+
+    def embed(self, model: str, texts: Sequence[str]) -> list[Vector]:
+        raise BackendError("mlx: embeddings are not supported")

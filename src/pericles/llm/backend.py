@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
-from pericles.llm.types import BackendCall, Completion
+from pericles.llm.types import BackendCall, Completion, Vector
 
 
 class BackendError(Exception):
@@ -28,3 +28,5 @@ class Backend(Protocol):
     def check(self, models: Sequence[str]) -> None: ...
 
     def complete(self, call: BackendCall) -> Completion: ...
+
+    def embed(self, model: str, texts: Sequence[str]) -> list[Vector]: ...

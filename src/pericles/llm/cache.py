@@ -36,6 +36,11 @@ def cache_key(model: str, call: BackendCall) -> str:
     return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
 
 
+def embed_key(model: str, text: str) -> str:
+    """SHA-256 of the embedding model ("<backend kind>:<name>") and the text."""
+    return hashlib.sha256(f"embed\0{model}\0{text}".encode()).hexdigest()
+
+
 class ResponseCache:
     def __init__(self, path: Path | None, mode: str) -> None:
         if mode not in CACHE_MODES:

@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from pericles.llm.backend import BackendError, LLMSetupError
-from pericles.llm.types import BackendCall, Completion
+from pericles.llm.types import BackendCall, Completion, Vector
 
 Transport = Callable[[str, str, dict[str, Any] | None, float], dict[str, Any]]
 DETAIL = 200
@@ -119,3 +119,19 @@ class OllamaBackend:
         if isinstance(value, bool) or not isinstance(value, int):
             raise BackendError(f"{self.describe()}: unexpected reply {str(payload)[:DETAIL]}")
         return value
+
+    def embed(self, model: str, texts: Sequence[str]) -> list[Vector]:
+        body = {"model": model, "input": list(texts)}
+        payload = self._transport("POST", f"{self.url}/api/embed", body, self.timeout_s)
+        rows = payload.get("embeddings")
+        if (
+            not isinstance(rows, list)
+            or len(rows) != len(texts)
+            or not all(
+                isinstance(row, list)
+                and all(isinstance(x, int | float) and not isinstance(x, bool) for x in row)
+                for row in rows
+            )
+        ):
+            raise BackendError(f"{self.describe()}: unexpected reply {str(payload)[:DETAIL]}")
+        return [tuple(float(x) for x in row) for row in rows]
