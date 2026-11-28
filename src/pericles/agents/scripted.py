@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 from pericles.agents import rules
 from pericles.agents.config import AgentConfig
@@ -13,6 +14,9 @@ from pericles.agents.social import Social
 from pericles.agents.view import Decision, View
 from pericles.core.context import Context
 from pericles.core.state import Villager
+
+if TYPE_CHECKING:
+    from pericles.agents.dialogue import Dialogues
 
 
 class ScriptedMind:
@@ -57,8 +61,9 @@ def scripted_controller(
     minds: Mapping[str, Mind] | None = None,
     embed: Embed | None = None,
     social: Social | None = None,
+    dialogues: Dialogues | None = None,
 ) -> Controller:
     """The controller every run uses: scripted adults and children, plus any model minds.
 
     Pass the plan minds' `social` so the controller observes, saves and loads that one."""
-    return Controller(ctx, config, ScriptedMind(), ChildMind(), minds, embed, social)
+    return Controller(ctx, config, ScriptedMind(), ChildMind(), minds, embed, social, dialogues)

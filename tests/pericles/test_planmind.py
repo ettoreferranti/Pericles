@@ -269,6 +269,7 @@ def test_failed_step_fires_step_failed_and_the_reason_reaches_the_next_prompt(
             "index": 0,
             "action": "gather",
             "target": "iron_ore",
+            "item": None,
             "status": "failed",
             "reason": "no iron_ore source within reach",
         }
@@ -701,6 +702,7 @@ def test_events_carry_their_full_payloads(registry: Registry, make_world: MakeWo
             "index": 0,
             "action": "gather",
             "target": "berries",
+            "item": None,
             "status": "done",
         },
         {
@@ -709,6 +711,7 @@ def test_events_carry_their_full_payloads(registry: Registry, make_world: MakeWo
             "index": 1,
             "action": "eat",
             "target": None,
+            "item": None,
             "status": "done",
         },
     ]

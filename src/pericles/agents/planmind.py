@@ -16,6 +16,7 @@ from pericles.agents.plan import (
     Plan,
     catalog_for,
     check_plan,
+    talk_limit,
     without_ignored_targets,
 )
 from pericles.agents.prompt import (
@@ -44,7 +45,7 @@ from pericles.core.state import Villager, WorldState
 from pericles.llm.types import Message, Request, Result
 
 Complete = Callable[[Sequence[Request]], list[Result]]
-IDLE, STEP_COMPLETED, STEP_FAILED, NEED, PERIODIC, _DIALOGUE = TRIGGERS  # dialogue: fired from M3a
+IDLE, STEP_COMPLETED, STEP_FAILED, NEED, PERIODIC, DIALOGUE = TRIGGERS
 KIND = "plan"
 STALLED = "the plan made no progress"
 SEED_BYTES = 4  # request seeds are unsigned 32-bit integers
@@ -65,6 +66,7 @@ class Record:
 
     `rejected` holds an engine failure seen since the step last ran; the step fails with it
     on its next run unless it turns out done (research someone else finished, say).
+    `dialogues_today` counts the dialogues started on day `dialogue_day` (REQ-SOC-001 AC3).
     """
 
     plan: Plan | None = None
@@ -77,6 +79,8 @@ class Record:
     urgent: list[str] = field(default_factory=list)
     fallback_until: int = 0
     rejected: str | None = None
+    dialogues_today: int = 0
+    dialogue_day: int = 0
     decision: Decision | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -91,6 +95,8 @@ class Record:
             "urgent": list(self.urgent),
             "fallback_until": self.fallback_until,
             "rejected": self.rejected,
+            "dialogues_today": self.dialogues_today,
+            "dialogue_day": self.dialogue_day,
         }
 
     @classmethod
@@ -107,6 +113,8 @@ class Record:
             urgent=[str(r) for r in data.get("urgent", [])],  # absent in M2b snapshots
             fallback_until=int(data["fallback_until"]),
             rejected=_optional(data["rejected"]),
+            dialogues_today=int(data.get("dialogues_today", 0)),  # absent before M3a
+            dialogue_day=int(data.get("dialogue_day", 0)),
         )
 
 
@@ -133,6 +141,7 @@ class PlanMind:
         self.reflect_template = load_template(config.reflection_template, REFLECT_PARTS)
         self.records: dict[str, Record] = {}
         self._events: list[tuple[str, dict[str, Any]]] = []
+        self._talks: dict[str, str] = {}  # initiator -> partner, this tick's talk steps
 
     # -- Planner -----------------------------------------------------------------------
 
@@ -193,6 +202,38 @@ class PlanMind:
 
     def restore(self, parsed: object) -> None:
         self.records = cast(dict[str, Record], parsed)
+
+    # -- Dialogue ----------------------------------------------------------------------
+
+    def take_talks(self) -> list[tuple[str, str]]:
+        """This tick's `(initiator, partner)` talk requests, by initiator."""
+        out, self._talks = sorted(self._talks.items()), {}
+        return out
+
+    def talk_failed(self, view: View, vid: str, reason: str) -> None:
+        """The talk step `vid` asked for this tick cannot happen."""
+        self._failed(view.tick, view.state.villagers[vid], self.records[vid], reason)
+
+    def talked(self, view: View, vid: str, turns: int) -> None:
+        """`vid` started a dialogue of `turns` turns now; its talk step waits them out."""
+        record = self.records[vid]
+        record.progress.issued, record.progress.count = True, turns
+        record.progress.start = view.tick
+        record.dialogues_today = self._started_today(view, record) + 1
+        record.dialogue_day = self._day(view)
+
+    def fire_dialogue(self, vid: str) -> None:
+        """A dialogue `vid` took part in agreed or noted something: ask again next tick."""
+        record = self.records.setdefault(vid, Record())
+        if DIALOGUE not in record.pending:
+            record.pending.append(DIALOGUE)
+
+    @staticmethod
+    def _day(view: View) -> int:
+        return view.tick // view.ctx.config.calendar.ticks_per_day
+
+    def _started_today(self, view: View, record: Record) -> int:
+        return record.dialogues_today if record.dialogue_day == self._day(view) else 0
 
     # -- Reflection --------------------------------------------------------------------
 
@@ -271,6 +312,7 @@ class PlanMind:
             index=record.index,
             action=step.action,
             target=step.target,
+            item=step.item,
             status="failed",
             reason=reason,
         )
@@ -281,6 +323,7 @@ class PlanMind:
 
     def _run(self, view: View, villager: Villager, record: Record) -> None:
         """Advance the plan past finished or failed steps to this tick's decision."""
+        self._talks.pop(villager.id, None)
         while record.plan is not None:
             steps = record.plan.steps
             if record.index >= len(steps):
@@ -296,6 +339,7 @@ class PlanMind:
                     index=record.index,
                     action=step.action,
                     target=step.target,
+                    item=step.item,
                     status="done",
                 )
                 record.pending.append(STEP_COMPLETED)
@@ -303,10 +347,15 @@ class PlanMind:
                 self._start(view.tick, villager, record)
                 continue
             failed = record.rejected if record.rejected is not None else outcome.failed
+            limit, started = self.config.dialogues_per_day, self._started_today(view, record)
+            if failed is None and outcome.talk is not None and started >= limit:
+                failed = talk_limit(limit, started)
             if failed is not None:
                 self._failed(view.tick, villager, record, failed)
                 continue
             record.decision = outcome.decision
+            if outcome.talk is not None:
+                self._talks[villager.id] = outcome.talk
             return
 
     def _stalled(self, view: View, record: Record) -> bool:
@@ -370,7 +419,9 @@ class PlanMind:
         situations = self._situations(view, asks)
         for vid in sorted(asks):
             villager = villagers[vid]
-            catalogs[vid] = catalog_for(view, villager)
+            catalogs[vid] = catalog_for(
+                view, villager, self._started_today(view, self.records[vid])
+            )
             situation = situations[vid]
             messages = plan_messages(view, villager, situation, catalogs[vid], self.template)
             batch.append(
@@ -457,6 +508,7 @@ class PlanMind:
         """The scripted mind drives this villager for fallback_hours (REQ-AGT-005 AC2)."""
         hours = self.config.fallback_hours
         self._note("mind_fallback", actor=vid, reason=reason, flagged=flagged)
+        self._talks.pop(vid, None)  # no plan, no talk step: the scripted mind decides
         record.plan, record.decision, record.rejected = None, None, None
         record.fallback_until = view.tick + ticks_for_hours(
             view.ctx.config.calendar.tick_minutes, hours

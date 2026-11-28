@@ -96,7 +96,16 @@ class Catalog:
         return out
 
 
-def catalog_for(view: View, villager: Villager) -> Catalog:
+def talkable(other: Villager) -> bool:
+    """Whether `other` can be talked to: an awake adult with a model.
+
+    LLM-minded means a model is set; the catalog cannot see which models have a planner."""
+    return other.adult and other.model is not None and not sleeping(other)
+
+
+def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catalog:
+    """The catalog for `villager` now; `started_today` dialogues count against
+    `dialogues_per_day`, past which `talk` is unavailable."""
     state, ctx = view.state, view.ctx
     registry = ctx.registry
     radius = view.config.perception_radius
@@ -129,8 +138,7 @@ def catalog_for(view: View, villager: Villager) -> Catalog:
         for _, other in sorted(state.villagers.items())
         if other.id != villager.id and villager.pos.manhattan(other.pos) <= radius
     ]
-    # LLM-minded means a model is set; the catalog cannot see which models have a planner.
-    talkable = tuple(o.id for o in in_sight if o.adult and o.model is not None and not sleeping(o))
+    partners_to_talk = tuple(o.id for o in in_sight if talkable(o))
     researchable = sorted(
         tech.id
         for tech in registry.technologies.values()
@@ -152,7 +160,7 @@ def catalog_for(view: View, villager: Villager) -> Catalog:
         "build": tuple(sorted(k for k in registry.buildings if ctx.available(state, villager, k))),
         "craft": tuple(sorted(r for r in registry.recipes if ctx.available(state, villager, r))),
         "research": tuple(researchable),
-        "talk": talkable,
+        "talk": partners_to_talk,
         "give": tuple(o.id for o in in_sight),
     }
     unavailable = {}
@@ -161,7 +169,14 @@ def catalog_for(view: View, villager: Villager) -> Catalog:
         unavailable["eat"] = (
             f"you are not hungry enough (eating works from {eat_at:.0f}, you are at {hunger:.0f})"
         )
+    limit = view.config.dialogues_per_day
+    if started_today >= limit:
+        unavailable["talk"] = talk_limit(limit, started_today)
     return Catalog(targets, unavailable, tuple(sorted(registry.items)))
+
+
+def talk_limit(limit: int, started: int) -> str:
+    return f"you may start {limit} dialogue(s) a day and have started {started} today"
 
 
 def _listing(valid: tuple[str, ...]) -> str:

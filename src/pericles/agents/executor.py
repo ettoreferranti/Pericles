@@ -9,7 +9,7 @@ from typing import Any
 
 from pericles.agents import rules
 from pericles.agents.config import ticks_for_hours
-from pericles.agents.plan import Step
+from pericles.agents.plan import Step, talkable
 from pericles.agents.view import CONSTRUCT, PLACE, Decision, View
 from pericles.core.buildings import COMMUNAL, Building, footprint, remaining_cost
 from pericles.core.intents import (
@@ -19,6 +19,7 @@ from pericles.core.intents import (
     Deliver,
     Deposit,
     Eat,
+    Give,
     PlaceBuilding,
     ProposeCouple,
     Research,
@@ -28,7 +29,7 @@ from pericles.core.intents import (
     Wait,
 )
 from pericles.core.inventory import bundle_weight, capacity_for, fits
-from pericles.core.life import SLEEP
+from pericles.core.life import MINUTES_PER_HOUR, SLEEP
 from pericles.core.state import Villager
 from pericles.core.work import WORKPLACE_KINDS
 
@@ -68,11 +69,13 @@ class Progress:
 
 @dataclass(frozen=True)
 class Outcome:
-    """A decision to send now, the step done, the step failed, or (all empty) carry on."""
+    """A decision to send now, the step done, the step failed, a villager to talk with now
+    (`talk`, which the controller pairs and runs), or (all empty) carry on."""
 
     decision: Decision | None = None
     done: bool = False
     failed: str | None = None
+    talk: str | None = None
 
 
 DONE = Outcome(done=True)
@@ -414,6 +417,50 @@ def _research(view: View, villager: Villager, step: Step, p: Progress) -> Outcom
     return _work_at(view, villager, tech.building, make, p)
 
 
+def _name(view: View, vid: str) -> str:
+    villager = view.state.villagers.get(vid)
+    return villager.name if villager is not None else vid
+
+
+def _talk(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
+    """Walk up to the partner and talk; then stay `turns x dialogue_turn_minutes` (`p.count`
+    holds the turns and `p.start` the tick of the dialogue)."""
+    if p.issued:
+        minutes = p.count * view.config.dialogue_turn_minutes
+        ticks = ticks_for_hours(view.ctx.config.calendar.tick_minutes, minutes / MINUTES_PER_HOUR)
+        return DONE if view.tick >= p.start + ticks else act(Decision(Wait(villager.id)))
+    target = str(step.target)
+    other = view.state.villagers.get(target)
+    if (
+        other is None
+        or not talkable(other)
+        or villager.pos.manhattan(other.pos) > view.config.perception_radius
+    ):
+        return fail(f"{_name(view, target)} cannot talk now")
+    if villager.pos.manhattan(other.pos) <= view.ctx.config.dialogue_radius:
+        return Outcome(talk=target)
+    move = view.go(villager, [other.pos])
+    return act(Decision(move, target=target)) if move is not None else Outcome(talk=target)
+
+
+def _give(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
+    if p.issued:
+        return DONE
+    target, item = str(step.target), str(step.item)
+    qty = step.qty if step.qty is not None else 1
+    other = view.state.villagers.get(target)
+    if other is None:
+        return fail(f"{target} is not here")
+    if villager.inventory.count(item) < qty:
+        return fail(f"you do not carry {qty} {item}")
+    if villager.pos.manhattan(other.pos) > view.ctx.config.dialogue_radius:
+        move = view.go(villager, [other.pos])
+        if move is not None:
+            return act(Decision(move, target=target))
+    p.issued = True
+    return act(Decision(Give(villager.id, target, ((item, qty),)), target=target))
+
+
 HANDLERS: dict[str, Handler] = {
     "gather": _gather,
     "eat": _eat,
@@ -427,4 +474,6 @@ HANDLERS: dict[str, Handler] = {
     "build": _build,
     "craft": _craft,
     "research": _research,
+    "talk": _talk,
+    "give": _give,
 }

@@ -1,16 +1,21 @@
-"""Dialogue turns, terms and the agreement protocol (REQ-SOC-001; spec §5.3-§5.4).
+"""Dialogue turns, terms, the agreement protocol and the runner (REQ-SOC-001; spec §5.3-§5.4).
 
-No LLM calls here: this is the schema a turn is validated against and the state machine that
-turns agreed proposals into outcomes. Only `apply_turn` creates outcomes.
+`Talk`, `check_turn` and `apply_turn` are the schema a turn is validated against and the state
+machine that turns agreed proposals into outcomes; only `apply_turn` creates outcomes.
+`Dialogues` runs whole dialogues within one tick through the gateway.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Literal
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from pericles.agents.config import AgentConfig, ticks_for_hours
+from pericles.agents.memories import Embed, recall
+from pericles.agents.planmind import Complete, seed_for
 from pericles.agents.prompt import (
     ALWAYS,
     SAID,
@@ -25,12 +30,15 @@ from pericles.agents.prompt import (
     _traits,
     _you,
     fit,
+    load_template,
     render,
 )
+from pericles.agents.social import Social
 from pericles.agents.view import View
 from pericles.core.context import knows
 from pericles.core.intents import (
     Bundle,
+    Converse,
     CoupleOutcome,
     GiftOutcome,
     Outcome,
@@ -39,7 +47,7 @@ from pericles.core.intents import (
     TradeOutcome,
 )
 from pericles.core.state import Villager
-from pericles.llm.types import Message
+from pericles.llm.types import Message, Request, Result
 
 Intent = Literal[
     "offer",
@@ -63,6 +71,14 @@ MAX_SAY = 400
 ENDED_LEAVE = "leave"
 ENDED_DECLINED = "declined"
 ENDED_MAX_TURNS = "max_turns"
+DIALOGUE_KIND = "dialogue"
+OUTCOME_KINDS: dict[type, str] = {
+    TradeOutcome: "trade",
+    GiftOutcome: "gift",
+    PromiseOutcome: "promise",
+    TeachOutcome: "teach",
+    CoupleOutcome: "couple",
+}
 
 
 class Terms(BaseModel):
@@ -292,3 +308,153 @@ def dialogue_messages(
     kept = fit(parts, config.prompt_budget_tokens, config.chars_per_token, fixed)
     user = template.user.substitute(sections=render(kept), **numbers)
     return Message("system", system), Message("user", user)
+
+
+Note = tuple[str, dict[str, Any]]
+
+
+@dataclass
+class _Run:
+    """One dialogue being run: the talk, its log of turns, and why it was cut short."""
+
+    talk: Talk
+    log: list[Note] = field(default_factory=list)
+    error: str | None = None
+    retry: Request | None = None
+
+
+class Dialogues:
+    """Runs this tick's dialogues: each round sends the next speaker of every live dialogue
+    in one `complete` call (REQ-SOC-001; ADR-0020 §5)."""
+
+    def __init__(
+        self,
+        complete: Complete,
+        config: AgentConfig,
+        seed: int,
+        social: Social,
+        embed: Embed | None,
+    ) -> None:
+        self.complete = complete
+        self.config = config
+        self.seed = seed
+        self.social = social
+        self.embed = embed
+        self.template = load_template(config.dialogue_template)
+        self.finished: list[Talk] = []  # the dialogues of the last `run`, in request order
+        self._events: list[Note] = []
+
+    def take_events(self) -> list[Note]:
+        out, self._events = self._events, []
+        return out
+
+    def run(self, view: View, requests: Sequence[tuple[str, str]]) -> list[Converse]:
+        """Run a dialogue for each `(initiator, partner)`; the `Converse` of each that agreed
+        something, in request order."""
+        runs = [_Run(Talk(f"{view.tick}-{i}", i, p)) for i, p in requests]
+        recalls = self._recalls(view, [r.talk for r in runs])
+        live = list(runs)
+        while live:
+            batch = [r.retry or self._request(view, r.talk, recalls) for r in live]
+            for run, result in zip(live, self.complete(batch), strict=True):
+                run.retry = None
+                self._settle(view, run, result)
+            live = [r for r in live if r.talk.ended is None]
+        for run in runs:
+            self._log(run)
+        self.finished = [r.talk for r in runs]
+        return [
+            Converse(t.initiator, t.partner, t.id, tuple(t.outcomes))
+            for t in self.finished
+            if t.outcomes
+        ]
+
+    def _recalls(self, view: View, talks: Sequence[Talk]) -> dict[str, Recall]:
+        """What each party recalls of the other, by `talk id/speaker`; one embed call."""
+        villagers, social = view.state.villagers, self.social
+        sides = [
+            (t.id, me, other)
+            for t in talks
+            for me, other in ((t.initiator, t.partner), (t.partner, t.initiator))
+        ]
+        texts = [villagers[other].name for _, _, other in sides]
+        texts += [m.text for _, me, _ in sides for m in social.memories.of(me)]
+        social.ensure_vectors(texts, view.tick, self.embed)
+        per_hour = ticks_for_hours(view.ctx.config.calendar.tick_minutes, 1.0)
+        out: dict[str, Recall] = {}
+        for tid, me, other in sides:
+            query = social.vectors.get(villagers[other].name)
+            memories = recall(
+                social, me, view.tick, query, frozenset({other}), self.config, per_hour
+            )
+            opinion = social.opinions.of(me).get(other)
+            opinions = () if opinion is None else ((other, villagers[other].name, opinion),)
+            out[f"{tid}/{me}"] = Recall(social.goals.get(me, ()), tuple(memories), opinions)
+        return out
+
+    def _request(self, view: View, talk: Talk, recalls: dict[str, Recall]) -> Request:
+        index = len(talk.turns)
+        vid = _listener(talk, talk.turns[-1][0]) if talk.turns else talk.initiator
+        speaker = view.state.villagers[vid]
+        assert speaker.model is not None  # the controller pairs only villagers with a model
+        recalled = recalls[f"{talk.id}/{vid}"]
+        return Request(
+            DIALOGUE_KIND,
+            vid,
+            view.tick,
+            speaker.model,
+            dialogue_messages(view, speaker, talk, recalled, self.template),
+            seed_for(self.seed, vid, view.tick) + index,
+            output=Turn,
+            template=self.template.version,
+        )
+
+    def _settle(self, view: View, run: _Run, result: Result) -> None:
+        talk, request = run.talk, result.request
+        speaker = request.villager
+        if result.backend_error is not None:
+            run.error, talk.ended = f"backend: {result.backend_error}", ENDED_LEAVE
+            return
+        turn = cast(Turn | None, result.value)
+        error = result.error
+        if error is None and turn is not None:
+            error = check_turn(talk, speaker, turn, view)
+        if error is None and turn is not None:
+            apply_turn(talk, speaker, turn, view)
+            data = {
+                "dialogue": talk.id,
+                "turn": len(talk.turns),
+                "speaker": speaker,
+                "say": turn.say,
+                "intent": turn.intent,
+                "terms": None if turn.terms is None else turn.terms.model_dump(mode="json"),
+                "about": turn.about,
+            }
+            run.log.append(("dialogue_turn", data))
+            return
+        invalid = {"dialogue": talk.id, "speaker": speaker, "attempt": request.attempt}
+        run.log.append(("dialogue_turn_invalid", {**invalid, "error": error}))
+        if request.attempt < self.config.max_retries:
+            follow = self.template.retry.substitute(error=str(error))
+            messages = (
+                *request.messages,
+                Message("assistant", result.text),
+                Message("user", follow),
+            )
+            run.retry = replace(request, messages=messages, attempt=request.attempt + 1)
+            return
+        run.error = f"invalid output after {request.attempt + 1} attempts: {error}"
+        talk.ended = ENDED_LEAVE
+
+    def _log(self, run: _Run) -> None:
+        talk = run.talk
+        started = {"dialogue": talk.id, "initiator": talk.initiator, "partner": talk.partner}
+        ended = {
+            "dialogue": talk.id,
+            "turns": len(talk.turns),
+            "reason": talk.ended,
+            "error": run.error,
+            "outcomes": [OUTCOME_KINDS[type(o)] for o in talk.outcomes],
+        }
+        self._events.extend([("dialogue_started", started), *run.log, *talk.notes])
+        self._events.append(("dialogue_ended", ended))
