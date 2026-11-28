@@ -7,14 +7,16 @@ from pericles.agents.config import AgentConfig, ticks_for_hours
 from pericles.agents.controller import Controller
 from pericles.agents.memories import MemoryItem
 from pericles.agents.planmind import PlanMind, plan_minds, seed_for
-from pericles.agents.prompt import PROMPTS
+from pericles.agents.prompt import PROMPTS, load_template
 from pericles.agents.reflection import (
     REFLECT_KIND,
+    REFLECT_PARTS,
     NewMemory,
     OpinionUpdate,
     Reflection,
     apply_reflection,
     check_reflection,
+    reflection_messages,
 )
 from pericles.agents.scripted import scripted_controller
 from pericles.agents.social import Social
@@ -470,6 +472,25 @@ def test_reflection_prompt_shows_recent_memories_opinions_and_goals(
     assert "## Your goals\n- find food" in user
     assert user.index("## Needs") < user.index("## Since your last") < user.index("## What you")
     assert user.index("## What you") < user.index("## Your goals")
+
+
+@pytest.mark.req("REQ-AGT-007")
+def test_a_trimmed_reflection_prompt_keeps_the_newest_memories(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: when the recent memories overflow the budget, the oldest are dropped first."""
+    config = AgentConfig(reflection_recent=200)
+    social = Social()
+    for i in range(200):
+        item = MemoryItem(i * 7, f"Thing {i:03d} happened by the river.", 5, (), "witnessed")
+        social.memories.add("ada", item, config.memory_max)
+    state = village(make_world)
+    state.tick = 200 * 7
+    template = load_template(config.reflection_template, REFLECT_PARTS)
+    view = view_of(registry, state, config)
+    _, user = reflection_messages(view, state.villagers["ada"], social, template)
+    shown = [i for i in range(200) if f"Thing {i:03d} happened" in user.content]
+    assert 0 < len(shown) < 200 and shown == list(range(200 - len(shown), 200))
 
 
 @pytest.mark.req("REQ-AGT-010")

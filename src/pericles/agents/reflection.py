@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from pericles.agents.config import MAX_IMPORTANCE, AgentConfig
@@ -62,7 +64,8 @@ def _name(state: WorldState, vid: str) -> str:
 def reflection_messages(
     view: View, villager: Villager, social: Social, template: Template
 ) -> tuple[Message, Message]:
-    """You, traits, needs; the most recent memories, oldest first; every opinion; the goals."""
+    """You, traits, needs; the most recent memories, oldest first and trimmed oldest first;
+    every opinion; the goals."""
     config, state = view.config, view.state
     held = social.memories.of(villager.id)
     recent = held[-config.reflection_recent :] if config.reflection_recent else []
@@ -75,7 +78,7 @@ def reflection_messages(
         _you(view, villager),
         _traits(view, villager),
         _needs(view, villager),
-        _memories(view, recent, RECENT),
+        replace(_memories(view, recent, RECENT), trim_front=True),  # keep the newest
         _opinions(opinions),
         Section("Your goals", goals or ("- none yet",), ALWAYS),
     ]

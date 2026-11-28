@@ -91,6 +91,7 @@ class Section:
     title: str
     lines: tuple[str, ...]
     rank: int
+    trim_front: bool = False  # trimmed from the first line, not the last
 
 
 def estimate_tokens(text: str, chars_per_token: float) -> int:
@@ -108,14 +109,16 @@ def _shown(parts: Sequence[Section]) -> list[Section]:
 def fit(
     parts: Sequence[Section], budget_tokens: int, chars_per_token: float, fixed_chars: int
 ) -> list[Section]:
-    """Drop last lines of the lowest-ranked trimmable section until the prompt fits."""
+    """Drop last lines (first, for `trim_front`) of the lowest-ranked trimmable section
+    until the prompt fits."""
     current = list(parts)
     while math.ceil((fixed_chars + len(render(_shown(current)))) / chars_per_token) > budget_tokens:
         trimmable = [i for i, s in enumerate(current) if s.rank < ALWAYS and s.lines]
         if not trimmable:
             break
         i = min(trimmable, key=lambda j: (current[j].rank, j))
-        current[i] = replace(current[i], lines=current[i].lines[:-1])
+        lines = current[i].lines
+        current[i] = replace(current[i], lines=lines[1:] if current[i].trim_front else lines[:-1])
     return _shown(current)
 
 
