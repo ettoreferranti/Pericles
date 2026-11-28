@@ -240,3 +240,36 @@ def test_social_round_trips_and_m2b_snapshots_load_empty(
     again.load(legacy)
     assert again.social.to_dict() == Social().to_dict()
     assert isinstance(again, Controller)
+
+
+@pytest.mark.req("REQ-AGT-006")
+def test_load_restores_social_in_place_so_plan_minds_keep_seeing_it(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: after load, the plan minds' Social is the controller's and holds the loaded
+    memories; a blob that fails to parse leaves that Social untouched."""
+    from pericles.agents.planmind import plan_minds
+
+    ctx = Context.build(registry, default_config())
+    state = make_world(ROWS, [villager("a", 0, partner="b"), villager("b", 1, partner="a")])
+    source = scripted_controller(ctx, AgentConfig())
+    source.intents(state)
+    source.observe(state, [event("couple_formed", villagers=["a", "b"])])
+    source.social.goals["a"] = ("farm",)
+    blob = source.to_dict()
+
+    social = Social()
+    minds = plan_minds(["m"], lambda rs: [], AgentConfig(), 1, social, None)
+    ctrl = scripted_controller(ctx, AgentConfig(), minds, social=social)
+    assert ctrl.social is social
+    social.vectors["stale"] = (1.0,)
+    ctrl.load(blob)
+    assert ctrl.social is social and minds["m"].social is social
+    assert social.to_dict() == source.social.to_dict()
+    assert all(social.to_dict().values())  # every part was loaded, none left empty
+    assert social.vectors == {}  # vectors are rebuilt on demand, never carried over
+    assert [m.text for m in social.memories.of("a")] == ["Ana and Bo became partners."]
+    broken = {**blob, "social": {**blob["social"], "positions": {"a": "x"}}}
+    with pytest.raises((ValueError, TypeError, IndexError)):
+        ctrl.load(broken)
+    assert social.to_dict() == source.social.to_dict()

@@ -9,6 +9,7 @@ from pericles.agents.config import AgentConfig
 from pericles.agents.controller import Controller, Mind
 from pericles.agents.memories import Embed
 from pericles.agents.rules import Rule
+from pericles.agents.social import Social
 from pericles.agents.view import Decision, View
 from pericles.core.context import Context
 from pericles.core.state import Villager
@@ -55,6 +56,9 @@ def scripted_controller(
     config: AgentConfig,
     minds: Mapping[str, Mind] | None = None,
     embed: Embed | None = None,
+    social: Social | None = None,
 ) -> Controller:
-    """The controller every run uses: scripted adults and children, plus any model minds."""
-    return Controller(ctx, config, ScriptedMind(), ChildMind(), minds, embed)
+    """The controller every run uses: scripted adults and children, plus any model minds.
+
+    Pass the plan minds' `social` so the controller observes, saves and loads that one."""
+    return Controller(ctx, config, ScriptedMind(), ChildMind(), minds, embed, social)

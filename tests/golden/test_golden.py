@@ -9,6 +9,7 @@ import yaml
 from pericles.experiment.config import experiment_from_mapping, load_experiment
 from pericles.experiment.launch import advance, start
 from pericles.experiment.rundir import RunDirectory
+from pericles.llm.calls import CallLog
 from pericles.llm.fake import FakeBackend
 
 GOLDEN = Path(__file__).parent
@@ -46,6 +47,8 @@ def test_golden_run_digest_is_pinned_and_replay_reproduces_it(
     backends = session.gateway.backends
     assert backends
     assert sum(len(cast(FakeBackend, b).calls) for b in backends.values()) == 0
+    assert session.gateway.calls is not None
+    assert not [r for r in session.gateway.calls.records() if r.kind == "embed"]  # all hits
     session.close()
     replayed = RunDirectory.open(tmp_path / "replay")
     assert replayed.event_log.digest() == digest
@@ -65,6 +68,9 @@ def test_golden_run_exercises_plans_retries_and_steps(recorded: tuple[str, Path]
     assert kinds.count("plan_made") >= 4
     assert "plan_step" in kinds
     assert kinds.count("reflected") >= 1
+    calls = CallLog(out / "llm_calls.sqlite")
+    assert any(r.kind == "embed" and r.valid for r in calls.records())
+    calls.close()
     assert any(e.kind == "reflection_invalid" and e.data["actor"] == "cora" for e in events)
     invalid = next(
         i for i, e in enumerate(events) if e.kind == "plan_invalid" and e.data["actor"] == "cora"

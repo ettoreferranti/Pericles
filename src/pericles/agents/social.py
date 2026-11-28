@@ -141,6 +141,11 @@ class Social:
             "partners": dict(sorted(self.partners.items())),
         }
 
+    def replace_with(self, other: Social) -> None:
+        """Take on `other`'s state in place, so everyone holding this object sees it."""
+        self.memories, self.opinions, self.goals = other.memories, other.opinions, other.goals
+        self.positions, self.partners, self.vectors = other.positions, other.partners, other.vectors
+
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Social:
         social = cls()

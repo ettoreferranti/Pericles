@@ -95,6 +95,7 @@ class Controller:
         child: Mind,
         minds: Mapping[str, Mind] | None = None,
         embed: Embed | None = None,
+        social: Social | None = None,
     ) -> None:
         self.ctx = ctx
         self.embed = embed
@@ -103,7 +104,7 @@ class Controller:
         self.child = child
         self.minds = dict(minds or {})
         self.memory: dict[str, Memory] = {}
-        self.social = Social()
+        self.social = Social() if social is None else social  # shared with the plan minds
         self.fallbacks = 0
         self._index: tuple[dict[str, Node], NodeIndex] | None = None
         self._origins = OriginCache()
@@ -224,12 +225,15 @@ class Controller:
         return out
 
     def load(self, data: Mapping[str, Any]) -> None:
-        """Restore from `to_dict` output. On error the controller is left unchanged."""
+        """Restore from `to_dict` output. On error the controller is left unchanged.
+
+        The Social is restored in place: the plan minds hold the same object."""
         fallbacks = int(data.get("fallbacks", 0))
         memory = {str(k): Memory.from_dict(v) for k, v in data.get("memory", {}).items()}
         social = Social.from_dict(data.get("social", {}))
         minds = data.get("minds", {})
         parsed = [(p, p.parse(minds[key])) for key, p in self._planners() if key in minds]
-        self.fallbacks, self.memory, self.social = fallbacks, memory, social
+        self.fallbacks, self.memory = fallbacks, memory
+        self.social.replace_with(social)
         for planner, value in parsed:
             planner.restore(value)

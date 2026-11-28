@@ -43,24 +43,20 @@ def _backends(experiment: Experiment) -> dict[str, Backend]:
     anything is written (§11)."""
     backends = build_backends(experiment.llm)
     if experiment.llm.cache != "replay":
-        check_models(experiment.llm.models, backends)
+        check_models(experiment.llm.models, backends, embedder=experiment.llm.embedder)
     return backends
 
 
 def _controller(experiment: Experiment, engine: Engine, gateway: Gateway) -> Controller:
-    """Scripted minds plus one plan mind per model key (ADR-0018 §1).
-
-    The plan minds' Social is not yet the controller's, and there is no embedder: M2c task 8
-    wires both."""
+    """Scripted minds plus one plan mind per model key (ADR-0018 §1), all sharing one Social
+    and the gateway's embedder, if any (ADR-0019)."""
+    social = Social()
+    embed = gateway.embed_all if gateway.embedder else None
+    agents = experiment.agents
     minds = plan_minds(
-        experiment.llm.models,
-        gateway.complete_all,
-        experiment.agents,
-        experiment.seed,
-        Social(),
-        None,
+        experiment.llm.models, gateway.complete_all, agents, experiment.seed, social, embed
     )
-    return scripted_controller(engine.context, experiment.agents, minds)
+    return scripted_controller(engine.context, agents, minds, embed=embed, social=social)
 
 
 def start(experiment: Experiment, out: Path) -> Session:
@@ -73,7 +69,7 @@ def start(experiment: Experiment, out: Path) -> Session:
         replay_source(Path(experiment.llm.cache_from))
     existed = out.exists()
     agents = experiment.agents
-    templates = {"plan": agents.plan_template, "reflection": agents.reflection_template}
+    templates = {"plan": agents.plan_template, "reflect": agents.reflection_template}
     run_dir = RunDirectory.create(
         out,
         experiment.resolved,

@@ -96,4 +96,5 @@ def open_gateway(
         ResponseCache(cache_path, config.cache),
         policy_of(config),
         CallLog(run_dir.path / CALLS_FILE),
+        embedder=config.embedder,
     )
