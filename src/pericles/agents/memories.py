@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+import math
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from pericles.agents.config import MAX_IMPORTANCE, AgentConfig
 from pericles.core.events import Event
+from pericles.llm.types import EmbedRequest, Vector
+
+if TYPE_CHECKING:
+    from pericles.agents.social import Social
+
+Embed = Callable[[Sequence[EmbedRequest]], list[Vector]]
 
 SOURCES = ("witnessed", "reflection", "hearsay")
 
@@ -134,3 +142,53 @@ class MemoryStore:
             for vid, held in data.items()
         }
         return store
+
+
+def _cosine(a: Vector, b: Vector) -> float | None:
+    """Cosine similarity, or None if either vector is zero or they differ in length."""
+    na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(y * y for y in b))
+    if na == 0 or nb == 0 or len(a) != len(b):
+        return None
+    dot: float = sum(x * y for x, y in zip(a, b, strict=True))
+    return dot / (na * nb)
+
+
+def score(
+    item: MemoryItem,
+    tick: int,
+    query: Vector | None,
+    vector: Vector | None,
+    involved: frozenset[str],
+    config: AgentConfig,
+    ticks_per_hour: int,
+) -> float:
+    """How strongly `item` comes to mind now (ADR-0019 §2)."""
+    recency: float = config.memory_recency_decay_per_hour ** ((tick - item.tick) / ticks_per_hour)
+    importance = item.importance / MAX_IMPORTANCE
+    cosine = _cosine(query, vector) if query and vector else None
+    relevance = 0.0 if cosine is None else (cosine + 1) / 2
+    boost = config.memory_reputation_boost if involved.intersection(item.about) else 0.0
+    return (
+        config.memory_w_recency * recency
+        + config.memory_w_importance * importance
+        + config.memory_w_relevance * relevance
+        + boost
+    )
+
+
+def recall(
+    social: Social,
+    vid: str,
+    tick: int,
+    query: Vector | None,
+    involved: frozenset[str],
+    config: AgentConfig,
+    ticks_per_hour: int,
+) -> list[MemoryItem]:
+    """The `memory_top_k` best memories of `vid`: score, then newest, then text."""
+    scored = [
+        (score(m, tick, query, social.vectors.get(m.text), involved, config, ticks_per_hour), m)
+        for m in social.memories.of(vid)
+    ]
+    scored.sort(key=lambda sm: (-sm[0], -sm[1].tick, sm[1].text))
+    return [m for _, m in scored[: config.memory_top_k]]

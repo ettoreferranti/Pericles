@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from pericles.agents import rules
 from pericles.agents.config import AgentConfig
 from pericles.agents.controller import Controller, Mind
+from pericles.agents.memories import Embed
 from pericles.agents.rules import Rule
 from pericles.agents.view import Decision, View
 from pericles.core.context import Context
@@ -50,7 +51,10 @@ class ChildMind(ScriptedMind):
 
 
 def scripted_controller(
-    ctx: Context, config: AgentConfig, minds: Mapping[str, Mind] | None = None
+    ctx: Context,
+    config: AgentConfig,
+    minds: Mapping[str, Mind] | None = None,
+    embed: Embed | None = None,
 ) -> Controller:
     """The controller every run uses: scripted adults and children, plus any model minds."""
-    return Controller(ctx, config, ScriptedMind(), ChildMind(), minds)
+    return Controller(ctx, config, ScriptedMind(), ChildMind(), minds, embed)

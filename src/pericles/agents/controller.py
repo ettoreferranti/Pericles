@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Protocol, runtime_checkable
 
 from pericles.agents.config import AgentConfig
+from pericles.agents.memories import Embed
 from pericles.agents.social import Social
 from pericles.agents.view import Decision, Memory, NodeIndex, OriginCache, View
 from pericles.core.context import Context
@@ -86,8 +87,10 @@ class Controller:
         adult: Mind,
         child: Mind,
         minds: Mapping[str, Mind] | None = None,
+        embed: Embed | None = None,
     ) -> None:
         self.ctx = ctx
+        self.embed = embed
         self.config = config
         self.adult = adult
         self.child = child
@@ -163,7 +166,7 @@ class Controller:
 
     def observe(self, state: WorldState, events: Sequence[Event]) -> None:
         """Form memories, then learn from failures (avoid the target, or idle)."""
-        self.social.observe(state, events, self.config)
+        self.social.observe(state, events, self.config, self.embed)
         for event in events:
             if event.kind not in WATCHED or not failed_event(event):
                 continue

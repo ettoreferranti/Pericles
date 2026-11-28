@@ -159,6 +159,7 @@ AGENT_ALLOWED_NUMBERS: dict[tuple[str, str, float], str] = {
     for rank in (2, 3, 4, 5, 99)
 }
 AGENT_ALLOWED_NUMBERS[("planmind.py", "<module>", 4)] = "request seed width in bytes, a format"
+AGENT_ALLOWED_NUMBERS[("memories.py", "score", 2)] = "maps cosine in [-1, 1] onto [0, 1]"
 AGENT_PARAMETER_MODULES = {"config.py"}
 
 

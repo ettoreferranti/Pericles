@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from pericles.agents.config import AgentConfig
-from pericles.agents.memories import MemoryItem, MemoryStore, notable
+from pericles.agents.memories import Embed, MemoryItem, MemoryStore, notable
 from pericles.core.events import Event
 from pericles.core.geometry import Coord
 from pericles.core.state import WorldState
+from pericles.llm.types import EmbedRequest, Vector
 
 WITNESSED = "witnessed"
 BUILDING_COMPLETED = "building_completed"
@@ -21,6 +22,7 @@ class Social:
         self.goals: dict[str, tuple[str, ...]] = {}
         self.positions: dict[str, Coord] = {}
         self.partners: dict[str, str] = {}  # last-known links, which death clears in the world
+        self.vectors: dict[str, Vector] = {}  # by memory text; rebuilt on resume, never saved
 
     def see(self, state: WorldState) -> None:
         """Record where every living villager is and who their partner is."""
@@ -28,9 +30,17 @@ class Social:
         self.partners = {vid: v.partner for vid, v in state.villagers.items() if v.partner}
 
     def observe(
-        self, state: WorldState, events: Sequence[Event], config: AgentConfig
+        self,
+        state: WorldState,
+        events: Sequence[Event],
+        config: AgentConfig,
+        embed: Embed | None = None,
     ) -> list[tuple[str, MemoryItem]]:
-        """Form this tick's memories; returns what was added, in order."""
+        """Form this tick's memories; returns what was added, in order.
+
+        New texts are embedded in one call before anything is stored, so a failing
+        embedder leaves the store untouched.
+        """
         names = {vid: d.name for vid, d in state.dead.items()}
         names.update((vid, v.name) for vid, v in state.villagers.items())
         added: list[tuple[str, MemoryItem]] = []
@@ -42,10 +52,22 @@ class Social:
             text, about = found
             item = MemoryItem(event.tick, text, importance, about, WITNESSED)
             for vid in self._witnesses(state, event, about, config.perception_radius):
-                self.memories.add(vid, item, config.memory_max)
                 added.append((vid, item))
+        self.ensure_vectors((item.text for _, item in added), state.tick, embed)
+        for vid, item in added:
+            self.memories.add(vid, item, config.memory_max)
         self.memories.prune(state.villagers)
         return added
+
+    def ensure_vectors(self, texts: Iterable[str], tick: int, embed: Embed | None) -> None:
+        """Embed the texts we hold no vector for, in one call (cache hits after a resume)."""
+        if embed is None:
+            return
+        missing = sorted({t for t in texts if t not in self.vectors})
+        if not missing:
+            return
+        requests = [EmbedRequest("", tick, text) for text in missing]
+        self.vectors.update(zip(missing, embed(requests), strict=True))
 
     def _witnesses(
         self, state: WorldState, event: Event, about: tuple[str, ...], radius: int
