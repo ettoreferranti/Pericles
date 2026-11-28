@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -18,6 +19,7 @@ from pericles.agents.prompt import (
     _traits,
     _you,
     fit,
+    involved,
     render,
 )
 from pericles.agents.social import Social
@@ -29,6 +31,7 @@ REFLECT_KIND = "reflection"
 REFLECT_PARTS = ("system", "user")  # a reflection is not retried
 SOURCE = "reflection"
 RECENT = "Since your last reflection"
+KNOWN = "Villagers you know of"
 
 
 class NewMemory(BaseModel):
@@ -61,11 +64,22 @@ def _name(state: WorldState, vid: str) -> str:
     return dead.name if dead is not None else vid
 
 
+def _known(view: View, villager: Villager, recent: Sequence[MemoryItem], social: Social) -> Section:
+    """Everyone named in `recent`, held an opinion of, family or in sight, as `Name (id)`."""
+    state = view.state
+    found = set(involved(view, villager, None, view.config.perception_radius))
+    found.update(vid for item in recent for vid in item.about)
+    found.update(social.opinions.of(villager.id))
+    ids = sorted(v for v in found if v != villager.id and (v in state.villagers or v in state.dead))
+    lines = tuple(f"- {_name(state, vid)} ({vid})" for vid in ids)
+    return Section(KNOWN, lines or ("- none",), ALWAYS)
+
+
 def reflection_messages(
     view: View, villager: Villager, social: Social, template: Template
 ) -> tuple[Message, Message]:
     """You, traits, needs; the most recent memories, oldest first and trimmed oldest first;
-    every opinion; the goals."""
+    every opinion; the villagers it knows of, with their ids; the goals."""
     config, state = view.config, view.state
     held = social.memories.of(villager.id)
     recent = held[-config.reflection_recent :] if config.reflection_recent else []
@@ -80,6 +94,7 @@ def reflection_messages(
         _needs(view, villager),
         replace(_memories(view, recent, RECENT), trim_front=True),  # keep the newest
         _opinions(opinions),
+        _known(view, villager, recent, social),
         Section("Your goals", goals or ("- none yet",), ALWAYS),
     ]
     system = template.system.substitute(

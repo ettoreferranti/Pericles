@@ -475,6 +475,32 @@ def test_reflection_prompt_shows_recent_memories_opinions_and_goals(
 
 
 @pytest.mark.req("REQ-AGT-007")
+def test_reflection_prompt_lists_the_villagers_it_knows_of_with_their_ids(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: the prompt lists, as `Name (id)` sorted by id, everyone named in the recent
+    memories, everyone it holds an opinion of, its family and those in sight; the system
+    message says an opinion update names the id in parentheses."""
+    config = AgentConfig()
+    social = Social()
+    social.memories.add("ada", MemoryItem(5, "Cora sang.", 5, ("cora", "ada"), "witnessed"), 10)
+    social.opinions.adjust("ada", "zed", -0.3, "far away", config)
+    state = village(make_world)
+    state.villagers["zed"] = Villager("zed", "Zed", Coord(14, 14))
+    state.villagers["dan"] = Villager("dan", "Dan", Coord(15, 15))  # unknown to Ada
+    state.villagers["mum"] = Villager("mum", "Mum", Coord(15, 14))
+    state.villagers["ada"].parents = ("mum",)
+    state.dead["cora"] = Deceased("cora", "Cora", "female", 0, 3, "old_age", (), None)
+    template = load_template(config.reflection_template, REFLECT_PARTS)
+    view = view_of(registry, state, config)
+    system, user = reflection_messages(view, state.villagers["ada"], social, template)
+    known = "## Villagers you know of\n- Bram (bram)\n- Cora (cora)\n- Kid (kid)\n- Mum (mum)\n"
+    assert known + "- Zed (zed)\n" in user.content
+    assert "(dan)" not in user.content and "- Ada (ada)" not in user.content
+    assert "the id shown in parentheses" in system.content
+
+
+@pytest.mark.req("REQ-AGT-007")
 def test_a_trimmed_reflection_prompt_keeps_the_newest_memories(
     registry: Registry, make_world: MakeWorld
 ) -> None:
