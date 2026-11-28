@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pericles.core.buildings import Building
 from pericles.core.canonical import digest
@@ -14,6 +14,10 @@ from pericles.core.inventory import Inventory
 from pericles.core.mapgen import TileMap
 from pericles.core.modifiers import Modifier
 from pericles.core.nodes import Node
+
+if TYPE_CHECKING:
+    from pericles.core.lessons import Lesson
+    from pericles.core.promises import Promise
 
 
 def _optional_str(value: Any) -> str | None:
@@ -235,6 +239,8 @@ class WorldState:
     dead: dict[str, Deceased] = field(default_factory=dict)
     proposals: dict[str, Proposal] = field(default_factory=dict)
     next_villager: int = 0
+    promises: dict[str, Promise] = field(default_factory=dict)
+    lessons: list[Lesson] = field(default_factory=list)
 
     @classmethod
     def new(
@@ -279,10 +285,15 @@ class WorldState:
             "dead": [self.dead[k].to_dict() for k in sorted(self.dead)],
             "proposals": {k: self.proposals[k].to_dict() for k in sorted(self.proposals)},
             "next_villager": self.next_villager,
+            "promises": [self.promises[k].to_dict() for k in sorted(self.promises)],
+            "lessons": [lesson.to_dict() for lesson in self.lessons],
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> WorldState:
+        from pericles.core.lessons import Lesson
+        from pericles.core.promises import Promise
+
         villagers = [Villager.from_dict(v) for v in data["villagers"]]
         nodes = [Node.from_dict(n) for n in data["nodes"]]
         buildings = [Building.from_dict(b) for b in data["buildings"]]
@@ -300,6 +311,8 @@ class WorldState:
             dead={d.id: d for d in (Deceased.from_dict(x) for x in data["dead"])},
             proposals={str(k): Proposal.from_dict(v) for k, v in data["proposals"].items()},
             next_villager=int(data["next_villager"]),
+            promises={p.id: p for p in (Promise.from_dict(x) for x in data.get("promises", ()))},
+            lessons=[Lesson.from_dict(x) for x in data.get("lessons", ())],
         )
 
     def digest(self) -> str:

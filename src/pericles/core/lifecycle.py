@@ -226,17 +226,29 @@ def accept_couple(ctx: Context, state: WorldState, intent: Intent, sink: EventSi
     proposal = state.proposals.get(intent.proposer)
     if proposal is None or proposal.target != actor.id or state.tick >= proposal.expires_tick:
         return reject(sink, intent, "no_proposal")
-    proposer = state.villagers[intent.proposer]
-    if not actor.adult:
-        return reject(sink, intent, "too_young")
-    if not proposer.adult:
-        return reject(sink, intent, "target_too_young")
-    if actor.partner is not None:
-        return reject(sink, intent, "already_partnered")
-    if proposer.partner is not None:
-        return reject(sink, intent, "target_partnered")
-    actor.partner, proposer.partner = proposer.id, actor.id
-    pair = {actor.id, proposer.id}
+    reason = form_couple(state, actor, state.villagers[intent.proposer], sink)
+    if reason is not None:
+        return reject(sink, intent, reason)
+    return None
+
+
+def form_couple(
+    state: WorldState, first: Villager, second: Villager, sink: EventSink
+) -> str | None:
+    """Pair two adults who are both unpartnered; otherwise return why they cannot be.
+
+    `first` is the one acting, `second` the other party (ADR-0015 §6).
+    """
+    if not first.adult:
+        return "too_young"
+    if not second.adult:
+        return "target_too_young"
+    if first.partner is not None:
+        return "already_partnered"
+    if second.partner is not None:
+        return "target_partnered"
+    first.partner, second.partner = second.id, first.id
+    pair = {first.id, second.id}
     state.proposals = {k: p for k, p in state.proposals.items() if k not in pair}
     sink.emit("couple_formed", villagers=sorted(pair))
     return None

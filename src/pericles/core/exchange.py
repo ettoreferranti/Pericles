@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-from pericles.core import promises
+from pericles.core import lessons, lifecycle, promises
 from pericles.core.context import Context, reject
 from pericles.core.events import EventSink
 from pericles.core.intents import (
     Bundle,
     Converse,
+    CoupleOutcome,
     GiftOutcome,
     Give,
     Intent,
+    PromiseOutcome,
+    TeachOutcome,
     TradeOutcome,
 )
 from pericles.core.inventory import bundle_weight, fits, transfer
@@ -114,7 +117,14 @@ def converse(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -
             _trade(ctx, state, intent, actor, partner, outcome, sink)
         elif isinstance(outcome, GiftOutcome):
             _converse_gift(ctx, state, intent, actor, partner, outcome, sink)
-        # Task 3: PromiseOutcome, TeachOutcome and CoupleOutcome are handled here.
+        elif isinstance(outcome, PromiseOutcome):
+            _promise(ctx, state, intent, actor, partner, outcome, sink)
+        elif isinstance(outcome, TeachOutcome):
+            _teach(ctx, state, intent, actor, partner, outcome, sink)
+        elif isinstance(outcome, CoupleOutcome):
+            reason = lifecycle.form_couple(state, actor, partner, sink)
+            if reason is not None:
+                sink.emit("couple_failed", dialogue=intent.dialogue, reason=reason)
     return None
 
 
@@ -206,3 +216,64 @@ def _converse_gift(
         )
         return
     _gift(ctx, state, giver, receiver, outcome.items, intent.dialogue, sink)
+
+
+def _promise(
+    ctx: Context,
+    state: WorldState,
+    intent: Converse,
+    actor: Villager,
+    partner: Villager,
+    outcome: PromiseOutcome,
+    sink: EventSink,
+) -> None:
+    pair = {actor.id: partner, partner.id: actor}
+    promisee = pair.get(outcome.promisor)
+    reason = "bad_party" if promisee is None else None
+    if reason is None and not _valid(ctx, outcome.give):
+        reason = "bad_items"
+    if reason is not None or promisee is None:
+        sink.emit(
+            "promise_rejected",
+            promisor=outcome.promisor,
+            promisee=partner.id,
+            give=dict(outcome.give),
+            due_tick=outcome.due_tick,
+            dialogue=intent.dialogue,
+            reason=reason,
+        )
+        return
+    promises.make(
+        ctx,
+        state,
+        outcome.promisor,
+        promisee.id,
+        outcome.give,
+        outcome.due_tick,
+        intent.dialogue,
+        sink,
+    )
+
+
+def _teach(
+    ctx: Context,
+    state: WorldState,
+    intent: Converse,
+    actor: Villager,
+    partner: Villager,
+    outcome: TeachOutcome,
+    sink: EventSink,
+) -> None:
+    pair = {actor.id: partner, partner.id: actor}
+    learner = pair.get(outcome.teacher)
+    if learner is None:
+        sink.emit(
+            "lesson_rejected",
+            teacher=outcome.teacher,
+            learner=partner.id,
+            knowledge=outcome.knowledge,
+            dialogue=intent.dialogue,
+            reason="bad_party",
+        )
+        return
+    lessons.start(ctx, state, outcome.teacher, learner.id, outcome.knowledge, intent.dialogue, sink)
