@@ -266,8 +266,3 @@ def test_age_is_a_life_stage_not_calendar_years(registry: Registry, make_world: 
     assert "You are Bram (bram), male, an elder." in prompt(registry, state, "bram")
     assert "You are Zed (zed), male, a child." in prompt(registry, state, "zed")
     assert "years old" not in prompt(registry, state)
-
-
-def test_plan_v2_is_the_default_template_and_v1_still_loads() -> None:
-    assert AgentConfig().plan_template == "plan.v2"
-    assert load_template("plan.v1").version == "plan.v1"

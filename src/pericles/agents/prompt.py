@@ -10,6 +10,8 @@ from importlib.resources import files
 from pathlib import Path
 
 from pericles.agents.config import MINUTES_PER_HOUR, RELIEFS
+from pericles.agents.memories import MemoryItem
+from pericles.agents.opinions import Opinion
 from pericles.agents.plan import Catalog, Plan
 from pericles.agents.view import View
 from pericles.core.buildings import COMMUNAL, remaining_cost
@@ -20,7 +22,10 @@ from pericles.llm.types import Message
 PROMPTS = Path(str(files("pericles.agents").joinpath("prompts")))
 PARTS = ("system", "user", "retry")
 ALWAYS = 99  # a rank: sections at this rank are never trimmed
-RECIPES, NEARBY, STORES, FAMILY, BELONGINGS = 1, 2, 3, 4, 5  # ranks, first trimmed to last
+# Ranks, first trimmed to last (ADR-0019 §9).
+RECIPES, NEARBY, MEMORIES, OPINIONS, STORES, FAMILY, BELONGINGS = 1, 2, 3, 4, 5, 6, 7
+# How a memory that was not witnessed is marked, by its source.
+MARKED = {"hearsay": " (heard)", "reflection": " (your thought)"}
 # What relieves a need, by its relief; eating works only from `act_at["eat"]` (the executor).
 RELIEVED_BY = {
     "eat": "eat relieves it, once it is {act_at:.0f} or more",
@@ -57,11 +62,21 @@ def load_template(version: str) -> Template:
 
 
 @dataclass(frozen=True)
+class Recall:
+    """What a villager brings to mind: goals, memories in score order, opinions by id."""
+
+    goals: tuple[str, ...] = ()
+    memories: tuple[MemoryItem, ...] = ()
+    opinions: tuple[tuple[str, str, Opinion], ...] = ()  # (id, name, opinion)
+
+
+@dataclass(frozen=True)
 class Situation:
     triggers: tuple[str, ...]
     plan: Plan | None
     index: int
     failure: str | None
+    recall: Recall = Recall()
 
 
 @dataclass(frozen=True)
@@ -163,6 +178,49 @@ def _plan(situation: Situation) -> Section:
         lines.append(f"Last step failed: {situation.failure}")
     lines.append(f"Deciding now because: {', '.join(situation.triggers)}")
     return Section("Your plan", tuple(lines), ALWAYS)
+
+
+def _goals(situation: Situation) -> Section:
+    return Section("Your goals", tuple(f"- {g}" for g in situation.recall.goals), ALWAYS)
+
+
+def _memories(view: View, situation: Situation) -> Section:
+    calendar = view.ctx.config.calendar
+    lines = []
+    for item in situation.recall.memories:
+        when = calendar.time_of(item.tick)
+        hour = when.minute_of_day // MINUTES_PER_HOUR
+        mark = MARKED.get(item.source, "")
+        lines.append(f"- day {when.day}, hour {hour}: {item.text}{mark}")
+    return Section("What you remember", tuple(lines), MEMORIES)
+
+
+def _opinions(situation: Situation) -> Section:
+    lines = []
+    for vid, name, opinion in situation.recall.opinions:
+        note = f"; {opinion.note}" if opinion.note else ""
+        lines.append(f"- {name} ({vid}): trust {opinion.trust:+.1f}{note}")
+    return Section("What you think of others", tuple(lines), OPINIONS)
+
+
+def involved(view: View, villager: Villager, plan: Plan | None, radius: int) -> frozenset[str]:
+    """The living villagers in perception, the family, and those the plan names."""
+    villagers = view.state.villagers
+    found = {vid for vid, other in villagers.items() if villager.pos.manhattan(other.pos) <= radius}
+    found.update(p for p in (villager.partner, *villager.parents) if p is not None)
+    found.update(vid for vid, other in villagers.items() if villager.id in other.parents)
+    if plan is not None:
+        found.update(s.target for s in plan.steps if s.target is not None)
+    return frozenset(vid for vid in found if vid in villagers and vid != villager.id)
+
+
+def query_text(situation: Situation, names: Sequence[str]) -> str:
+    """What recall is asked about: the plan's goal, the triggers, the involved villagers."""
+    parts = [situation.plan.goal] if situation.plan is not None else []
+    parts.append(", ".join(situation.triggers))
+    if names:
+        parts.append(", ".join(names))
+    return ". ".join(parts)
 
 
 def _belongings(view: View, villager: Villager) -> Section:
@@ -296,11 +354,15 @@ def _actions(catalog: Catalog) -> Section:
 def sections(
     view: View, villager: Villager, situation: Situation, catalog: Catalog
 ) -> list[Section]:
+    goals = _goals(situation)
     return [
         _you(view, villager),
         _traits(view, villager),
         _needs(view, villager),
+        *([goals] if goals.lines else []),  # never trimmed, but left out when there are none
         _plan(situation),
+        _memories(view, situation),
+        _opinions(situation),
         _belongings(view, villager),
         _family(view, villager),
         _nearby(view, villager),

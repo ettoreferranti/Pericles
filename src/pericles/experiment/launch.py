@@ -9,6 +9,7 @@ from pathlib import Path
 from pericles.agents.controller import Controller
 from pericles.agents.planmind import plan_minds
 from pericles.agents.scripted import scripted_controller
+from pericles.agents.social import Social
 from pericles.analysis.metrics import daily_survival
 from pericles.core.engine import Engine
 from pericles.core.state import WorldState
@@ -47,9 +48,17 @@ def _backends(experiment: Experiment) -> dict[str, Backend]:
 
 
 def _controller(experiment: Experiment, engine: Engine, gateway: Gateway) -> Controller:
-    """Scripted minds plus one plan mind per model key (ADR-0018 §1)."""
+    """Scripted minds plus one plan mind per model key (ADR-0018 §1).
+
+    The plan minds' Social is not yet the controller's, and there is no embedder: M2c task 8
+    wires both."""
     minds = plan_minds(
-        experiment.llm.models, gateway.complete_all, experiment.agents, experiment.seed
+        experiment.llm.models,
+        gateway.complete_all,
+        experiment.agents,
+        experiment.seed,
+        Social(),
+        None,
     )
     return scripted_controller(engine.context, experiment.agents, minds)
 
