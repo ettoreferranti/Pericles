@@ -7,6 +7,7 @@ from typing import Any
 
 from pericles.agents.config import AgentConfig
 from pericles.agents.memories import Embed, MemoryItem, MemoryStore, notable
+from pericles.agents.opinions import Opinions
 from pericles.core.events import Event
 from pericles.core.geometry import Coord
 from pericles.core.state import WorldState
@@ -14,11 +15,15 @@ from pericles.llm.types import EmbedRequest, Vector
 
 WITNESSED = "witnessed"
 BUILDING_COMPLETED = "building_completed"
+COUPLE_FORMED = "couple_formed"
+PROPOSAL_EXPIRED = "couple_proposal_expired"
+IGNORED_NOTE = "ignored my proposal"
 
 
 class Social:
     def __init__(self) -> None:
         self.memories = MemoryStore()
+        self.opinions = Opinions()
         self.goals: dict[str, tuple[str, ...]] = {}
         self.positions: dict[str, Coord] = {}
         self.partners: dict[str, str] = {}  # last-known links, which death clears in the world
@@ -35,8 +40,9 @@ class Social:
         events: Sequence[Event],
         config: AgentConfig,
         embed: Embed | None = None,
+        ticks_per_day: int = 1,
     ) -> list[tuple[str, MemoryItem]]:
-        """Form this tick's memories; returns what was added, in order.
+        """Form this tick's memories and apply the opinion rules; returns the memories added.
 
         New texts are embedded in one call before anything is stored, so a failing
         embedder leaves the store untouched.
@@ -56,8 +62,26 @@ class Social:
         self.ensure_vectors((item.text for _, item in added), state.tick, embed)
         for vid, item in added:
             self.memories.add(vid, item, config.memory_max)
+        self._apply_opinion_rules(events, config, ticks_per_day)
         self.memories.prune(state.villagers)
+        self.opinions.prune(state.villagers)
         return added
+
+    def _apply_opinion_rules(
+        self, events: Sequence[Event], config: AgentConfig, ticks_per_day: int
+    ) -> None:
+        for event in events:
+            delta = config.opinion_rules.get(event.kind)
+            if delta is None:
+                continue
+            if event.kind == COUPLE_FORMED:
+                note = f"partners since day {event.tick // ticks_per_day}"
+                pair = sorted(str(v) for v in event.data["villagers"])
+                for holder, other in (pair, pair[::-1]):
+                    self.opinions.adjust(holder, other, delta, note, config)
+            elif event.kind == PROPOSAL_EXPIRED:
+                proposer, target = str(event.data["actor"]), str(event.data["target"])
+                self.opinions.adjust(proposer, target, delta, IGNORED_NOTE, config)
 
     def ensure_vectors(self, texts: Iterable[str], tick: int, embed: Embed | None) -> None:
         """Embed the texts we hold no vector for, in one call (cache hits after a resume)."""
@@ -107,6 +131,7 @@ class Social:
     def to_dict(self) -> dict[str, Any]:
         return {
             "memories": self.memories.to_dict(),
+            "opinions": self.opinions.to_dict(),
             "goals": {vid: list(g) for vid, g in sorted(self.goals.items())},
             "positions": {vid: list(p) for vid, p in sorted(self.positions.items())},
             "partners": dict(sorted(self.partners.items())),
@@ -116,6 +141,7 @@ class Social:
     def from_dict(cls, data: Mapping[str, Any]) -> Social:
         social = cls()
         social.memories = MemoryStore.from_dict(data.get("memories", {}))
+        social.opinions = Opinions.from_dict(data.get("opinions", {}))
         social.goals = {str(v): tuple(str(x) for x in g) for v, g in data.get("goals", {}).items()}
         social.positions = {
             str(v): Coord(int(p[0]), int(p[1])) for v, p in data.get("positions", {}).items()

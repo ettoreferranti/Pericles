@@ -166,7 +166,13 @@ class Controller:
 
     def observe(self, state: WorldState, events: Sequence[Event]) -> None:
         """Form memories, then learn from failures (avoid the target, or idle)."""
-        self.social.observe(state, events, self.config, self.embed)
+        self.social.observe(
+            state,
+            events,
+            self.config,
+            self.embed,
+            self.ctx.config.calendar.ticks_per_day,
+        )
         for event in events:
             if event.kind not in WATCHED or not failed_event(event):
                 continue
