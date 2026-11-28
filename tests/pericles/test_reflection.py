@@ -233,6 +233,45 @@ def test_a_failing_embedder_applies_nothing(registry: Registry, make_world: Make
 
 
 @pytest.mark.req("REQ-AGT-007")
+def test_a_reflection_batch_embeds_once_and_applies_all_or_nothing(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: every valid reflection's memories are embedded in one call before any is
+    applied, so a failing embedder leaves the whole batch unapplied."""
+    config = AgentConfig()
+    answers = {
+        "ada": reply([("Ada thinks.", 3)], goals=["rest"]),
+        "bram": reply([("Bram thinks.", 3), ("Bram again.", 2)], goals=["farm"]),
+    }
+    rules = [FakeRule((answers[v],), kind=REFLECT_KIND, villager=v) for v in answers]
+    calls: list[list[str]] = []
+    down = {"Bram thinks."}  # the embedder fails on Bram's memories, once
+
+    def embed(requests: Sequence[EmbedRequest]) -> list[Vector]:
+        texts = [r.text for r in requests]
+        if down.intersection(texts):
+            down.clear()
+            raise RuntimeError("embedder down")
+        calls.append(texts)
+        return [(1.0, 0.0) for _ in requests]
+
+    state = village(make_world)
+    adults = [state.villagers["ada"], state.villagers["bram"]]
+    social = Social()
+    gateway, _ = gateway_for(rules)
+    planner = plan_minds(["m"], gateway.complete_all, config, 7, social, embed)["m"]
+    with pytest.raises(RuntimeError, match="embedder down"):
+        planner.reflect(view_of(registry, state, config), adults)
+    assert social.to_dict() == Social().to_dict() and planner.take_events() == []
+    gateway, _ = gateway_for(rules)
+    planner = plan_minds(["m"], gateway.complete_all, config, 7, social, embed)["m"]
+    planner.reflect(view_of(registry, state, config), adults)
+    assert calls == [["Ada thinks.", "Bram again.", "Bram thinks."]]
+    assert social.goals == {"ada": ("rest",), "bram": ("farm",)}
+    assert [k for k, _ in planner.take_events()] == ["reflected", "reflected"]
+
+
+@pytest.mark.req("REQ-AGT-007")
 @pytest.mark.parametrize(
     ("answer", "error"),
     [

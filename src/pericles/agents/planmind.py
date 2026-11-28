@@ -215,6 +215,7 @@ class PlanMind:
             for v in villagers
         ]
         by_id = {v.id: v for v in villagers}
+        checked: list[tuple[str, Reflection | None, str | None]] = []
         for result in self.complete(batch):
             vid = result.request.villager
             value = cast(Reflection | None, result.value)
@@ -224,10 +225,21 @@ class PlanMind:
                 error = result.error
             if error is None and value is not None:
                 error = check_reflection(value, by_id[vid], state, self.config)
+            checked.append((vid, value, error))
+        # One embed call for the batch, before anything is applied: all or nothing.
+        texts = [
+            m.text
+            for _, value, error in checked
+            if value is not None and error is None
+            for m in value.memories
+        ]
+        self.social.ensure_vectors(texts, view.tick, self.embed)
+        for vid, value, error in checked:
             if error is not None or value is None:
                 self._note("reflection_invalid", actor=vid, error=error)
                 continue
-            apply_reflection(value, vid, view.tick, self.social, state, self.config, self.embed)
+            # Already embedded above; None keeps a failed live embed from being retried.
+            apply_reflection(value, vid, view.tick, self.social, state, self.config, None)
             self._note(
                 "reflected",
                 actor=vid,
