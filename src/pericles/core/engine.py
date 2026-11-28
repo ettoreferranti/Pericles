@@ -50,10 +50,15 @@ def _in_order(intents: Sequence[Intent]) -> list[Intent]:
 
 
 class Engine:
-    def __init__(self, registry: Registry, config: EngineConfig | None = None) -> None:
+    def __init__(
+        self,
+        registry: Registry,
+        config: EngineConfig | None = None,
+        restricted: frozenset[str] = frozenset(),
+    ) -> None:
         self.registry = registry
         self.config = config if config is not None else EngineConfig()
-        self.context = Context.build(registry, self.config)
+        self.context = Context.build(registry, self.config, restricted)
         self._handlers: dict[type[Intent], Handler] = {
             MoveTo: self._move_to,
             Wait: self._wait,

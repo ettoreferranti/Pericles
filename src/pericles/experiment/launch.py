@@ -62,7 +62,7 @@ def _controller(experiment: Experiment, engine: Engine, gateway: Gateway) -> Con
 def start(experiment: Experiment, out: Path) -> Session:
     """Build and check everything first, so a run that cannot start leaves no directory."""
     state = build_world(experiment)
-    engine = Engine(experiment.registry, experiment.engine)
+    engine = Engine(experiment.registry, experiment.engine, experiment.restricted)
     backends = _backends(experiment)
     if experiment.llm.cache == "replay":  # a resumed replay run already holds its copy
         assert experiment.llm.cache_from is not None
@@ -107,7 +107,7 @@ def reopen(out: Path) -> Session:
     gateway: Gateway | None = None
     try:
         experiment = experiment_from_mapping(run_dir.config, run_dir.path)
-        engine = Engine(experiment.registry, experiment.engine)
+        engine = Engine(experiment.registry, experiment.engine, experiment.restricted)
         backends = _backends(experiment)
         gateway = open_gateway(experiment.llm, backends, run_dir)
         controller = _controller(experiment, engine, gateway)

@@ -19,7 +19,7 @@ map:
   start_terrain: grass
   start_radius: 6
 population:
-  - {id: ada, name: Ada, sex: female, age_days: 210, model: llama, skills: {foraging: 20.0}, inventory: {berries: 4}}
+  - {id: ada, name: Ada, sex: female, age_days: 210, model: llama, knowledge: [mint_coins], skills: {foraging: 20.0}, inventory: {berries: 4}}
   - {id: bram, name: Bram, sex: male, age_days: 260, model: llama, skills: {woodcutting: 25.0}, inventory: {berries: 4}}
   - {id: cora, name: Cora, sex: female, age_days: 180, model: llama, skills: {masonry: 20.0}, inventory: {berries: 4}}
   - {id: dov, name: Dov, sex: male, age_days: 300, model: llama, skills: {woodcutting: 15.0, masonry: 10.0}, inventory: {berries: 4}}
@@ -27,6 +27,12 @@ population:
   - {id: fenn, name: Fenn, sex: male, age_days: 140, model: llama, skills: {hunting: 20.0}, inventory: {berries: 4}}
   - {id: greta, name: Greta, sex: female, age_days: 380, traits: [fearful], skills: {foraging: 30.0}, inventory: {berries: 4}}
   - {id: hugo, name: Hugo, sex: male, age_days: 220, traits: [], skills: {masonry: 25.0}, inventory: {berries: 4}}
+# Minting is not in the common manual: only Ada knows it (she must teach it), and a Mint stands
+# at the start.
+knowledge:
+  restricted: [mint_coins]
+buildings:
+  - {kind: mint, ownership: communal}
 agents:
   drawn_traits: 2
 llm:

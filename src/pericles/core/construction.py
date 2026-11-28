@@ -12,6 +12,7 @@ from pericles.core.buildings import (
     remaining_cost,
     storage_capacity,
 )
+from pericles.core.content.schema import BuildingDef
 from pericles.core.context import Context, reject
 from pericles.core.events import EventSink
 from pericles.core.geometry import Coord
@@ -51,6 +52,22 @@ def _ownership(state: WorldState, intent: PlaceBuilding) -> Ownership | None:
         return None
 
 
+def site_problem(
+    ctx: Context, state: WorldState, definition: BuildingDef, origin: Coord
+) -> str | None:
+    """Why `definition` cannot stand with its footprint at `origin`, or None if it can."""
+    tiles = footprint(origin, definition.footprint)
+    if not all(state.tilemap.in_bounds(tile) for tile in tiles):
+        return "out_of_bounds"
+    if not all(ctx.registry.terrains[state.tilemap.terrain_at(tile)].walkable for tile in tiles):
+        return "bad_terrain"
+    if not _occupied(ctx, state).isdisjoint(tiles):
+        return "occupied"
+    if not definition.entrance and any(v.pos in tiles for v in state.villagers.values()):
+        return "occupied"
+    return None
+
+
 def place_building(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> None:
     assert isinstance(intent, PlaceBuilding)
     registry = ctx.registry
@@ -65,14 +82,9 @@ def place_building(ctx: Context, state: WorldState, intent: Intent, sink: EventS
         return reject(sink, intent, "bad_ownership")
     origin = Coord(*intent.origin)
     tiles = footprint(origin, definition.footprint)
-    if not all(state.tilemap.in_bounds(tile) for tile in tiles):
-        return reject(sink, intent, "out_of_bounds")
-    if not all(registry.terrains[state.tilemap.terrain_at(tile)].walkable for tile in tiles):
-        return reject(sink, intent, "bad_terrain")
-    if not _occupied(ctx, state).isdisjoint(tiles):
-        return reject(sink, intent, "occupied")
-    if not definition.entrance and any(v.pos in tiles for v in state.villagers.values()):
-        return reject(sink, intent, "occupied")
+    problem = site_problem(ctx, state, definition, origin)
+    if problem is not None:
+        return reject(sink, intent, problem)
     if not near(villager.pos, tiles):
         return reject(sink, intent, "not_at_location")
     building_id = f"b{state.next_building}"

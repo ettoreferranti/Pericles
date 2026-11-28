@@ -7,7 +7,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -21,9 +21,13 @@ from pydantic import (
 
 from pericles.agents.config import AgentConfig
 from pericles.agents.prompt import TemplateError, load_template
+from pericles.core.buildings import Building, Ownership
 from pericles.core.config import EngineConfig
+from pericles.core.construction import site_problem
 from pericles.core.content.loader import ContentError, read_yaml
 from pericles.core.content.registry import Registry, base_pack_path, load_registry
+from pericles.core.context import Context
+from pericles.core.geometry import Coord
 from pericles.core.inventory import bundle_weight
 from pericles.core.mapgen import Band, MapParams, Vein, generate_map, start_area, validate
 from pericles.core.nodes import place_nodes
@@ -42,7 +46,18 @@ from pericles.experiment.settings import (
 from pericles.experiment.traits import draw_traits
 from pericles.llm.config import LLMConfig
 
-SECTIONS = ("seed", "packs", "map", "population", "run", "engine", "agents", "llm")
+SECTIONS = (
+    "seed",
+    "packs",
+    "map",
+    "population",
+    "knowledge",
+    "buildings",
+    "run",
+    "engine",
+    "agents",
+    "llm",
+)
 REQUIRED = ("seed", "map", "population", "run")
 BASE = "base"
 ID = r"^[a-z][a-z0-9_]*$"
@@ -70,6 +85,16 @@ class VillagerSpec(_Spec):
     inventory: dict[StrictStr, Annotated[StrictInt, Field(gt=0)]] = Field(default_factory=dict)
 
 
+class KnowledgeSpec(_Spec):
+    restricted: tuple[StrictStr, ...] = ()
+
+
+class BuildingSpec(_Spec):
+    kind: Annotated[StrictStr, Field(pattern=ID)]
+    ownership: Literal["communal", "personal"]
+    owner: Annotated[StrictStr, Field(pattern=ID)] | None = None
+
+
 class RunSpec(_Spec):
     days: Annotated[StrictInt, Field(gt=0)]
     snapshot_every_days: Annotated[StrictInt, Field(gt=0)]
@@ -87,6 +112,8 @@ class Experiment:
     llm: LLMConfig
     registry: Registry
     resolved: dict[str, Any]
+    restricted: frozenset[str] = frozenset()
+    buildings: tuple[BuildingSpec, ...] = ()
 
 
 def _path(loc: Sequence[int | str]) -> str:
@@ -242,6 +269,36 @@ def _population(data: object, registry: Registry, engine: EngineConfig) -> tuple
     return tuple(specs)
 
 
+def _restricted(data: object, registry: Registry) -> tuple[str, ...]:
+    """Recipe or building ids kept out of the common manual (SOC-003 AC3, ECO-003 AC3)."""
+    spec: KnowledgeSpec = _pydantic(KnowledgeSpec, {} if data is None else data, "knowledge")
+    teachable = set(registry.recipes) | set(registry.buildings)
+    for i, ident in enumerate(spec.restricted):
+        if ident not in teachable:
+            raise ExperimentError(f"knowledge.restricted[{i}]: unknown id {ident!r}")
+    return spec.restricted
+
+
+def _buildings(
+    data: object, registry: Registry, population: Sequence[VillagerSpec]
+) -> tuple[BuildingSpec, ...]:
+    specs: list[BuildingSpec] = []
+    for i, entry in enumerate(_list([] if data is None else data, "buildings")):
+        where = f"buildings[{i}]"
+        spec: BuildingSpec = _pydantic(BuildingSpec, entry, where)
+        if spec.kind not in registry.buildings:
+            raise ExperimentError(f"{where}.kind: unknown building {spec.kind!r}")
+        if spec.ownership == "personal":
+            if spec.owner is None:
+                raise ExperimentError(f"{where}.owner: a personal building needs an owner")
+            if all(spec.owner != v.id for v in population):
+                raise ExperimentError(f"{where}.owner: unknown villager {spec.owner!r}")
+        elif spec.owner is not None:
+            raise ExperimentError(f"{where}.owner: only a personal building has an owner")
+        specs.append(spec)
+    return tuple(specs)
+
+
 def _llm_paths(llm: LLMConfig, base_dir: Path) -> LLMConfig:
     """Fake replies and cache_from resolve against the experiment file (ADR-0017 §9)."""
 
@@ -301,6 +358,8 @@ def experiment_from_mapping(raw: object, base_dir: Path) -> Experiment:
             )
         except ValueError as error:
             raise ExperimentError(f"agents.{error}") from None
+        restricted = _restricted(raw.get("knowledge"), registry)
+        buildings = _buildings(raw.get("buildings"), registry, population)
         run: RunSpec = _pydantic(RunSpec, raw["run"], "run")
     except SettingsError as error:
         raise ExperimentError(str(error)) from None
@@ -309,12 +368,27 @@ def experiment_from_mapping(raw: object, base_dir: Path) -> Experiment:
         "packs": [BASE if p == base_pack_path() else str(p) for p in packs],
         "map": json.loads(json.dumps(dataclasses.asdict(params))),
         "population": [spec.model_dump(mode="json", exclude_defaults=True) for spec in population],
+        "knowledge": {"restricted": list(restricted)},
+        "buildings": [spec.model_dump(mode="json", exclude_none=True) for spec in buildings],
         "run": run.model_dump(mode="json"),
         "engine": engine_data,
         "agents": agents_data,
         "llm": llm_config_to_mapping(llm),
     }
-    return Experiment(seed, packs, params, population, run, engine, agents, llm, registry, resolved)
+    return Experiment(
+        seed,
+        packs,
+        params,
+        population,
+        run,
+        engine,
+        agents,
+        llm,
+        registry,
+        resolved,
+        frozenset(restricted),
+        buildings,
+    )
 
 
 def load_experiment(path: Path) -> Experiment:
@@ -360,4 +434,33 @@ def build_world(experiment: Experiment) -> WorldState:
             villager.inventory.add(registry, item, qty)
         villagers.append(villager)
     nodes = place_nodes(experiment.seed, tilemap, registry)
-    return WorldState.new(experiment.seed, tilemap, villagers, nodes)
+    state = WorldState.new(experiment.seed, tilemap, villagers, nodes)
+    _place_buildings(experiment, state, centre)
+    return state
+
+
+def _place_buildings(experiment: Experiment, state: WorldState, centre: Coord) -> None:
+    """Starting buildings stand complete, nearest the start centre, in list order."""
+    ctx = Context.build(experiment.registry, experiment.engine, experiment.restricted)
+    tilemap = state.tilemap
+    origins = sorted(
+        (Coord(x, y) for y in range(tilemap.height) for x in range(tilemap.width)),
+        key=lambda c: (centre.manhattan(c), c.y, c.x),
+    )
+    for i, spec in enumerate(experiment.buildings):
+        definition = experiment.registry.buildings[spec.kind]
+        origin = next((o for o in origins if site_problem(ctx, state, definition, o) is None), None)
+        if origin is None:
+            raise ExperimentError(f"buildings[{i}]: no free place near the start")
+        owners = (spec.owner,) if spec.owner is not None else ()
+        ident = f"b{state.next_building}"
+        state.next_building += 1
+        state.buildings[ident] = Building(
+            ident,
+            spec.kind,
+            origin,
+            Ownership(spec.ownership, owners),
+            delivered=dict(definition.cost),
+            work_done=float(definition.build_work),
+            complete=True,
+        )
