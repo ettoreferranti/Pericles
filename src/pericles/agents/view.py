@@ -20,7 +20,7 @@ from pericles.core.construction import blocked_tiles
 from pericles.core.context import Context
 from pericles.core.geometry import Coord
 from pericles.core.intents import Intent, MoveTo
-from pericles.core.life import at_home
+from pericles.core.life import at_home, sleeping
 from pericles.core.lifecycle import food_stock
 from pericles.core.nodes import Node
 from pericles.core.state import Villager, WorldState
@@ -307,6 +307,17 @@ class View:
 
     def tiles(self, building: Building) -> list[Coord]:
         return building_tiles(building, self.ctx.registry)
+
+    def watchers(self, villager: Villager) -> list[Villager]:
+        """The awake adults who could see `villager`: within `witness_radius`, by id."""
+        return [
+            other
+            for _, other in sorted(self.state.villagers.items())
+            if other.id != villager.id
+            and other.adult
+            and not sleeping(other)
+            and other.pos.manhattan(villager.pos) <= self.config.witness_radius
+        ]
 
     def home(self, villager: Villager) -> Building | None:
         home = self.state.buildings.get(villager.home) if villager.home is not None else None

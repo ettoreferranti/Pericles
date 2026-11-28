@@ -7,8 +7,11 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from pericles.agents.config import MAX_IMPORTANCE, AgentConfig
+from pericles.agents.config import MAX_IMPORTANCE, AgentConfig, day_and_year
+from pericles.core.buildings import COMMUNAL, Building
+from pericles.core.calendar import Calendar
 from pericles.core.events import Event
+from pericles.core.state import WorldState
 from pericles.llm.types import EmbedRequest, Vector
 
 if TYPE_CHECKING:
@@ -17,6 +20,7 @@ if TYPE_CHECKING:
 Embed = Callable[[Sequence[EmbedRequest]], list[Vector]]
 
 SOURCES = ("witnessed", "reflection", "hearsay")
+WITNESSED_KINDS = ("item_taken", "item_deposited", "work_done", "delivered")
 
 
 @dataclass(frozen=True)
@@ -55,7 +59,16 @@ def _pair(data: Mapping[str, Any]) -> list[str]:
     return [str(v) for v in data["villagers"]]
 
 
-def _text(event: Event, n: Mapping[str, str]) -> tuple[str, tuple[str, ...]] | None:
+def bundle(items: Mapping[str, int]) -> str:
+    """ "6 berries and 2 wood": quantities by item, sorted by item."""
+    parts = [f"{qty} {item}" for item, qty in sorted(items.items())]
+    *rest, last = parts or [""]
+    return f"{', '.join(rest)} and {last}" if rest else last
+
+
+def _text(
+    event: Event, n: Mapping[str, str], calendar: Calendar | None
+) -> tuple[str, tuple[str, ...]] | None:
     """(text, villager ids involved) for a notable event; ids are not yet sorted."""
     d = event.data
 
@@ -98,16 +111,100 @@ def _text(event: Event, n: Mapping[str, str]) -> tuple[str, tuple[str, ...]] | N
         return f"{name('actor')}'s {d['need']} became critical.", (str(d["actor"]),)
     if kind == "tool_broken":
         return f"{name('actor')}'s {d['item']} broke.", (str(d["actor"]),)
+    return _exchange_text(event, name, calendar)
+
+
+def _exchange_text(
+    event: Event, name: Callable[[str], str], calendar: Calendar | None
+) -> tuple[str, tuple[str, ...]] | None:
+    """The notable kinds of dialogue and exchange (ADR-0020)."""
+    d = event.data
+    kind = event.kind
+    if kind == "trade_executed":
+        text = (
+            f"{name('a')} traded {bundle(d['a_gives'])} for {name('b')}'s {bundle(d['b_gives'])}."
+        )
+        return text, (str(d["a"]), str(d["b"]))
+    if kind == "gift":
+        text = f"{name('giver')} gave {name('receiver')} {bundle(d['items'])}."
+        return text, (str(d["giver"]), str(d["receiver"]))
+    promise = (str(d.get("promisor")), str(d.get("promisee")))
+    if kind == "promise_made":
+        if calendar is None:
+            raise ValueError("promise_made needs the calendar to say when it falls due")
+        day, year = day_and_year(calendar, int(d["due_tick"]))
+        text = (
+            f"{name('promisor')} promised {name('promisee')} {bundle(d['give'])} "
+            f"by day {day} of year {year}."
+        )
+        return text, promise
+    if kind == "promise_kept":
+        text = (
+            f"{name('promisor')} kept the promise to give {name('promisee')} {bundle(d['give'])}."
+        )
+        return text, promise
+    if kind == "promise_broken":
+        give = {
+            i: d["delivered"].get(i, 0) + d["owed"].get(i, 0) for i in {*d["delivered"], *d["owed"]}
+        }
+        text = (
+            f"{name('promisor')} broke the promise to give {name('promisee')} {bundle(give)}; "
+            f"{bundle(d['delivered']) or 'nothing'} came."
+        )
+        return text, promise
+    if kind in ("lesson_started", "taught"):
+        who = (str(d["teacher"]), str(d["learner"]))
+        if kind == "taught":
+            return f"{name('learner')} learned {d['knowledge']} from {name('teacher')}.", who
+        return f"{name('teacher')} began teaching {name('learner')} {d['knowledge']}.", who
+    if kind in ("help_refused", "dialogue_declined"):
+        who = (str(d["actor"]), str(d["target"]))
+        if kind == "help_refused":
+            return f"{name('actor')} refused to help {name('target')}: {d['reason']}", who
+        return f"{name('actor')} would not talk with {name('target')}.", who
     return None
 
 
-def notable(event: Event, names: Mapping[str, str]) -> tuple[str, tuple[str, ...]] | None:
+def notable(
+    event: Event, names: Mapping[str, str], *, calendar: Calendar | None = None
+) -> tuple[str, tuple[str, ...]] | None:
     """`(text, about)` if `event` is worth remembering, else None. `about` is sorted ids."""
-    found = _text(event, names)
+    found = _text(event, names, calendar)
     if found is None:
         return None
     text, about = found
     return text, tuple(sorted(set(about)))
+
+
+def _store(building: Building, names: Mapping[str, str]) -> str:
+    """The store as named in a memory, from its ownership: whose it is, and what kind."""
+    ownership = building.ownership
+    if ownership.kind == COMMUNAL:
+        return f"the communal {building.kind}"
+    owners = " and ".join(names.get(o, o) for o in ownership.owners)
+    return f"{owners}'s {building.kind}"
+
+
+def witnessed(event: Event, names: Mapping[str, str], state: WorldState) -> tuple[str, str] | None:
+    """`(text, actor)` for a routine act that bystanders remember, else None (SOC-011)."""
+    d = event.data
+    kind = event.kind
+    if kind not in WITNESSED_KINDS:
+        return None
+    actor = str(d["actor"])
+    who = names.get(actor, actor)
+    if kind == "work_done":
+        return f"{who} finished {d['ident']}.", actor
+    building = state.buildings.get(str(d["building"]))
+    if building is None:
+        return None
+    if kind == "delivered":
+        return f"{who} brought {d['qty']} {d['item']} to the {building.kind} site.", actor
+    store = _store(building, names)
+    amount = f"{d['qty']} {d['item']}"
+    if kind == "item_taken":
+        return f"{who} took {amount} from {store}.", actor
+    return f"{who} put {amount} into {store}.", actor
 
 
 class MemoryStore:

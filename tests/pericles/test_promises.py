@@ -73,7 +73,9 @@ def test_promise_records_terms_and_is_kept_when_gifts_cover_it(
     assert state.promises["p0-a-0"].delivered == {"wood": 1}
     run(engine, state, [Give("a", "b", (("wood", 3),))])
     events = run(engine, state)
-    assert of(events, "promise_kept") == [{"id": "p0-a-0"}]
+    assert of(events, "promise_kept") == [
+        {"id": "p0-a-0", "promisor": "a", "promisee": "b", "give": {"wood": 4}}
+    ]
     assert not state.promises
     assert not of(run(engine, state), "promise_broken")
 
@@ -152,7 +154,9 @@ def test_a_loan_is_a_gift_then_a_promise_to_repay(econ: Registry, make_world: Ma
     assert made.delivered == {}
     run(engine, state, [Give("b", "a", (("wood", 2),))])
     assert state.promises["p0-b-0"].delivered == {"wood": 2}
-    assert of(run(engine, state), "promise_kept") == [{"id": "p0-b-0"}]
+    assert of(run(engine, state), "promise_kept") == [
+        {"id": "p0-b-0", "promisor": "b", "promisee": "a", "give": {"wood": 2}}
+    ]
 
 
 @pytest.mark.req("REQ-SOC-002")
@@ -292,4 +296,6 @@ def test_a_give_in_the_due_tick_itself_keeps_the_promise(
     run(engine, state, [talk(promise("a", (("wood", 1),), 2))])
     run(engine, state)
     events = run(engine, state, [Give("a", "b", (("wood", 1),))])
-    assert of(events, "promise_kept") == [{"id": "p0-a-0"}]
+    assert of(events, "promise_kept") == [
+        {"id": "p0-a-0", "promisor": "a", "promisee": "b", "give": {"wood": 1}}
+    ]

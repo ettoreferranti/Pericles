@@ -6,20 +6,39 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from pericles.agents.config import AgentConfig, day_and_year
-from pericles.agents.memories import Embed, MemoryItem, MemoryStore, notable
+from pericles.agents.memories import Embed, MemoryItem, MemoryStore, notable, witnessed
 from pericles.agents.opinions import Opinions
 from pericles.core.calendar import Calendar
 from pericles.core.events import Event
 from pericles.core.geometry import Coord
+from pericles.core.life import sleeping
 from pericles.core.state import WorldState
 from pericles.llm.backend import BackendError
 from pericles.llm.types import EmbedRequest, Vector
 
 WITNESSED = "witnessed"
 BUILDING_COMPLETED = "building_completed"
-COUPLE_FORMED = "couple_formed"
-PROPOSAL_EXPIRED = "couple_proposal_expired"
-IGNORED_NOTE = "ignored my proposal"
+
+# Opinion rules: event kind -> (who holds the opinion, whom it is about, whether the other
+# holds one back, the note). A party is an event key, or "key/i" for item i of a list;
+# a note may use {day} and {year}, the day of the event.
+OPINION_RULES: dict[str, tuple[str, str, bool, str]] = {
+    "couple_formed": (
+        "villagers/0",
+        "villagers/1",
+        True,
+        "partners since day {day} of year {year}",
+    ),
+    "couple_proposal_expired": ("actor", "target", False, "ignored my proposal"),
+    "promise_kept": ("promisee", "promisor", False, "kept a promise"),
+    "promise_broken": ("promisee", "promisor", False, "broke a promise"),
+}
+
+
+def _party(event: Event, key: str) -> str:
+    name, _, index = key.partition("/")
+    value = event.data[name]
+    return str(value[int(index)] if index else value)
 
 
 class Social:
@@ -55,7 +74,7 @@ class Social:
         names.update((vid, v.name) for vid, v in state.villagers.items())
         added: list[tuple[str, MemoryItem]] = []
         for event in events:
-            found = notable(event, names)
+            found = notable(event, names, calendar=calendar)
             importance = config.memory_importance.get(event.kind)
             if found is None or importance is None:
                 continue
@@ -63,6 +82,16 @@ class Social:
             item = MemoryItem(event.tick, text, importance, about, WITNESSED)
             for vid in self._witnesses(state, event, about, config.perception_radius):
                 added.append((vid, item))
+        for event in events:
+            seen = witnessed(event, names, state)
+            importance = config.witness_importance.get(event.kind)
+            if seen is None or importance is None:
+                continue
+            text, actor = seen
+            item = MemoryItem(event.tick, text, importance, (actor,), WITNESSED)
+            added.extend(
+                (vid, item) for vid in self._onlookers(state, actor, config.witness_radius)
+            )
         self.ensure_vectors((item.text for _, item in added), state.tick, embed)
         for vid, item in added:
             self.memories.add(vid, item, config.memory_max)
@@ -78,17 +107,16 @@ class Social:
     ) -> None:
         for event in events:
             delta = config.opinion_rules.get(event.kind)
-            if delta is None:
+            rule = OPINION_RULES.get(event.kind)
+            if delta is None or rule is None:
                 continue
-            if event.kind == COUPLE_FORMED:
-                day, year = day_and_year(calendar, event.tick)
-                note = f"partners since day {day} of year {year}"
-                pair = sorted(str(v) for v in event.data["villagers"])
-                for holder, other in (pair, pair[::-1]):
-                    self.opinions.adjust(holder, other, delta, note, config)
-            elif event.kind == PROPOSAL_EXPIRED:
-                proposer, target = str(event.data["actor"]), str(event.data["target"])
-                self.opinions.adjust(proposer, target, delta, IGNORED_NOTE, config)
+            holder_key, other_key, mutual, note = rule
+            day, year = day_and_year(calendar, event.tick)
+            note = note.format(day=day, year=year)
+            holder, other = _party(event, holder_key), _party(event, other_key)
+            self.opinions.adjust(holder, other, delta, note, config)
+            if mutual:
+                self.opinions.adjust(other, holder, delta, note, config)
 
     def ensure_vectors(self, texts: Iterable[str], tick: int, embed: Embed | None) -> None:
         """Embed the texts we hold no vector for, in one call.
@@ -124,6 +152,17 @@ class Social:
             if vid in about
             or any(self._kin(state, vid, other) for other in about)
             or any(state.villagers[vid].pos.manhattan(p) <= radius for p in points)
+        ]
+
+    def _onlookers(self, state: WorldState, actor: str, radius: int) -> list[str]:
+        """Awake adults other than `actor` within `radius` of them, by id."""
+        where = self._where(state, actor)
+        if where is None:
+            return []
+        return [
+            vid
+            for vid, v in sorted(state.villagers.items())
+            if vid != actor and v.adult and not sleeping(v) and v.pos.manhattan(where) <= radius
         ]
 
     def _where(self, state: WorldState, vid: str) -> Coord | None:

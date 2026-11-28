@@ -133,7 +133,13 @@ def judge(state: WorldState, sink: EventSink) -> None:
         elif promise.due_tick > state.tick:
             continue
         elif not promise.owed():
-            sink.emit("promise_kept", id=ident)
+            sink.emit(
+                "promise_kept",
+                id=ident,
+                promisor=promise.promisor,
+                promisee=promise.promisee,
+                give=dict(promise.give),
+            )
         else:
             sink.emit(
                 "promise_broken",
