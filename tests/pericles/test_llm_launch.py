@@ -55,6 +55,8 @@ TINY: dict[str, Any] = {
 GOOD = [{"replies": ['{"pick": 4}']}]
 DOWN_AFTER_TWO = [{"replies": ['{"pick": 1}', '{"pick": 2}', {"error": "down"}]}]
 REST = json.dumps({"goal": "rest", "steps": [{"action": "rest", "qty": 1}], "reason": "tired"})
+# Changes nothing: until M2c task 8 the plan minds' Social is not saved with the run.
+THOUGHT = json.dumps({"memories": [], "opinion_updates": [], "goals": []})
 LONG_REST = json.dumps(
     {"goal": "rest", "steps": [{"action": "rest", "qty": 12}], "reason": "a long day ahead"}
 )
@@ -271,7 +273,8 @@ def plan_rows(gateway: Gateway) -> list[tuple[Any, ...]]:
 def test_villagers_with_a_model_plan_through_the_gateway(tmp_path: Path) -> None:
     """AC1/AC3: a started run with a model villager logs plan_made events with triggers."""
     out = tmp_path / "out"
-    path = experiment_file(tmp_path, [{"kind": "plan", "replies": [REST]}])
+    replies = [{"kind": "plan", "replies": [REST]}, {"kind": "reflection", "replies": [THOUGHT]}]
+    path = experiment_file(tmp_path, replies)
     session = start(load_experiment(path), out)
     advance(session, days=1)
     rows = calls_of(session.gateway)
@@ -284,7 +287,10 @@ def test_villagers_with_a_model_plan_through_the_gateway(tmp_path: Path) -> None
     assert made[0].data["triggers"] == ["idle"] and made[0].data["model"] == "m"
     assert {e.data["actor"] for e in made} == {"a", "b"}
     assert not [e for e in events if e.kind in ("plan_invalid", "mind_fallback")]
-    assert rows and all(r.template == "plan.v3" and r.kind == "plan" for r in rows)
+    versions = {"plan": "plan.v3", "reflection": "reflect.v1"}
+    assert rows and all(r.template == versions[r.kind] for r in rows)
+    assert {r.kind for r in rows} == {"plan", "reflection"}
+    assert [e.data["actor"] for e in events if e.kind == "reflected"] == ["a", "b"]
     assert all(r.valid for r in rows)
 
 
@@ -295,14 +301,18 @@ def test_template_version_is_in_meta_json(tmp_path: Path) -> None:
     session = start(load_experiment(experiment_file(tmp_path, GOOD)), out)
     session.close()
     meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
-    assert meta["templates"] == {"plan": "plan.v3"}
+    assert meta["templates"] == {"plan": "plan.v3", "reflection": "reflect.v1"}
     assert meta["llm_mode"] == "wait"  # the gateway's run metadata stays
 
 
 def test_resume_mid_plan_continues_without_a_new_call(tmp_path: Path) -> None:
     """Review Focus 2: stop mid-plan, reopen, continue; the event log equals an
     uninterrupted run's and the reopened backend gets no plan call until a trigger fires."""
-    path = experiment_file(tmp_path, [{"kind": "plan", "replies": [LONG_REST]}])
+    replies = [
+        {"kind": "plan", "replies": [LONG_REST]},
+        {"kind": "reflection", "replies": [THOUGHT]},
+    ]
+    path = experiment_file(tmp_path, replies)
     whole = start(load_experiment(path), tmp_path / "a")
     advance(whole, days=2)
     expected_rows = plan_rows(whole.gateway)

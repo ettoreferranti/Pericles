@@ -27,6 +27,15 @@ from pericles.agents.prompt import (
     plan_messages,
     query_text,
 )
+from pericles.agents.reflection import (
+    REFLECT_KIND,
+    REFLECT_PARTS,
+    Reflection,
+    apply_reflection,
+    check_reflection,
+    living_updates,
+    reflection_messages,
+)
 from pericles.agents.scripted import ScriptedMind
 from pericles.agents.social import Social
 from pericles.agents.view import Decision, View
@@ -121,6 +130,7 @@ class PlanMind:
         self.template = template
         self.social = social
         self.embed = embed
+        self.reflect_template = load_template(config.reflection_template, REFLECT_PARTS)
         self.records: dict[str, Record] = {}
         self._events: list[tuple[str, dict[str, Any]]] = []
 
@@ -183,6 +193,48 @@ class PlanMind:
 
     def restore(self, parsed: object) -> None:
         self.records = cast(dict[str, Record], parsed)
+
+    # -- Reflection --------------------------------------------------------------------
+
+    def reflect(self, view: View, villagers: Sequence[Villager]) -> None:
+        """One reflection request per villager, in one batch and with no retries (REQ-AGT-007)."""
+        if not villagers:
+            return
+        template, state = self.reflect_template, view.state
+        batch = [
+            Request(
+                REFLECT_KIND,
+                v.id,
+                view.tick,
+                self.model,
+                reflection_messages(view, v, self.social, template),
+                seed_for(self.seed, v.id, view.tick),
+                output=Reflection,
+                template=template.version,
+            )
+            for v in villagers
+        ]
+        by_id = {v.id: v for v in villagers}
+        for result in self.complete(batch):
+            vid = result.request.villager
+            value = cast(Reflection | None, result.value)
+            if result.backend_error is not None:
+                error: str | None = f"backend: {result.backend_error}"
+            else:
+                error = result.error
+            if error is None and value is not None:
+                error = check_reflection(value, by_id[vid], state, self.config)
+            if error is not None or value is None:
+                self._note("reflection_invalid", actor=vid, error=error)
+                continue
+            apply_reflection(value, vid, view.tick, self.social, state, self.config, self.embed)
+            self._note(
+                "reflected",
+                actor=vid,
+                memories=len(value.memories),
+                opinion_updates=len(living_updates(value, state)),
+                goals=list(self.social.goals[vid]),
+            )
 
     # -- Steps -------------------------------------------------------------------------
 

@@ -72,7 +72,8 @@ def start(experiment: Experiment, out: Path) -> Session:
         assert experiment.llm.cache_from is not None
         replay_source(Path(experiment.llm.cache_from))
     existed = out.exists()
-    templates = {"plan": experiment.agents.plan_template}
+    agents = experiment.agents
+    templates = {"plan": agents.plan_template, "reflection": agents.reflection_template}
     run_dir = RunDirectory.create(
         out,
         experiment.resolved,

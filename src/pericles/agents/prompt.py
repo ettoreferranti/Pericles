@@ -34,6 +34,9 @@ RELIEVED_BY = {
 }
 
 
+NO_RETRY = string.Template("")  # the retry part of a template whose calls are not retried
+
+
 class TemplateError(ValueError):
     """A prompt template version is missing or incomplete."""
 
@@ -43,22 +46,26 @@ class Template:
     version: str
     system: string.Template
     user: string.Template
-    retry: string.Template
+    retry: string.Template = NO_RETRY
 
 
-def template_paths(version: str) -> list[Path]:
-    return [PROMPTS / f"{version}.{part}.txt" for part in PARTS]
+def template_paths(version: str, parts: Sequence[str] = PARTS) -> list[Path]:
+    return [PROMPTS / f"{version}.{part}.txt" for part in parts]
 
 
-def load_template(version: str) -> Template:
-    paths = template_paths(version)
+def load_template(version: str, parts: Sequence[str] = PARTS) -> Template:
+    """The template's `parts` (a subset of `PARTS`, with system and user) from its files."""
+    paths = template_paths(version, parts)
     missing = [p.name for p in paths if not p.is_file()]
     if missing:
         raise TemplateError(
             f"prompt template {version!r}: missing {', '.join(missing)} in {PROMPTS}"
         )
-    system, user, retry = (string.Template(p.read_text(encoding="utf-8")) for p in paths)
-    return Template(version, system, user, retry)
+    loaded = {
+        part: string.Template(p.read_text(encoding="utf-8"))
+        for part, p in zip(parts, paths, strict=True)
+    }
+    return Template(version, **loaded)
 
 
 @dataclass(frozen=True)
@@ -180,8 +187,8 @@ def _plan(situation: Situation) -> Section:
     return Section("Your plan", tuple(lines), ALWAYS)
 
 
-def _goals(situation: Situation) -> Section:
-    return Section("Your goals", tuple(f"- {g}" for g in situation.recall.goals), ALWAYS)
+def _goals(goals: Sequence[str]) -> Section:
+    return Section("Your goals", tuple(f"- {g}" for g in goals), ALWAYS)
 
 
 def _days_ago(days: int) -> str:
@@ -190,21 +197,23 @@ def _days_ago(days: int) -> str:
     return "yesterday" if days == 1 else f"{days} days ago"
 
 
-def _memories(view: View, situation: Situation) -> Section:
+def _memories(
+    view: View, memories: Sequence[MemoryItem], title: str = "What you remember"
+) -> Section:
     calendar = view.ctx.config.calendar
     today = calendar.time_of(view.state.tick).day
     lines = []
-    for item in situation.recall.memories:
+    for item in memories:
         when = calendar.time_of(item.tick)
         hour = when.minute_of_day // MINUTES_PER_HOUR
         mark = MARKED.get(item.source, "")
         lines.append(f"- {_days_ago(today - when.day)}, hour {hour}: {item.text}{mark}")
-    return Section("What you remember", tuple(lines), MEMORIES)
+    return Section(title, tuple(lines), MEMORIES)
 
 
-def _opinions(situation: Situation) -> Section:
+def _opinions(opinions: Sequence[tuple[str, str, Opinion]]) -> Section:
     lines = []
-    for vid, name, opinion in situation.recall.opinions:
+    for vid, name, opinion in opinions:
         note = f"; {opinion.note}" if opinion.note else ""
         lines.append(f"- {name} ({vid}): trust {opinion.trust:+.1f}{note}")
     return Section("What you think of others", tuple(lines), OPINIONS)
@@ -361,15 +370,16 @@ def _actions(catalog: Catalog) -> Section:
 def sections(
     view: View, villager: Villager, situation: Situation, catalog: Catalog
 ) -> list[Section]:
-    goals = _goals(situation)
+    remembered = situation.recall
+    goals = _goals(remembered.goals)
     return [
         _you(view, villager),
         _traits(view, villager),
         _needs(view, villager),
         *([goals] if goals.lines else []),  # never trimmed, but left out when there are none
         _plan(situation),
-        _memories(view, situation),
-        _opinions(situation),
+        _memories(view, remembered.memories),
+        _opinions(remembered.opinions),
         _belongings(view, villager),
         _family(view, villager),
         _nearby(view, villager),

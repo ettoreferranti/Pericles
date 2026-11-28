@@ -64,6 +64,8 @@ def test_golden_run_exercises_plans_retries_and_steps(recorded: tuple[str, Path]
     kinds = [e.kind for e in events]
     assert kinds.count("plan_made") >= 4
     assert "plan_step" in kinds
+    assert kinds.count("reflected") >= 1
+    assert any(e.kind == "reflection_invalid" and e.data["actor"] == "cora" for e in events)
     invalid = next(
         i for i, e in enumerate(events) if e.kind == "plan_invalid" and e.data["actor"] == "cora"
     )

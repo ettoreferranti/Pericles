@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol, runtime_checkable
 
-from pericles.agents.config import AgentConfig
+from pericles.agents.config import AgentConfig, ticks_for_hours
 from pericles.agents.memories import Embed
 from pericles.agents.social import Social
 from pericles.agents.view import Decision, Memory, NodeIndex, OriginCache, View
@@ -47,6 +47,13 @@ class Planner(Protocol):
     def parse(self, data: Mapping[str, Any]) -> object: ...
 
     def restore(self, parsed: object) -> None: ...
+
+
+@runtime_checkable
+class Reflector(Protocol):
+    """A planner whose adults reflect once a day (REQ-AGT-007)."""
+
+    def reflect(self, view: View, villagers: Sequence[Villager]) -> None: ...
 
 
 def failed_event(event: Event) -> bool:
@@ -122,6 +129,8 @@ class Controller:
             if (villager.path or villager.activity is not None) and not view.urgent(villager):
                 continue
             due.append(villager)
+        if self._reflecting(state.tick):
+            self._reflect(view, state)
         for key, planner in self._planners():
             group = [v for v in due if v.adult and v.model == key]
             if group:
@@ -141,6 +150,19 @@ class Controller:
                 continue
             intents.append(decision.intent)
         return intents
+
+    def _reflecting(self, tick: int) -> bool:
+        calendar = self.ctx.config.calendar
+        per_hour = ticks_for_hours(calendar.tick_minutes, 1.0)
+        return tick % calendar.ticks_per_day == self.config.reflection_hour * per_hour
+
+    def _reflect(self, view: View, state: WorldState) -> None:
+        """Every living adult on a reflecting planner, due or not, in id order."""
+        adults = [state.villagers[vid] for vid in sorted(state.villagers)]
+        for key, planner in self._planners():
+            group = [v for v in adults if v.adult and v.model == key]
+            if group and isinstance(planner, Reflector):
+                planner.reflect(view, group)
 
     def _planners(self) -> list[tuple[str, Planner]]:
         return [(k, m) for k, m in sorted(self.minds.items()) if isinstance(m, Planner)]
