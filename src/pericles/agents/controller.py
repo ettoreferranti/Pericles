@@ -171,7 +171,7 @@ class Controller:
             events,
             self.config,
             self.embed,
-            ticks_per_day=self.ctx.config.calendar.ticks_per_day,
+            calendar=self.ctx.config.calendar,
         )
         for event in events:
             if event.kind not in WATCHED or not failed_event(event):

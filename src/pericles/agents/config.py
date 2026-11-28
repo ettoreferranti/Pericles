@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from pericles.core.calendar import Calendar
+
 RELIEFS = ("eat", "sleep", "shelter")
 MAX_LEVEL = 100.0
 TRIGGERS = ("idle", "step_completed", "step_failed", "need", "periodic")  # ADR-0018 §2
@@ -22,6 +24,12 @@ MINUTES_PER_HOUR = 60  # a unit, not a parameter
 HOURS_PER_DAY = 24  # a unit, not a parameter
 MAX_IMPORTANCE = 10  # the scale of memory importance (spec §5.2)
 MAX_TRUST_DELTA = 2.0  # trust spans [-1, 1], so one change cannot exceed its whole width
+
+
+def day_and_year(calendar: Calendar, tick: int) -> tuple[int, int]:
+    """The 1-based day of the year and the 1-based year of `tick`."""
+    when = calendar.time_of(tick)
+    return when.day % calendar.days_per_year + 1, when.year + 1
 
 
 def ticks_for_hours(tick_minutes: int, hours: float) -> int:

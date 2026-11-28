@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 
-from pericles.agents.config import MINUTES_PER_HOUR, RELIEFS
+from pericles.agents.config import MINUTES_PER_HOUR, RELIEFS, day_and_year
 from pericles.agents.memories import MemoryItem
 from pericles.agents.opinions import Opinion
 from pericles.agents.plan import Catalog, Plan
@@ -126,13 +126,13 @@ def _you(view: View, villager: Villager) -> Section:
         age = "an adult"
     sex = villager.sex or "of no stated sex"
     when = calendar.time_of(view.state.tick)
-    day = when.day % calendar.days_per_year
+    day, year = day_and_year(calendar, view.state.tick)
     hour = when.minute_of_day // MINUTES_PER_HOUR
     return Section(
         "You",
         (
             f"You are {villager.name} ({villager.id}), {sex}, {age}.",
-            f"It is {when.season}, day {day + 1} of the year, hour {hour}.",
+            f"It is {when.season}, day {day} of year {year}, hour {hour}.",
         ),
         ALWAYS,
     )
@@ -184,14 +184,21 @@ def _goals(situation: Situation) -> Section:
     return Section("Your goals", tuple(f"- {g}" for g in situation.recall.goals), ALWAYS)
 
 
+def _days_ago(days: int) -> str:
+    if days == 0:
+        return "today"
+    return "yesterday" if days == 1 else f"{days} days ago"
+
+
 def _memories(view: View, situation: Situation) -> Section:
     calendar = view.ctx.config.calendar
+    today = calendar.time_of(view.state.tick).day
     lines = []
     for item in situation.recall.memories:
         when = calendar.time_of(item.tick)
         hour = when.minute_of_day // MINUTES_PER_HOUR
         mark = MARKED.get(item.source, "")
-        lines.append(f"- day {when.day}, hour {hour}: {item.text}{mark}")
+        lines.append(f"- {_days_ago(today - when.day)}, hour {hour}: {item.text}{mark}")
     return Section("What you remember", tuple(lines), MEMORIES)
 
 

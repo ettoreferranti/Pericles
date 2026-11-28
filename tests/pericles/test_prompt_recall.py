@@ -77,8 +77,9 @@ def test_prompt_shows_goals_memories_and_opinions(
     registry: Registry, make_world: MakeWorld
 ) -> None:
     """AC1: current goals, retrieved memories (hearsay marked) and opinions are in the prompt,
-    in the documented section order."""
+    in the documented section order. Memories are dated relative to today."""
     state = village(make_world)
+    state.tick = at(2, 20)
     memory = Recall(
         goals=("build a house",),
         memories=(
@@ -86,17 +87,20 @@ def test_prompt_shows_goals_memories_and_opinions(
             mem(at(0, 9), "Zed took the last bread.", "hearsay", ("zed",)),
             mem(at(1, 21), "The winter will be hard.", "reflection"),
         ),
-        opinions=(("bram", "Bram", Opinion(0.3, "partners since day 2")),),
+        opinions=(("bram", "Bram", Opinion(0.3, "partners since day 3 of year 1")),),
     )
     text = prompt(registry, state, memory)
     assert "## Your goals\n- build a house\n" in text
     assert (
         "## What you remember\n"
-        "- day 2, hour 14: Bram and Cara became partners.\n"
-        "- day 0, hour 9: Zed took the last bread. (heard)\n"
-        "- day 1, hour 21: The winter will be hard. (your thought)\n"
+        "- today, hour 14: Bram and Cara became partners.\n"
+        "- 2 days ago, hour 9: Zed took the last bread. (heard)\n"
+        "- yesterday, hour 21: The winter will be hard. (your thought)\n"
     ) in text
-    assert "## What you think of others\n- Bram (bram): trust +0.3; partners since day 2\n" in text
+    assert (
+        "## What you think of others\n- Bram (bram): trust +0.3; partners since day 3 of year 1\n"
+        in text
+    )
     order = [
         "## You\n",
         "## Traits",
@@ -219,10 +223,11 @@ def test_plan_mind_embeds_queries_and_memories_in_one_call(
     for text in ("A river rose high.", "Zed waved at Bram and Cara."):  # same score but relevance
         social.memories.add("ada", mem(0, text), 10)
     social.opinions.adjust("ada", "bram", 0.2, "kind", agents)
-    social.opinions.adjust("ada", "zed", -0.5, "rude", agents)  # zed is not involved
+    social.opinions.adjust("ada", "dan", -0.5, "rude", agents)  # dan is alive but not involved
     minds = plan_minds(["m"], gateway.complete_all, agents, 7, social, gateway.embed_all)
     controller = scripted_controller(Engine(registry, default_config()).context, agents, minds)
-    controller.intents(make_world(["." * 16] * 16, people))
+    dan = Villager("dan", "Dan", Coord(15, 15))  # out of everyone's sight, and no relative
+    controller.intents(make_world(["." * 16] * 16, [*people, dan]))
     assert len(backend.embed_calls) == 1
     (texts,) = backend.embed_calls
     assert {f"{p.name} found a berry bush." for p in people} < set(texts)
@@ -234,7 +239,7 @@ def test_plan_mind_embeds_queries_and_memories_in_one_call(
     assert ": Cara found a berry bush.\n" in prompts["cara"]
     assert "## Your goals" not in prompts["bram"]
     assert ": Zed waved at Bram and Cara.\n" in prompts["ada"]  # the query is about Bram, Cara
-    assert "A river rose high." not in prompts["ada"] and "(zed)" not in prompts["ada"]
+    assert "A river rose high." not in prompts["ada"] and "(dan)" not in prompts["ada"]
 
 
 @pytest.mark.req("REQ-AGT-002")

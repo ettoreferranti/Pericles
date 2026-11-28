@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from pericles.agents.config import AgentConfig
+from pericles.agents.config import AgentConfig, day_and_year
 from pericles.agents.memories import Embed, MemoryItem, MemoryStore, notable
 from pericles.agents.opinions import Opinions
+from pericles.core.calendar import Calendar
 from pericles.core.events import Event
 from pericles.core.geometry import Coord
 from pericles.core.state import WorldState
@@ -27,7 +28,8 @@ class Social:
         self.goals: dict[str, tuple[str, ...]] = {}
         self.positions: dict[str, Coord] = {}
         self.partners: dict[str, str] = {}  # last-known links, which death clears in the world
-        self.vectors: dict[str, Vector] = {}  # by memory text; rebuilt on resume, never saved
+        # By text: memories and recall queries alike; rebuilt on resume, never saved.
+        self.vectors: dict[str, Vector] = {}
 
     def see(self, state: WorldState) -> None:
         """Record where every living villager is and who their partner is."""
@@ -41,7 +43,7 @@ class Social:
         config: AgentConfig,
         embed: Embed | None = None,
         *,
-        ticks_per_day: int,
+        calendar: Calendar,
     ) -> list[tuple[str, MemoryItem]]:
         """Form this tick's memories and apply the opinion rules; returns the memories added.
 
@@ -63,20 +65,21 @@ class Social:
         self.ensure_vectors((item.text for _, item in added), state.tick, embed)
         for vid, item in added:
             self.memories.add(vid, item, config.memory_max)
-        self._apply_opinion_rules(events, config, ticks_per_day)
+        self._apply_opinion_rules(events, config, calendar)
         self.memories.prune(state.villagers)
         self.opinions.prune(state.villagers)
         return added
 
     def _apply_opinion_rules(
-        self, events: Sequence[Event], config: AgentConfig, ticks_per_day: int
+        self, events: Sequence[Event], config: AgentConfig, calendar: Calendar
     ) -> None:
         for event in events:
             delta = config.opinion_rules.get(event.kind)
             if delta is None:
                 continue
             if event.kind == COUPLE_FORMED:
-                note = f"partners since day {event.tick // ticks_per_day}"
+                day, year = day_and_year(calendar, event.tick)
+                note = f"partners since day {day} of year {year}"
                 pair = sorted(str(v) for v in event.data["villagers"])
                 for holder, other in (pair, pair[::-1]):
                     self.opinions.adjust(holder, other, delta, note, config)
