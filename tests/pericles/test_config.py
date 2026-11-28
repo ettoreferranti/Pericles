@@ -154,3 +154,25 @@ def test_several_broken_rules_are_all_reported() -> None:
     with pytest.raises(ValueError) as error:
         EngineConfig(max_health=0.0, gestation_days=0)
     assert str(error.value) == "max_health must be positive; gestation_days must be positive"
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_dialogue_and_exchange_defaults() -> None:
+    """REQ-SOC-001 AC1: the dialogue radius, lesson length and promise horizon are parameters."""
+    config = EngineConfig()
+    assert (config.dialogue_radius, config.teach_hours, config.max_promise_days) == (3, 4.0, 7)
+
+
+@pytest.mark.req("REQ-SOC-001")
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"dialogue_radius": 0}, "dialogue_radius must be at least 1"),
+        ({"teach_hours": 0.0}, "teach_hours must be positive"),
+        ({"max_promise_days": 0}, "max_promise_days must be at least 1"),
+    ],
+)
+def test_bad_dialogue_settings_fail(kwargs: dict[str, object], message: str) -> None:
+    """REQ-SOC-001 AC1: nonsensical dialogue settings fail by name."""
+    with pytest.raises(ValueError, match=message):
+        EngineConfig(**kwargs)  # type: ignore[arg-type]

@@ -44,7 +44,7 @@ from pericles.core.state import Villager, WorldState
 from pericles.llm.types import Message, Request, Result
 
 Complete = Callable[[Sequence[Request]], list[Result]]
-IDLE, STEP_COMPLETED, STEP_FAILED, NEED, PERIODIC = TRIGGERS
+IDLE, STEP_COMPLETED, STEP_FAILED, NEED, PERIODIC, _DIALOGUE = TRIGGERS  # dialogue: fired from M3a
 KIND = "plan"
 STALLED = "the plan made no progress"
 SEED_BYTES = 4  # request seeds are unsigned 32-bit integers

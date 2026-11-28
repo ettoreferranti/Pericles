@@ -57,6 +57,10 @@ class EngineConfig:
     family_events: tuple[str, ...] = ("born", "died", "couple_formed", "came_of_age")
     village_events: tuple[str, ...] = ("building_completed", "technology_learned")
     childhood_memory_limit: int = 20
+    # Dialogue and exchange (ADR-0020)
+    dialogue_radius: int = 3
+    teach_hours: float = 4.0
+    max_promise_days: int = 7
     # Experiment guard (ADR-0017 §9): a typo in map size must not hang map generation
     max_map_tiles: int = 1_048_576
 
@@ -101,6 +105,9 @@ def _problems(c: EngineConfig) -> list[str]:
             "model_rule 'fixed' needs adult_model",
         ),
         (c.childhood_memory_limit >= 0, "childhood_memory_limit must be non-negative"),
+        (c.dialogue_radius >= 1, "dialogue_radius must be at least 1"),
+        (c.teach_hours > 0, "teach_hours must be positive"),
+        (c.max_promise_days >= 1, "max_promise_days must be at least 1"),
         (c.max_map_tiles >= 1, "max_map_tiles must be at least 1"),
     ]
     return [message for ok, message in checks if not ok]
