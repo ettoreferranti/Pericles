@@ -1,6 +1,7 @@
 # An LLM village: six adults planned by a local Ollama model, two scripted (ADR-0018).
-# Needs `ollama serve` and `ollama pull llama3.1:8b`. Replay a recorded run with
-# llm: {cache: replay, cache_from: ../runs/<name>} (paths resolve against this file).
+# Needs `ollama serve`, `ollama pull llama3.1:8b` and `ollama pull nomic-embed-text`.
+# Replay a recorded run with llm: {cache: replay, cache_from: ../runs/<name>}
+# (paths resolve against this file).
 seed: 1
 packs: [base]
 map:
@@ -33,6 +34,7 @@ llm:
     local: {kind: ollama}
   models:
     llama: {backend: local, name: "llama3.1:8b"}
+  embedder: {backend: local, name: nomic-embed-text}
 run:
   days: 3
   snapshot_every_days: 1

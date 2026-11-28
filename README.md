@@ -8,7 +8,7 @@ experimenter can change during a run.
 - Requirements: [docs/requirements/](docs/requirements/README.md)
 - Architecture decisions: [docs/adr/](docs/adr/README.md)
 
-Status: M1 Headless sim is done (M1a to M1d), with every M1 requirement Implemented, including REQ-NFR-003 (at least 1000 scripted ticks/s with 150 villagers on a 128×128 map). M2a, the LLM gateway, is done. M2b, LLM plan minds, is done. Next is M2c: memory, reflection and opinions.
+Status: M1 Headless sim is done (M1a to M1d), with every M1 requirement Implemented, including REQ-NFR-003 (at least 1000 scripted ticks/s with 150 villagers on a 128×128 map). M2 LLM minds is done (M2a to M2c), with every M2 requirement Implemented: the LLM gateway, plan minds, memory, reflection, opinions and the LLM budget. Next is M3: society.
 
 ## Run a village
 
@@ -23,6 +23,8 @@ uv run pytest -m perf                                      # perf test (target m
 ### Language models
 
 Villagers with a `model:` are planned by that model (ADR-0018). When a trigger fires (idle, step done or failed, a need reaching its level, or every `replan_hours`), the villager asks for a short plan of village jobs, which plain code then carries out. Invalid plans are retried with the error, then the scripted mind takes over for `fallback_hours`. Plans, retries and fallbacks appear in `events.sqlite`. `experiments/llm-village.yaml` is a ready example: `uv run pericles run experiments/llm-village.yaml --out runs/llm`.
+
+Villagers also remember (ADR-0019). Notable events they take part in or witness, such as a death, a birth, a new couple or a finished building, become memories. Each memory has an importance, and trust rules from the config adjust their opinions of each other. Once a day, at `reflection_hour`, each model adult makes one reflection call that turns recent memories into lasting ones, updates trust and revises its goals. Plan prompts then recall the best memories, scored by recency, importance and relevance, along with the opinions and goals. Relevance needs an embedder, `llm: {embedder: {backend: local, name: nomic-embed-text}}` (run `ollama pull nomic-embed-text`). Embeddings are cached and logged like other calls. With no embedder, recall uses only recency and importance. Memories, opinions and goals are saved in every snapshot, so `pericles resume` continues with them.
 
 All calls go through the gateway (ADR-0017), which checks the models when a run starts (it fails fast if a model is missing) and keeps a response cache and call log. Configure backends and models in the experiment's `llm:` section:
 

@@ -1,0 +1,170 @@
+"""What villagers remember and think of each other (ADR-0019)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
+
+from pericles.agents.config import AgentConfig, day_and_year
+from pericles.agents.memories import Embed, MemoryItem, MemoryStore, notable
+from pericles.agents.opinions import Opinions
+from pericles.core.calendar import Calendar
+from pericles.core.events import Event
+from pericles.core.geometry import Coord
+from pericles.core.state import WorldState
+from pericles.llm.backend import BackendError
+from pericles.llm.types import EmbedRequest, Vector
+
+WITNESSED = "witnessed"
+BUILDING_COMPLETED = "building_completed"
+COUPLE_FORMED = "couple_formed"
+PROPOSAL_EXPIRED = "couple_proposal_expired"
+IGNORED_NOTE = "ignored my proposal"
+
+
+class Social:
+    def __init__(self) -> None:
+        self.memories = MemoryStore()
+        self.opinions = Opinions()
+        self.goals: dict[str, tuple[str, ...]] = {}
+        self.positions: dict[str, Coord] = {}
+        self.partners: dict[str, str] = {}  # last-known links, which death clears in the world
+        # By text: memories and recall queries alike; rebuilt on resume, never saved.
+        self.vectors: dict[str, Vector] = {}
+
+    def see(self, state: WorldState) -> None:
+        """Record where every living villager is and who their partner is."""
+        self.positions = {vid: v.pos for vid, v in state.villagers.items()}
+        self.partners = {vid: v.partner for vid, v in state.villagers.items() if v.partner}
+
+    def observe(
+        self,
+        state: WorldState,
+        events: Sequence[Event],
+        config: AgentConfig,
+        embed: Embed | None = None,
+        *,
+        calendar: Calendar,
+    ) -> list[tuple[str, MemoryItem]]:
+        """Form this tick's memories and apply the opinion rules; returns the memories added.
+
+        New texts are embedded in one call before anything is stored, so an embedder that
+        raises (wait mode) leaves the store untouched; a live failure stores them unembedded.
+        """
+        names = {vid: d.name for vid, d in state.dead.items()}
+        names.update((vid, v.name) for vid, v in state.villagers.items())
+        added: list[tuple[str, MemoryItem]] = []
+        for event in events:
+            found = notable(event, names)
+            importance = config.memory_importance.get(event.kind)
+            if found is None or importance is None:
+                continue
+            text, about = found
+            item = MemoryItem(event.tick, text, importance, about, WITNESSED)
+            for vid in self._witnesses(state, event, about, config.perception_radius):
+                added.append((vid, item))
+        self.ensure_vectors((item.text for _, item in added), state.tick, embed)
+        for vid, item in added:
+            self.memories.add(vid, item, config.memory_max)
+        self._apply_opinion_rules(events, config, calendar)
+        self.memories.prune(state.villagers)
+        self.opinions.prune(state.villagers)
+        for vid in [v for v in self.goals if v not in state.villagers]:
+            del self.goals[vid]
+        return added
+
+    def _apply_opinion_rules(
+        self, events: Sequence[Event], config: AgentConfig, calendar: Calendar
+    ) -> None:
+        for event in events:
+            delta = config.opinion_rules.get(event.kind)
+            if delta is None:
+                continue
+            if event.kind == COUPLE_FORMED:
+                day, year = day_and_year(calendar, event.tick)
+                note = f"partners since day {day} of year {year}"
+                pair = sorted(str(v) for v in event.data["villagers"])
+                for holder, other in (pair, pair[::-1]):
+                    self.opinions.adjust(holder, other, delta, note, config)
+            elif event.kind == PROPOSAL_EXPIRED:
+                proposer, target = str(event.data["actor"]), str(event.data["target"])
+                self.opinions.adjust(proposer, target, delta, IGNORED_NOTE, config)
+
+    def ensure_vectors(self, texts: Iterable[str], tick: int, embed: Embed | None) -> None:
+        """Embed the texts we hold no vector for, in one call.
+
+        A `BackendError` (the live failure mode) leaves those vectors absent, so their
+        relevance is 0; anything else, such as `BackendUnavailable` in wait mode, propagates.
+        """
+        if embed is None:
+            return
+        missing = sorted({t for t in texts if t not in self.vectors})
+        if not missing:
+            return
+        requests = [EmbedRequest("", tick, text) for text in missing]
+        try:
+            vectors = embed(requests)
+        except BackendError:
+            return
+        self.vectors.update(zip(missing, vectors, strict=True))
+
+    def _witnesses(
+        self, state: WorldState, event: Event, about: tuple[str, ...], radius: int
+    ) -> list[str]:
+        if event.kind in ("need_critical", "tool_broken"):
+            return [vid for vid in about if vid in state.villagers]
+        centres = [self._where(state, vid) for vid in about]
+        if event.kind == BUILDING_COMPLETED:
+            building = state.buildings.get(str(event.data["building"]))
+            centres = [building.origin] if building is not None else []
+        points = [c for c in centres if c is not None]
+        return [
+            vid
+            for vid in sorted(state.villagers)
+            if vid in about
+            or any(self._kin(state, vid, other) for other in about)
+            or any(state.villagers[vid].pos.manhattan(p) <= radius for p in points)
+        ]
+
+    def _where(self, state: WorldState, vid: str) -> Coord | None:
+        villager = state.villagers.get(vid)
+        return villager.pos if villager is not None else self.positions.get(vid)
+
+    def _kin(self, state: WorldState, vid: str, other: str) -> bool:
+        """True if `vid` is `other`'s partner, parent or child (the dead are looked up too)."""
+        if self.partners.get(vid) == other or self.partners.get(other) == vid:
+            return True
+        return vid in self._parents(state, other) or other in self._parents(state, vid)
+
+    @staticmethod
+    def _parents(state: WorldState, vid: str) -> tuple[str, ...]:
+        if vid in state.villagers:
+            return state.villagers[vid].parents
+        dead = state.dead.get(vid)
+        return dead.parents if dead is not None else ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "memories": self.memories.to_dict(),
+            "opinions": self.opinions.to_dict(),
+            "goals": {vid: list(g) for vid, g in sorted(self.goals.items())},
+            "positions": {vid: list(p) for vid, p in sorted(self.positions.items())},
+            "partners": dict(sorted(self.partners.items())),
+        }
+
+    def replace_with(self, other: Social) -> None:
+        """Take on `other`'s state in place, so everyone holding this object sees it."""
+        self.memories, self.opinions, self.goals = other.memories, other.opinions, other.goals
+        self.positions, self.partners, self.vectors = other.positions, other.partners, other.vectors
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Social:
+        social = cls()
+        social.memories = MemoryStore.from_dict(data.get("memories", {}))
+        social.opinions = Opinions.from_dict(data.get("opinions", {}))
+        social.goals = {str(v): tuple(str(x) for x in g) for v, g in data.get("goals", {}).items()}
+        social.positions = {
+            str(v): Coord(int(p[0]), int(p[1])) for v, p in data.get("positions", {}).items()
+        }
+        social.partners = {str(v): str(p) for v, p in data.get("partners", {}).items()}
+        return social

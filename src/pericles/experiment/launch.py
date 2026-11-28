@@ -9,7 +9,8 @@ from pathlib import Path
 from pericles.agents.controller import Controller
 from pericles.agents.planmind import plan_minds
 from pericles.agents.scripted import scripted_controller
-from pericles.analysis.metrics import daily_survival
+from pericles.agents.social import Social
+from pericles.analysis.metrics import daily_survival, llm_usage
 from pericles.core.engine import Engine
 from pericles.core.state import WorldState
 from pericles.experiment.config import Experiment, build_world, experiment_from_mapping
@@ -42,16 +43,20 @@ def _backends(experiment: Experiment) -> dict[str, Backend]:
     anything is written (§11)."""
     backends = build_backends(experiment.llm)
     if experiment.llm.cache != "replay":
-        check_models(experiment.llm.models, backends)
+        check_models(experiment.llm.models, backends, embedder=experiment.llm.embedder)
     return backends
 
 
 def _controller(experiment: Experiment, engine: Engine, gateway: Gateway) -> Controller:
-    """Scripted minds plus one plan mind per model key (ADR-0018 §1)."""
+    """Scripted minds plus one plan mind per model key (ADR-0018 §1), all sharing one Social
+    and the gateway's embedder, if any (ADR-0019)."""
+    social = Social()
+    embed = gateway.embed_all if gateway.embedder else None
+    agents = experiment.agents
     minds = plan_minds(
-        experiment.llm.models, gateway.complete_all, experiment.agents, experiment.seed
+        experiment.llm.models, gateway.complete_all, agents, experiment.seed, social, embed
     )
-    return scripted_controller(engine.context, experiment.agents, minds)
+    return scripted_controller(engine.context, agents, minds, embed=embed, social=social)
 
 
 def start(experiment: Experiment, out: Path) -> Session:
@@ -63,7 +68,8 @@ def start(experiment: Experiment, out: Path) -> Session:
         assert experiment.llm.cache_from is not None
         replay_source(Path(experiment.llm.cache_from))
     existed = out.exists()
-    templates = {"plan": experiment.agents.plan_template}
+    agents = experiment.agents
+    templates = {"plan": agents.plan_template, "reflect": agents.reflection_template}
     run_dir = RunDirectory.create(
         out,
         experiment.resolved,
@@ -144,4 +150,7 @@ def _write_metrics(session: Session) -> None:
     last = log.last_tick()
     through = 0 if last is None else last + 1
     rows = daily_survival(session.run_dir.config, log.events(), through)
+    if session.gateway.calls is not None:
+        per_day = session.experiment.engine.calendar.ticks_per_day
+        rows += llm_usage(rows, session.gateway.calls.records(), per_day)
     session.run_dir.write_metrics(rows)

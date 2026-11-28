@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import math
 import re
 import threading
 import time
@@ -13,7 +15,7 @@ from typing import Any
 import yaml
 
 from pericles.llm.backend import BackendError, LLMSetupError
-from pericles.llm.types import BackendCall, Completion
+from pericles.llm.types import BackendCall, Completion, Vector
 
 
 @dataclass(frozen=True)
@@ -21,6 +23,9 @@ class FakeError:
     message: str
 
 
+# Dimension of the fake's embeddings: small, as it only has to separate a few test sentences.
+FAKE_EMBED_DIM = 64
+TOKEN = re.compile(r"[a-z0-9]+")
 Reply = str | FakeError
 RULE_KEYS = ("replies", "kind", "villager", "pattern", "delay_s")
 
@@ -100,6 +105,10 @@ class FakeBackend:
         tokens_in = sum(len(m.content.split()) for m in call.messages)
         return Completion(reply, tokens_in, len(reply.split()))
 
+    def embed(self, model: str, texts: Sequence[str]) -> list[Vector]:
+        """Bag-of-words hashing vectors: deterministic, unit length, zero for no words."""
+        return [_embedding(text) for text in texts]
+
     @classmethod
     def from_file(cls, path: Path, *, concurrency: int = 1) -> FakeBackend:
         """Rules from YAML: a list of {replies, kind?, villager?, pattern?, delay_s?}.
@@ -113,6 +122,16 @@ class FakeBackend:
             raise LLMSetupError(f"{path}: expected a list of rules")
         rules = [_rule(entry, f"{path}[{i}]") for i, entry in enumerate(raw)]
         return cls(rules, concurrency=concurrency)
+
+
+def _embedding(text: str) -> Vector:
+    vector = [0.0] * FAKE_EMBED_DIM
+    for token in TOKEN.findall(text.lower()):
+        digest = hashlib.sha256(token.encode("utf-8")).digest()
+        index = int.from_bytes(digest[:4], "big") % FAKE_EMBED_DIM
+        vector[index] += 1.0 if digest[4] % 2 == 0 else -1.0
+    norm = math.sqrt(sum(x * x for x in vector))
+    return tuple(vector) if norm == 0 else tuple(x / norm for x in vector)
 
 
 def _reply(value: object, where: str) -> Reply:

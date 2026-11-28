@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+Vector = tuple[float, ...]
 Role = Literal["system", "user", "assistant"]
 
 
@@ -55,6 +56,15 @@ class Completion:
     text: str
     tokens_in: int
     tokens_out: int
+
+
+@dataclass(frozen=True)
+class EmbedRequest:
+    """A text to embed; `villager` and `tick` say who asked and when."""
+
+    villager: str
+    tick: int
+    text: str
 
 
 @dataclass(frozen=True)

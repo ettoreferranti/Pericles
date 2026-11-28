@@ -156,9 +156,10 @@ AGENT_FORBIDDEN_PACKAGES = ("pericles.experiment", "pericles.server", "pericles.
 # Numeric literals other than 0 and 1 that agents may contain: (file, scope, value) → why.
 AGENT_ALLOWED_NUMBERS: dict[tuple[str, str, float], str] = {
     ("prompt.py", "<module>", rank): "prompt section rank, an ordering and not a parameter"
-    for rank in (2, 3, 4, 5, 99)
+    for rank in (2, 3, 4, 5, 6, 7, 99)
 }
 AGENT_ALLOWED_NUMBERS[("planmind.py", "<module>", 4)] = "request seed width in bytes, a format"
+AGENT_ALLOWED_NUMBERS[("memories.py", "score", 2)] = "maps cosine in [-1, 1] onto [0, 1]"
 AGENT_PARAMETER_MODULES = {"config.py"}
 
 

@@ -48,3 +48,13 @@ def test_schema_constrained_output_validates() -> None:
     value, error = validate(Answer, completion.text)
     assert error is None and isinstance(value, Answer)
     assert completion.tokens_in > 0 and completion.tokens_out > 0
+
+
+@pytest.mark.req("REQ-AGT-006")
+def test_ollama_embeds_with_nomic() -> None:
+    """AC1: the live embedder returns 768-dimensional, repeatable vectors."""
+    backend = OllamaBackend(URL, 300.0, 1)
+    first = backend.embed("nomic-embed-text", ["Bram died", "grain is low"])
+    again = backend.embed("nomic-embed-text", ["Bram died"])
+    assert [len(v) for v in first] == [768, 768]
+    assert first[0] == again[0] != first[1]

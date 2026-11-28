@@ -9,6 +9,7 @@ from pericles.agents.executor import Progress, begin
 from pericles.agents.plan import Plan, Step
 from pericles.agents.planmind import PlanMind, Record, plan_minds, seed_for
 from pericles.agents.scripted import ScriptedMind, scripted_controller
+from pericles.agents.social import Social
 from pericles.core.buildings import Building, Ownership
 from pericles.core.content.registry import Registry
 from pericles.core.engine import Engine
@@ -78,7 +79,7 @@ def setup(
     )
     engine = Engine(registry, default_config())
     controller = scripted_controller(
-        engine.context, agents, plan_minds(["m"], gateway.complete_all, agents, seed=7)
+        engine.context, agents, plan_minds(["m"], gateway.complete_all, agents, 7, Social(), None)
     )
     people = (
         villagers if villagers is not None else [Villager("ada", "Ada", Coord(2, 2), model="m")]
@@ -112,7 +113,7 @@ def mind_of(controller: Controller) -> PlanMind:
 
 
 def test_plan_mind_is_a_planner(registry: Registry) -> None:
-    mind = plan_minds(["m"], lambda rs: [], AgentConfig(), seed=1)["m"]
+    mind = plan_minds(["m"], lambda rs: [], AgentConfig(), 1, Social(), None)["m"]
     assert isinstance(mind, Planner) and isinstance(mind, PlanMind)
 
 
@@ -132,7 +133,7 @@ def test_first_tick_plans_on_idle_and_records_the_trigger(
     state, notes = step(controller, engine, state)
     assert len(backend.calls) == 1
     made = dict(notes)["plan_made"]
-    assert made["triggers"] == ["idle"] and made["model"] == "m" and made["template"] == "plan.v2"
+    assert made["triggers"] == ["idle"] and made["model"] == "m" and made["template"] == "plan.v3"
     assert made["steps"][0] == {"action": "gather", "target": "berries", "qty": 2}
     assert backend.calls[0].seed == seed_for(7, "ada", 0)
 
@@ -623,7 +624,7 @@ def test_records_of_dead_villagers_are_dropped(registry: Registry, make_world: M
 
 def test_record_round_trips_through_its_dict() -> None:
     """ADR-0018 §7: every saved field survives to_dict/from_dict."""
-    mind = plan_minds(["m"], lambda rs: [], AgentConfig(), seed=1)["m"]
+    mind = plan_minds(["m"], lambda rs: [], AgentConfig(), 1, Social(), None)["m"]
     plan = mind.parse({"records": {}})
     assert plan == {}
     record = Record(
@@ -690,7 +691,7 @@ def test_events_carry_their_full_payloads(registry: Registry, make_world: MakeWo
         ],
         "reason": "hungry",
         "retries": 0,
-        "template": "plan.v2",
+        "template": "plan.v3",
     }
     steps = [d for k, d in notes if k == "plan_step"]
     assert steps[:2] == [
@@ -832,14 +833,16 @@ def test_requests_name_kind_villager_tick_seed_and_template(
 
     agents = AgentConfig()
     engine = Engine(registry, default_config())
-    controller = scripted_controller(engine.context, agents, plan_minds(["m"], complete, agents, 7))
+    controller = scripted_controller(
+        engine.context, agents, plan_minds(["m"], complete, agents, 7, Social(), None)
+    )
     state = make_world(ROWS, [Villager("ada", "Ada", Coord(2, 2), model="m")])
     state.tick = 5
     controller.intents(state)
     (request,) = seen
     assert (request.kind, request.villager, request.tick, request.model) == ("plan", "ada", 5, "m")
     assert (request.seed, request.output, request.attempt) == (seed_for(7, "ada", 5), Plan, 0)
-    assert request.template == "plan.v2"
+    assert request.template == "plan.v3"
 
 
 def test_decide_without_a_record_uses_the_fallback(

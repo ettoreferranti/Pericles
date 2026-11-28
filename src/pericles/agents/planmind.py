@@ -10,6 +10,7 @@ from typing import Any, cast
 from pericles.agents.config import RELIEFS, TRIGGERS, AgentConfig, ticks_for_hours
 from pericles.agents.controller import WATCHED, Mind, failed_event
 from pericles.agents.executor import Progress, advance, begin
+from pericles.agents.memories import Embed, recall
 from pericles.agents.plan import (
     Catalog,
     Plan,
@@ -17,8 +18,26 @@ from pericles.agents.plan import (
     check_plan,
     without_ignored_targets,
 )
-from pericles.agents.prompt import Situation, Template, load_template, plan_messages
+from pericles.agents.prompt import (
+    Recall,
+    Situation,
+    Template,
+    involved,
+    load_template,
+    plan_messages,
+    query_text,
+)
+from pericles.agents.reflection import (
+    REFLECT_KIND,
+    REFLECT_PARTS,
+    Reflection,
+    apply_reflection,
+    check_reflection,
+    living_updates,
+    reflection_messages,
+)
 from pericles.agents.scripted import ScriptedMind
+from pericles.agents.social import Social
 from pericles.agents.view import Decision, View
 from pericles.core.events import Event
 from pericles.core.state import Villager, WorldState
@@ -100,6 +119,8 @@ class PlanMind:
         config: AgentConfig,
         seed: int,
         template: Template,
+        social: Social,
+        embed: Embed | None,
     ) -> None:
         self.model = model
         self.complete = complete
@@ -107,6 +128,9 @@ class PlanMind:
         self.config = config
         self.seed = seed
         self.template = template
+        self.social = social
+        self.embed = embed
+        self.reflect_template = load_template(config.reflection_template, REFLECT_PARTS)
         self.records: dict[str, Record] = {}
         self._events: list[tuple[str, dict[str, Any]]] = []
 
@@ -169,6 +193,60 @@ class PlanMind:
 
     def restore(self, parsed: object) -> None:
         self.records = cast(dict[str, Record], parsed)
+
+    # -- Reflection --------------------------------------------------------------------
+
+    def reflect(self, view: View, villagers: Sequence[Villager]) -> None:
+        """One reflection request per villager, in one batch and with no retries (REQ-AGT-007)."""
+        if not villagers:
+            return
+        template, state = self.reflect_template, view.state
+        batch = [
+            Request(
+                REFLECT_KIND,
+                v.id,
+                view.tick,
+                self.model,
+                reflection_messages(view, v, self.social, template),
+                seed_for(self.seed, v.id, view.tick),
+                output=Reflection,
+                template=template.version,
+            )
+            for v in villagers
+        ]
+        by_id = {v.id: v for v in villagers}
+        checked: list[tuple[str, Reflection | None, str | None]] = []
+        for result in self.complete(batch):
+            vid = result.request.villager
+            value = cast(Reflection | None, result.value)
+            if result.backend_error is not None:
+                error: str | None = f"backend: {result.backend_error}"
+            else:
+                error = result.error
+            if error is None and value is not None:
+                error = check_reflection(value, by_id[vid], state, self.config)
+            checked.append((vid, value, error))
+        # One embed call for the batch, before anything is applied: all or nothing.
+        texts = [
+            m.text
+            for _, value, error in checked
+            if value is not None and error is None
+            for m in value.memories
+        ]
+        self.social.ensure_vectors(texts, view.tick, self.embed)
+        for vid, value, error in checked:
+            if error is not None or value is None:
+                self._note("reflection_invalid", actor=vid, error=error)
+                continue
+            # Already embedded above; None keeps a failed live embed from being retried.
+            apply_reflection(value, vid, view.tick, self.social, state, self.config, None)
+            self._note(
+                "reflected",
+                actor=vid,
+                memories=len(value.memories),
+                opinion_updates=len(living_updates(value, state)),
+                goals=list(self.social.goals[vid]),
+            )
 
     # -- Steps -------------------------------------------------------------------------
 
@@ -257,14 +335,43 @@ class PlanMind:
 
     # -- Planning ----------------------------------------------------------------------
 
+    def _situations(self, view: View, asks: Mapping[str, tuple[str, ...]]) -> dict[str, Situation]:
+        """Each asking villager's situation and recall; one embed call covers every query
+        and every memory still without a vector."""
+        villagers, social, config = view.state.villagers, self.social, self.config
+        bare: dict[str, tuple[Situation, frozenset[str], str]] = {}
+        for vid in sorted(asks):
+            record = self.records[vid]
+            situation = Situation(asks[vid], record.plan, record.index, record.failure)
+            who = involved(view, villagers[vid], record.plan, config.perception_radius)
+            query = query_text(situation, [villagers[o].name for o in sorted(who)])
+            bare[vid] = (situation, who, query)
+        texts = [q for _, _, q in bare.values()]
+        texts += [m.text for vid in bare for m in social.memories.of(vid)]
+        social.ensure_vectors(texts, view.tick, self.embed)
+        per_hour = ticks_for_hours(view.ctx.config.calendar.tick_minutes, 1.0)
+        out: dict[str, Situation] = {}
+        for vid, (situation, who, query) in bare.items():
+            vector = social.vectors.get(query)
+            memories = recall(social, vid, view.tick, vector, who, config, per_hour)
+            opinions = tuple(
+                (other, villagers[other].name, opinion)
+                for other, opinion in sorted(social.opinions.of(vid).items())
+                if other in who
+            )
+            remembered = Recall(social.goals.get(vid, ()), tuple(memories), opinions)
+            out[vid] = replace(situation, recall=remembered)
+        return out
+
     def _plan(self, view: View, asks: Mapping[str, tuple[str, ...]]) -> None:
         villagers = view.state.villagers
         catalogs: dict[str, Catalog] = {}
         batch: list[Request] = []
+        situations = self._situations(view, asks)
         for vid in sorted(asks):
-            villager, record = villagers[vid], self.records[vid]
+            villager = villagers[vid]
             catalogs[vid] = catalog_for(view, villager)
-            situation = Situation(asks[vid], record.plan, record.index, record.failure)
+            situation = situations[vid]
             messages = plan_messages(view, villager, situation, catalogs[vid], self.template)
             batch.append(
                 Request(
@@ -362,11 +469,16 @@ class PlanMind:
 
 
 def plan_minds(
-    models: Iterable[str], complete: Complete, config: AgentConfig, seed: int
+    models: Iterable[str],
+    complete: Complete,
+    config: AgentConfig,
+    seed: int,
+    social: Social,
+    embed: Embed | None,
 ) -> dict[str, PlanMind]:
-    """One plan mind per model key, sharing the gateway and the scripted fallback."""
+    """One plan mind per model key, sharing the gateway, the social state and the fallback."""
     template = load_template(config.plan_template)
     return {
-        key: PlanMind(key, complete, ScriptedMind(), config, seed, template)
+        key: PlanMind(key, complete, ScriptedMind(), config, seed, template, social, embed)
         for key in sorted(models)
     }

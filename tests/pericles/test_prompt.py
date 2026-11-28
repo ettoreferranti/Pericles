@@ -268,6 +268,13 @@ def test_age_is_a_life_stage_not_calendar_years(registry: Registry, make_world: 
     assert "years old" not in prompt(registry, state)
 
 
-def test_plan_v2_is_the_default_template_and_v1_still_loads() -> None:
-    assert AgentConfig().plan_template == "plan.v2"
-    assert load_template("plan.v1").version == "plan.v1"
+@pytest.mark.req("REQ-AGT-002")
+def test_the_date_is_a_day_of_a_year_counted_from_one(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: identity gives the 1-based day of the year and the 1-based year."""
+    state = village(make_world)
+    calendar = default_config().calendar
+    assert "day 1 of year 1, hour 0." in prompt(registry, state)
+    state.tick = calendar.ticks_per_day * (calendar.days_per_year + 2) + 14 * 60
+    assert "day 3 of year 2, hour 14." in prompt(registry, state)

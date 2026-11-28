@@ -13,3 +13,20 @@
     - '{"goal": "a house", "steps": [{"action": "gather", "target": "wood", "qty": 4}, {"action": "build", "target": "house"}], "reason": "shelter"}'
     - '{"goal": "rest", "steps": [{"action": "rest", "qty": 2}], "reason": "tired"}'
     - '{"goal": "sleep", "steps": [{"action": "sleep"}], "reason": "night"}'
+- kind: reflection
+  villager: ada
+  replies:
+    - '{"memories": [{"text": "Berries grow near the start.", "importance": 4}], "opinion_updates": [{"villager": "bram", "trust_delta": 0.2, "note": "works hard"}], "goals": ["store food for winter"]}'
+- kind: reflection
+  villager: bram
+  replies:
+    - '{"memories": [], "opinion_updates": [{"villager": "ada", "trust_delta": 0.1, "note": "kind"}], "goals": ["build a house", "build a house"]}'
+- kind: reflection
+  villager: cora
+  replies:
+    - '{"memories": [], "opinion_updates": [{"villager": "cora", "trust_delta": 0.5, "note": "me"}], "goals": []}'
+    - '{"memories": [{"text": "I rested well.", "importance": 2}], "opinion_updates": [], "goals": ["rest"]}'
+- kind: reflection
+  villager: dov
+  replies:
+    - '{"memories": [{"text": "The forest has wood.", "importance": 3}], "opinion_updates": [{"villager": "cora", "trust_delta": -0.1, "note": "keeps to herself"}], "goals": ["gather wood"]}'

@@ -3,13 +3,27 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from pericles.core.events import Event
 
 DEATHS = "deaths"
+LLM_CALLS = "llm_calls"
+LLM_PER_ADULT = "llm_calls_per_adult"
+EMBED = "embed"  # embedding calls are not generation calls and stay out of the budget
+
+
+class Call(Protocol):
+    """What the budget needs of a logged LLM call (`pericles.llm.calls.CallRecord` fits);
+    analysis reads the event schema only, so it does not import the llm package."""
+
+    @property
+    def tick(self) -> int: ...
+
+    @property
+    def kind(self) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -88,3 +102,26 @@ def daily_survival(
         close()
         day += 1
     return rows
+
+
+def llm_usage(rows: Sequence[Row], calls: Iterable[Call], per_day: int) -> list[Row]:
+    """Two rows per day in `rows`: `llm_calls` (every logged call but embeddings, retries,
+    invalid outputs and cache hits included) and `llm_calls_per_adult` (0 with no adults)."""
+    adults = {r.day: r.value for r in rows if r.metric == "adults"}
+    counts = Counter(c.tick // per_day for c in calls if c.kind != EMBED)
+    out: list[Row] = []
+    for day in sorted(adults):
+        n = float(counts[day])
+        out.append(Row(day, LLM_CALLS, n))
+        out.append(Row(day, LLM_PER_ADULT, n / adults[day] if adults[day] else 0.0))
+    return out
+
+
+def budget_line(rows: Sequence[Row], budget: float) -> str:
+    """The mean `llm_calls_per_adult` over complete days against `budget`. The last day in
+    the rows is the current one, still unfinished, so it is left out."""
+    per_adult = {r.day: r.value for r in rows if r.metric == LLM_PER_ADULT}
+    complete = [v for day, v in per_adult.items() if day < max(per_adult, default=0)]
+    mean = sum(complete) / len(complete) if complete else 0.0
+    line = f"LLM calls per adult per day: {mean:.1f} (budget {budget:.0f})"
+    return line + " over budget" if mean > budget else line

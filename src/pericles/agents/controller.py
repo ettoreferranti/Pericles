@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol, runtime_checkable
 
-from pericles.agents.config import AgentConfig
+from pericles.agents.config import AgentConfig, ticks_for_hours
+from pericles.agents.memories import Embed
+from pericles.agents.social import Social
 from pericles.agents.view import Decision, Memory, NodeIndex, OriginCache, View
 from pericles.core.context import Context
 from pericles.core.events import Event
@@ -47,6 +49,13 @@ class Planner(Protocol):
     def restore(self, parsed: object) -> None: ...
 
 
+@runtime_checkable
+class Reflector(Protocol):
+    """A planner whose adults reflect once a day (REQ-AGT-007)."""
+
+    def reflect(self, view: View, villagers: Sequence[Villager]) -> None: ...
+
+
 def failed_event(event: Event) -> bool:
     """True if `event` says the villager's current plan did not work out.
 
@@ -85,13 +94,17 @@ class Controller:
         adult: Mind,
         child: Mind,
         minds: Mapping[str, Mind] | None = None,
+        embed: Embed | None = None,
+        social: Social | None = None,
     ) -> None:
         self.ctx = ctx
+        self.embed = embed
         self.config = config
         self.adult = adult
         self.child = child
         self.minds = dict(minds or {})
         self.memory: dict[str, Memory] = {}
+        self.social = Social() if social is None else social  # shared with the plan minds
         self.fallbacks = 0
         self._index: tuple[dict[str, Node], NodeIndex] | None = None
         self._origins = OriginCache()
@@ -103,6 +116,7 @@ class Controller:
 
     def intents(self, state: WorldState) -> list[Intent]:
         self.memory = {vid: m for vid, m in self.memory.items() if vid in state.villagers}
+        self.social.see(state)
         view = self.view(state)
         due: list[Villager] = []
         for vid in sorted(state.villagers):
@@ -116,6 +130,8 @@ class Controller:
             if (villager.path or villager.activity is not None) and not view.urgent(villager):
                 continue
             due.append(villager)
+        if self._reflecting(state.tick):
+            self._reflect(view, state)
         for key, planner in self._planners():
             group = [v for v in due if v.adult and v.model == key]
             if group:
@@ -135,6 +151,19 @@ class Controller:
                 continue
             intents.append(decision.intent)
         return intents
+
+    def _reflecting(self, tick: int) -> bool:
+        calendar = self.ctx.config.calendar
+        per_hour = ticks_for_hours(calendar.tick_minutes, 1.0)
+        return tick % calendar.ticks_per_day == self.config.reflection_hour * per_hour
+
+    def _reflect(self, view: View, state: WorldState) -> None:
+        """Every living adult on a reflecting planner, due or not, in id order."""
+        adults = [state.villagers[vid] for vid in sorted(state.villagers)]
+        for key, planner in self._planners():
+            group = [v for v in adults if v.adult and v.model == key]
+            if group and isinstance(planner, Reflector):
+                planner.reflect(view, group)
 
     def _planners(self) -> list[tuple[str, Planner]]:
         return [(k, m) for k, m in sorted(self.minds.items()) if isinstance(m, Planner)]
@@ -159,7 +188,14 @@ class Controller:
             return self.adult.decide(view, villager)
 
     def observe(self, state: WorldState, events: Sequence[Event]) -> None:
-        """Learn from the tick's failures: avoid failed targets, idle on untargeted failures."""
+        """Form memories, then learn from failures (avoid the target, or idle)."""
+        self.social.observe(
+            state,
+            events,
+            self.config,
+            self.embed,
+            calendar=self.ctx.config.calendar,
+        )
         for event in events:
             if event.kind not in WATCHED or not failed_event(event):
                 continue
@@ -181,6 +217,7 @@ class Controller:
         out: dict[str, Any] = {
             "fallbacks": self.fallbacks,
             "memory": {vid: self.memory[vid].to_dict() for vid in sorted(self.memory)},
+            "social": self.social.to_dict(),
         }
         planners = self._planners()
         if planners:
@@ -188,11 +225,15 @@ class Controller:
         return out
 
     def load(self, data: Mapping[str, Any]) -> None:
-        """Restore from `to_dict` output. On error the controller is left unchanged."""
+        """Restore from `to_dict` output. On error the controller is left unchanged.
+
+        The Social is restored in place: the plan minds hold the same object."""
         fallbacks = int(data.get("fallbacks", 0))
         memory = {str(k): Memory.from_dict(v) for k, v in data.get("memory", {}).items()}
+        social = Social.from_dict(data.get("social", {}))
         minds = data.get("minds", {})
         parsed = [(p, p.parse(minds[key])) for key, p in self._planners() if key in minds]
         self.fallbacks, self.memory = fallbacks, memory
+        self.social.replace_with(social)
         for planner, value in parsed:
             planner.restore(value)

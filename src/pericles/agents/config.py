@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from pericles.core.calendar import Calendar
+
 RELIEFS = ("eat", "sleep", "shelter")
 MAX_LEVEL = 100.0
 TRIGGERS = ("idle", "step_completed", "step_failed", "need", "periodic")  # ADR-0018 §2
@@ -19,6 +21,15 @@ STEERING = (
     "rules are meant to be broken",
 )
 MINUTES_PER_HOUR = 60  # a unit, not a parameter
+HOURS_PER_DAY = 24  # a unit, not a parameter
+MAX_IMPORTANCE = 10  # the scale of memory importance (spec §5.2)
+MAX_TRUST_DELTA = 2.0  # trust spans [-1, 1], so one change cannot exceed its whole width
+
+
+def day_and_year(calendar: Calendar, tick: int) -> tuple[int, int]:
+    """The 1-based day of the year and the 1-based year of `tick`."""
+    when = calendar.time_of(tick)
+    return when.day % calendar.days_per_year + 1, when.year + 1
 
 
 def ticks_for_hours(tick_minutes: int, hours: float) -> int:
@@ -32,6 +43,30 @@ def _act_at() -> dict[str, float]:
 
 def _urgent_at() -> dict[str, float]:
     return {"eat": 85.0, "sleep": 95.0, "shelter": 85.0}
+
+
+def _memory_importance() -> dict[str, int]:
+    """Importance (1..10) of each notable event kind a villager remembers (ADR-0019 §1)."""
+    return {
+        "died": 9,
+        "born": 7,
+        "couple_formed": 7,
+        "couple_proposed": 5,
+        "couple_proposal_expired": 4,
+        "conceived": 6,
+        "pregnancy_lost": 8,
+        "came_of_age": 5,
+        "building_completed": 4,
+        "technology_learned": 5,
+        "moved_in": 4,
+        "inherited": 5,
+        "need_critical": 6,
+        "tool_broken": 3,
+    }
+
+
+def _opinion_rules() -> dict[str, float]:
+    return {"couple_formed": 0.3, "couple_proposal_expired": -0.1}
 
 
 @dataclass(frozen=True)
@@ -71,9 +106,28 @@ class AgentConfig:
     prompt_budget_tokens: int = 2000
     chars_per_token: float = 4.0
     triggers: tuple[str, ...] = DEFAULT_TRIGGERS
-    plan_template: str = "plan.v2"
+    plan_template: str = "plan.v3"
     steering_phrases: tuple[str, ...] = STEERING
     drawn_traits: int = 0
+    # Memory and recall (ADR-0019)
+    memory_top_k: int = 5
+    memory_max: int = 200
+    memory_recency_decay_per_hour: float = 0.995
+    memory_w_recency: float = 1.0
+    memory_w_importance: float = 1.0
+    memory_w_relevance: float = 1.0
+    memory_reputation_boost: float = 0.5
+    memory_importance: dict[str, int] = field(default_factory=_memory_importance)
+    # Daily reflection and opinions (ADR-0019)
+    reflection_hour: int = 21
+    reflection_template: str = "reflect.v1"
+    reflection_recent: int = 20
+    reflection_max_memories: int = 3
+    reflection_max_goals: int = 3
+    reflection_goal_chars: int = 120
+    opinion_max_delta: float = 0.3
+    opinion_note_chars: int = 120
+    opinion_rules: dict[str, float] = field(default_factory=_opinion_rules)
 
     def __post_init__(self) -> None:
         problems = _problems(self)
@@ -98,7 +152,18 @@ def _problems(c: AgentConfig) -> list[str]:
         c.stall_hours,
         c.rest_hours,
         c.chars_per_token,
+        c.memory_recency_decay_per_hour,
+        c.opinion_max_delta,
+        *c.opinion_rules.values(),
     ]
+    memory_weights = (
+        c.memory_w_recency,
+        c.memory_w_importance,
+        c.memory_w_relevance,
+        c.memory_reputation_boost,
+    )
+    if not all(math.isfinite(v) for v in memory_weights):
+        return ["memory weights must be finite and non-negative"]
     if not all(math.isfinite(v) for v in reals):
         return ["numeric parameters must be finite"]
     non_negative = (
@@ -152,8 +217,39 @@ def _problems(c: AgentConfig) -> list[str]:
             f"triggers must be distinct names from {TRIGGERS} and include idle",
         ),
         (
-            bool(c.plan_template) and all(c.steering_phrases),
+            bool(c.plan_template and c.reflection_template) and all(c.steering_phrases),
             "plan_template and steering phrases must be non-empty",
+        ),
+        (c.memory_top_k >= 1, "memory_top_k must be at least 1"),
+        (c.memory_max >= 1, "memory_max must be at least 1"),
+        (
+            0 < c.memory_recency_decay_per_hour <= 1,
+            "memory_recency_decay_per_hour must be in (0, 1]",
+        ),
+        (all(v >= 0 for v in memory_weights), "memory weights must be finite and non-negative"),
+        (
+            all(1 <= v <= MAX_IMPORTANCE for v in c.memory_importance.values()),
+            f"memory_importance values must be in 1..{MAX_IMPORTANCE}",
+        ),
+        (
+            0 <= c.reflection_hour < HOURS_PER_DAY,
+            f"reflection_hour must be in 0..{HOURS_PER_DAY - 1}",
+        ),
+        (
+            min(
+                c.reflection_recent,
+                c.reflection_max_memories,
+                c.reflection_max_goals,
+                c.opinion_note_chars,
+            )
+            >= 0,
+            "reflection limits must be non-negative",
+        ),
+        (c.reflection_goal_chars >= 1, "reflection_goal_chars must be at least 1"),
+        (0 < c.opinion_max_delta <= MAX_TRUST_DELTA, "opinion_max_delta must be in (0, 2]"),
+        (
+            all(-1 <= v <= 1 for v in c.opinion_rules.values()),
+            "opinion_rules values must be in [-1, 1]",
         ),
     ]
     return [message for ok, message in checks if not ok]

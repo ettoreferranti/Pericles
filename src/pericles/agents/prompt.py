@@ -9,7 +9,9 @@ from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 
-from pericles.agents.config import MINUTES_PER_HOUR, RELIEFS
+from pericles.agents.config import MINUTES_PER_HOUR, RELIEFS, day_and_year
+from pericles.agents.memories import MemoryItem
+from pericles.agents.opinions import Opinion
 from pericles.agents.plan import Catalog, Plan
 from pericles.agents.view import View
 from pericles.core.buildings import COMMUNAL, remaining_cost
@@ -20,13 +22,19 @@ from pericles.llm.types import Message
 PROMPTS = Path(str(files("pericles.agents").joinpath("prompts")))
 PARTS = ("system", "user", "retry")
 ALWAYS = 99  # a rank: sections at this rank are never trimmed
-RECIPES, NEARBY, STORES, FAMILY, BELONGINGS = 1, 2, 3, 4, 5  # ranks, first trimmed to last
+# Ranks, first trimmed to last (ADR-0019 §9).
+RECIPES, NEARBY, MEMORIES, OPINIONS, STORES, FAMILY, BELONGINGS = 1, 2, 3, 4, 5, 6, 7
+# How a memory that was not witnessed is marked, by its source.
+MARKED = {"hearsay": " (heard)", "reflection": " (your thought)"}
 # What relieves a need, by its relief; eating works only from `act_at["eat"]` (the executor).
 RELIEVED_BY = {
     "eat": "eat relieves it, once it is {act_at:.0f} or more",
     "sleep": "only sleep relieves it",
     "shelter": "being at home relieves it",
 }
+
+
+NO_RETRY = string.Template("")  # the retry part of a template whose calls are not retried
 
 
 class TemplateError(ValueError):
@@ -38,22 +46,35 @@ class Template:
     version: str
     system: string.Template
     user: string.Template
-    retry: string.Template
+    retry: string.Template = NO_RETRY
 
 
-def template_paths(version: str) -> list[Path]:
-    return [PROMPTS / f"{version}.{part}.txt" for part in PARTS]
+def template_paths(version: str, parts: Sequence[str] = PARTS) -> list[Path]:
+    return [PROMPTS / f"{version}.{part}.txt" for part in parts]
 
 
-def load_template(version: str) -> Template:
-    paths = template_paths(version)
+def load_template(version: str, parts: Sequence[str] = PARTS) -> Template:
+    """The template's `parts` (a subset of `PARTS`, with system and user) from its files."""
+    paths = template_paths(version, parts)
     missing = [p.name for p in paths if not p.is_file()]
     if missing:
         raise TemplateError(
             f"prompt template {version!r}: missing {', '.join(missing)} in {PROMPTS}"
         )
-    system, user, retry = (string.Template(p.read_text(encoding="utf-8")) for p in paths)
-    return Template(version, system, user, retry)
+    loaded = {
+        part: string.Template(p.read_text(encoding="utf-8"))
+        for part, p in zip(parts, paths, strict=True)
+    }
+    return Template(version, **loaded)
+
+
+@dataclass(frozen=True)
+class Recall:
+    """What a villager brings to mind: goals, memories in score order, opinions by id."""
+
+    goals: tuple[str, ...] = ()
+    memories: tuple[MemoryItem, ...] = ()
+    opinions: tuple[tuple[str, str, Opinion], ...] = ()  # (id, name, opinion)
 
 
 @dataclass(frozen=True)
@@ -62,6 +83,7 @@ class Situation:
     plan: Plan | None
     index: int
     failure: str | None
+    recall: Recall = Recall()
 
 
 @dataclass(frozen=True)
@@ -69,6 +91,7 @@ class Section:
     title: str
     lines: tuple[str, ...]
     rank: int
+    trim_front: bool = False  # trimmed from the first line, not the last
 
 
 def estimate_tokens(text: str, chars_per_token: float) -> int:
@@ -86,14 +109,16 @@ def _shown(parts: Sequence[Section]) -> list[Section]:
 def fit(
     parts: Sequence[Section], budget_tokens: int, chars_per_token: float, fixed_chars: int
 ) -> list[Section]:
-    """Drop last lines of the lowest-ranked trimmable section until the prompt fits."""
+    """Drop last lines (first, for `trim_front`) of the lowest-ranked trimmable section
+    until the prompt fits."""
     current = list(parts)
     while math.ceil((fixed_chars + len(render(_shown(current)))) / chars_per_token) > budget_tokens:
         trimmable = [i for i, s in enumerate(current) if s.rank < ALWAYS and s.lines]
         if not trimmable:
             break
         i = min(trimmable, key=lambda j: (current[j].rank, j))
-        current[i] = replace(current[i], lines=current[i].lines[:-1])
+        lines = current[i].lines
+        current[i] = replace(current[i], lines=lines[1:] if current[i].trim_front else lines[:-1])
     return _shown(current)
 
 
@@ -111,13 +136,13 @@ def _you(view: View, villager: Villager) -> Section:
         age = "an adult"
     sex = villager.sex or "of no stated sex"
     when = calendar.time_of(view.state.tick)
-    day = when.day % calendar.days_per_year
+    day, year = day_and_year(calendar, view.state.tick)
     hour = when.minute_of_day // MINUTES_PER_HOUR
     return Section(
         "You",
         (
             f"You are {villager.name} ({villager.id}), {sex}, {age}.",
-            f"It is {when.season}, day {day + 1} of the year, hour {hour}.",
+            f"It is {when.season}, day {day} of year {year}, hour {hour}.",
         ),
         ALWAYS,
     )
@@ -163,6 +188,58 @@ def _plan(situation: Situation) -> Section:
         lines.append(f"Last step failed: {situation.failure}")
     lines.append(f"Deciding now because: {', '.join(situation.triggers)}")
     return Section("Your plan", tuple(lines), ALWAYS)
+
+
+def _goals(goals: Sequence[str]) -> Section:
+    return Section("Your goals", tuple(f"- {g}" for g in goals), ALWAYS)
+
+
+def _days_ago(days: int) -> str:
+    if days == 0:
+        return "today"
+    return "yesterday" if days == 1 else f"{days} days ago"
+
+
+def _memories(
+    view: View, memories: Sequence[MemoryItem], title: str = "What you remember"
+) -> Section:
+    calendar = view.ctx.config.calendar
+    today = calendar.time_of(view.state.tick).day
+    lines = []
+    for item in memories:
+        when = calendar.time_of(item.tick)
+        hour = when.minute_of_day // MINUTES_PER_HOUR
+        mark = MARKED.get(item.source, "")
+        lines.append(f"- {_days_ago(today - when.day)}, hour {hour}: {item.text}{mark}")
+    return Section(title, tuple(lines), MEMORIES)
+
+
+def _opinions(opinions: Sequence[tuple[str, str, Opinion]]) -> Section:
+    lines = []
+    for vid, name, opinion in opinions:
+        note = f"; {opinion.note}" if opinion.note else ""
+        lines.append(f"- {name} ({vid}): trust {opinion.trust:+.1f}{note}")
+    return Section("What you think of others", tuple(lines), OPINIONS)
+
+
+def involved(view: View, villager: Villager, plan: Plan | None, radius: int) -> frozenset[str]:
+    """The living villagers in perception, the family, and those the plan names."""
+    villagers = view.state.villagers
+    found = {vid for vid, other in villagers.items() if villager.pos.manhattan(other.pos) <= radius}
+    found.update(p for p in (villager.partner, *villager.parents) if p is not None)
+    found.update(vid for vid, other in villagers.items() if villager.id in other.parents)
+    if plan is not None:
+        found.update(s.target for s in plan.steps if s.target is not None)
+    return frozenset(vid for vid in found if vid in villagers and vid != villager.id)
+
+
+def query_text(situation: Situation, names: Sequence[str]) -> str:
+    """What recall is asked about: the plan's goal, the triggers, the involved villagers."""
+    parts = [situation.plan.goal] if situation.plan is not None else []
+    parts.append(", ".join(situation.triggers))
+    if names:
+        parts.append(", ".join(names))
+    return ". ".join(parts)
 
 
 def _belongings(view: View, villager: Villager) -> Section:
@@ -296,11 +373,16 @@ def _actions(catalog: Catalog) -> Section:
 def sections(
     view: View, villager: Villager, situation: Situation, catalog: Catalog
 ) -> list[Section]:
+    remembered = situation.recall
+    goals = _goals(remembered.goals)
     return [
         _you(view, villager),
         _traits(view, villager),
         _needs(view, villager),
+        *([goals] if goals.lines else []),  # never trimmed, but left out when there are none
         _plan(situation),
+        _memories(view, remembered.memories),
+        _opinions(remembered.opinions),
         _belongings(view, villager),
         _family(view, villager),
         _nearby(view, villager),

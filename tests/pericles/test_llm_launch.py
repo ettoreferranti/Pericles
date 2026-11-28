@@ -20,6 +20,8 @@ from pericles.experiment.rundir import RunDirectory
 from pericles.llm.backend import LLMSetupError
 from pericles.llm.cache import CacheMiss, ResponseCache
 from pericles.llm.calls import CallRecord
+from pericles.llm.config import EmbedderSpec
+from pericles.llm.fake import FakeBackend
 from pericles.llm.gateway import BackendUnavailable, Gateway
 from pericles.llm.types import Message, Request
 
@@ -55,6 +57,33 @@ TINY: dict[str, Any] = {
 GOOD = [{"replies": ['{"pick": 4}']}]
 DOWN_AFTER_TWO = [{"replies": ['{"pick": 1}', '{"pick": 2}', {"error": "down"}]}]
 REST = json.dumps({"goal": "rest", "steps": [{"action": "rest", "qty": 1}], "reason": "tired"})
+
+
+def thought(about: str) -> str:
+    """A reflection that adds a memory, adjusts trust in `about` and sets a goal."""
+    return json.dumps(
+        {
+            "memories": [{"text": f"I worked beside {about.upper()}.", "importance": 5}],
+            "opinion_updates": [{"villager": about, "trust_delta": 0.2, "note": "steady"}],
+            "goals": ["store food"],
+        }
+    )
+
+
+# a and b each reflect about the other (an update about oneself is invalid).
+THOUGHTS = [
+    {"kind": "reflection", "villager": "a", "replies": [thought("b")]},
+    {"kind": "reflection", "villager": "b", "replies": [thought("a")]},
+]
+EMBEDDER = {"embedder": {"backend": "f", "name": "fake-embed"}}
+EAT = json.dumps(
+    {
+        "goal": "eat",
+        "steps": [{"action": "eat"}, {"action": "gather", "target": "berries", "qty": 4}],
+        "reason": "hungry",
+    }
+)
+URGENT_EAT = {"kind": "plan", "pattern": "\\(urgent\\)", "replies": [EAT]}
 LONG_REST = json.dumps(
     {"goal": "rest", "steps": [{"action": "rest", "qty": 12}], "reason": "a long day ahead"}
 )
@@ -260,10 +289,12 @@ def test_a_failure_while_opening_the_gateway_leaves_nothing_behind(
 
 
 def plan_rows(gateway: Gateway) -> list[tuple[Any, ...]]:
-    """The call log without timings, for comparing two runs."""
+    """The generation calls without timings, for comparing two runs. Embed rows are left
+    out: vectors are not saved, so a resumed run that records re-embeds what it recalls."""
     return [
         (r.tick, r.villager, r.kind, r.attempt, r.prompt_hash, r.valid, r.template, r.raw)
         for r in calls_of(gateway)
+        if r.kind != "embed"
     ]
 
 
@@ -271,7 +302,8 @@ def plan_rows(gateway: Gateway) -> list[tuple[Any, ...]]:
 def test_villagers_with_a_model_plan_through_the_gateway(tmp_path: Path) -> None:
     """AC1/AC3: a started run with a model villager logs plan_made events with triggers."""
     out = tmp_path / "out"
-    path = experiment_file(tmp_path, [{"kind": "plan", "replies": [REST]}])
+    replies = [{"kind": "plan", "replies": [REST]}, *THOUGHTS]
+    path = experiment_file(tmp_path, replies)
     session = start(load_experiment(path), out)
     advance(session, days=1)
     rows = calls_of(session.gateway)
@@ -284,7 +316,10 @@ def test_villagers_with_a_model_plan_through_the_gateway(tmp_path: Path) -> None
     assert made[0].data["triggers"] == ["idle"] and made[0].data["model"] == "m"
     assert {e.data["actor"] for e in made} == {"a", "b"}
     assert not [e for e in events if e.kind in ("plan_invalid", "mind_fallback")]
-    assert rows and all(r.template == "plan.v2" and r.kind == "plan" for r in rows)
+    versions = {"plan": "plan.v3", "reflection": "reflect.v1"}
+    assert rows and all(r.template == versions[r.kind] for r in rows)
+    assert {r.kind for r in rows} == {"plan", "reflection"}
+    assert [e.data["actor"] for e in events if e.kind == "reflected"] == ["a", "b"]
     assert all(r.valid for r in rows)
 
 
@@ -295,14 +330,15 @@ def test_template_version_is_in_meta_json(tmp_path: Path) -> None:
     session = start(load_experiment(experiment_file(tmp_path, GOOD)), out)
     session.close()
     meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
-    assert meta["templates"] == {"plan": "plan.v2"}
+    assert meta["templates"] == {"plan": "plan.v3", "reflect": "reflect.v1"}
     assert meta["llm_mode"] == "wait"  # the gateway's run metadata stays
 
 
 def test_resume_mid_plan_continues_without_a_new_call(tmp_path: Path) -> None:
     """Review Focus 2: stop mid-plan, reopen, continue; the event log equals an
     uninterrupted run's and the reopened backend gets no plan call until a trigger fires."""
-    path = experiment_file(tmp_path, [{"kind": "plan", "replies": [LONG_REST]}])
+    replies = [{"kind": "plan", "replies": [LONG_REST]}, *THOUGHTS]
+    path = experiment_file(tmp_path, replies, **EMBEDDER)
     whole = start(load_experiment(path), tmp_path / "a")
     advance(whole, days=2)
     expected_rows = plan_rows(whole.gateway)
@@ -319,7 +355,7 @@ def test_resume_mid_plan_continues_without_a_new_call(tmp_path: Path) -> None:
     digest = again.run_dir.event_log.digest()
     events = list(again.run_dir.event_log.events())
     again.close()
-    assert rows == expected_rows
+    assert rows == expected_rows  # the same prompts: memories, opinions and goals restored
     assert digest == expected
     assert any(e.kind == "plan_made" and e.tick > 144 for e in events)
     assert not [e for e in events if e.kind == "mind_fallback"]
@@ -361,3 +397,83 @@ def test_a_failure_building_the_minds_closes_the_gateway_and_the_directory(
     with pytest.raises(RuntimeError, match="no minds"):
         reopen(made)
     assert closed == ["gateway", "run_dir"]
+
+
+@pytest.mark.req("REQ-AGT-006")
+@pytest.mark.req("REQ-AGT-007")
+def test_runs_with_an_embedder_log_embed_calls_and_meta_lists_reflect(tmp_path: Path) -> None:
+    """REQ-AGT-006 AC1: memories are stored with an embedding from the configured embedder,
+    and the embed calls are logged. REQ-AGT-007 AC1: the daily reflection lands in the
+    controller's own Social, and meta.json names the reflect template."""
+    out = tmp_path / "out"
+    path = experiment_file(tmp_path, [{"kind": "plan", "replies": [REST]}, *THOUGHTS], **EMBEDDER)
+    session = start(load_experiment(path), out)
+    advance(session, days=1)
+    social = session.controller.social
+    minds = session.controller.minds
+    rows = calls_of(session.gateway)
+    session.close()
+    assert [cast(Any, mind).social for mind in minds.values()] == [social]
+    assert cast(Any, minds["m"]).social is social
+    held = [m.text for vid in ("a", "b") for m in social.memories.of(vid)]
+    assert "I worked beside B." in held and "I worked beside A." in held
+    assert set(held) <= set(social.vectors)
+    assert social.opinions.of("a")["b"].trust > 0 and social.goals["a"] == ("store food",)
+    embeds = [r for r in rows if r.kind == "embed"]
+    assert embeds and all(r.valid and r.backend_model == "fake-embed" for r in embeds)
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    assert meta["templates"] == {"plan": "plan.v3", "reflect": "reflect.v1"}
+
+
+@pytest.mark.req("REQ-NFR-001")
+def test_resume_restores_social_state_and_replays_identically(tmp_path: Path) -> None:
+    """AC1: a replay run resumed from its day-1 snapshot gives the uninterrupted run's
+    event log and social state, with no generation call reaching the backend."""
+    replies = [URGENT_EAT, {"kind": "plan", "replies": [LONG_REST]}, *THOUGHTS]
+    path = experiment_file(tmp_path, replies, **EMBEDDER)
+    whole = start(load_experiment(path), tmp_path / "whole")
+    advance(whole, days=2)
+    expected = whole.run_dir.event_log.digest()
+    expected_social = whole.controller.social.to_dict()
+    whole.close()
+    assert expected_social["memories"] and expected_social["opinions"]
+
+    replay = experiment_file(tmp_path, replies, cache="replay", cache_from="whole", **EMBEDDER)
+    first = start(load_experiment(replay), tmp_path / "b")
+    advance(first, days=1)
+    first.close()
+    again = reopen(tmp_path / "b")
+    assert again.state.tick == 144
+    advance(again, days=2)
+    backend = cast(FakeBackend, again.gateway.backends["f"])
+    social = again.controller.social
+    digest = again.run_dir.event_log.digest()
+    events = list(again.run_dir.event_log.events())
+    again.close()
+    assert backend.calls == []
+    assert any(e.kind == "reflected" and e.tick > 144 for e in events)
+    assert digest == expected
+    assert social.to_dict() == expected_social
+
+
+@pytest.mark.req("REQ-AGT-006")
+def test_start_checks_the_embedder_before_creating_the_run(tmp_path: Path) -> None:
+    """AC1: an embedder no backend can serve fails setup, and no directory is left."""
+    path = experiment_file(
+        tmp_path,
+        GOOD,
+        backends={"f": {"kind": "fake", "replies": "replies.yaml"}, "x": {"kind": "mlx"}},
+        embedder={"backend": "x", "name": "some-embedder"},
+    )
+    out = tmp_path / "out"
+    with pytest.raises(LLMSetupError, match="does not support embeddings"):
+        start(load_experiment(path), out)
+    assert not out.exists()
+
+
+def test_llm_village_example_declares_the_embedder() -> None:
+    """The example runs with memory relevance: an embedder on its local Ollama backend."""
+    example = Path(__file__).parents[2] / "experiments" / "llm-village.yaml"
+    llm = load_experiment(example).llm
+    assert llm.embedder == EmbedderSpec("local", "nomic-embed-text")
+    assert llm.backends["local"].kind == "ollama"
