@@ -2,6 +2,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from pericles.agents.config import AgentConfig
 from pericles.agents.dialogue import Talk, Terms, Turn, apply_turn, check_turn
@@ -190,10 +191,6 @@ def test_dialogue_ends_at_max_turns(world: WorldState, view_of: Callable[..., Vi
     assert t.ended == "max_turns"
 
 
-def terms(**kw: Any) -> Terms:
-    return Terms(**kw)
-
-
 PROBLEMS = [
     ("accept", say("accept"), "accept: nothing to accept"),
     ("offer", say("offer"), "terms: offer needs terms"),
@@ -219,6 +216,46 @@ PROBLEMS = [
         "due high",
         Turn(say="x", intent="promise", terms=Terms(give={"wood": 1}, due_days=8)),
         "terms.due_days: must be 1..7",
+    ),
+    (
+        "promise empty",
+        Turn(say="x", intent="promise", terms=Terms(due_days=2)),
+        "terms.give: a promise needs items",
+    ),
+    (
+        "promise empty beats due",
+        Turn(say="x", intent="promise", terms=Terms(due_days=99)),
+        "terms.give: a promise needs items",
+    ),
+    (
+        "ask without give",
+        offer({}, {"wood": 1}),
+        "terms.give: an offer must give something",
+    ),
+    (
+        "give unknown before get unknown",
+        offer({"gold": 0}, {"nope": 1}),
+        "terms.give: unknown item 'gold'",
+    ),
+    (
+        "get unknown before quantities",
+        offer({"wood": 0}, {"nope": 1}),
+        "terms.get: unknown item 'nope'",
+    ),
+    (
+        "unknown item before due",
+        Turn(say="x", intent="promise", terms=Terms(give={"gold": 1}, due_days=99)),
+        "terms.give: unknown item 'gold'",
+    ),
+    (
+        "quantities before empty give",
+        offer({}, {"wood": 0}),
+        "terms: quantities must be at least 1",
+    ),
+    (
+        "accept before terms",
+        Turn(say="x", intent="accept", terms=Terms(give={"gold": 1})),
+        "accept: nothing to accept",
     ),
     ("stranger", say("report", about="zz"), "about: 'zz' is not a villager you know"),
     ("self", say("accuse", about="a"), "about: 'a' is not a villager you know"),
@@ -260,8 +297,6 @@ def test_turn_check_accepts_valid_turns(view: View) -> None:
 @pytest.mark.req("REQ-SOC-001")
 def test_turn_text_and_fields_are_validated() -> None:
     """AC3: say is 1..400 characters and unknown fields are refused."""
-    from pydantic import ValidationError
-
     with pytest.raises(ValidationError):
         Turn(say="", intent="inform")
     with pytest.raises(ValidationError):
@@ -271,3 +306,28 @@ def test_turn_text_and_fields_are_validated() -> None:
     with pytest.raises(ValidationError):
         Turn.model_validate({"say": "x", "intent": "shout"})
     assert Turn(say="x" * 400, intent="inform").say == "x" * 400
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_a_turn_after_the_dialogue_ended_is_refused(view: View) -> None:
+    """AC1: a dialogue that has ended takes no more turns."""
+    t = talk()
+    apply_turn(t, "a", offer({"wood": 1}, {}), view)
+    apply_turn(t, "b", say("leave"), view)
+    assert t.ended == "declined"
+    with pytest.raises(ValueError, match="dialogue has ended"):
+        apply_turn(t, "a", say("accept"), view)
+    t = talk()
+    apply_turn(t, "a", say("inform"), view)
+    apply_turn(t, "b", say("inform"), view)
+    apply_turn(t, "a", say("leave"), view)
+    with pytest.raises(ValueError, match="dialogue has ended"):
+        apply_turn(t, "b", say("leave"), view)
+    assert len(t.turns) == 3
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_teach_check_by_a_stranger_does_not_raise(view: View) -> None:
+    """AC3: a speaker who is not a living villager knows nothing."""
+    problem = check_turn(talk(), "zz", say("teach", about="metallurgy"), view)
+    assert problem == "about: you do not know 'metallurgy'"

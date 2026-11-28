@@ -93,6 +93,7 @@ def _known_villager(view: View, talk: Talk, ident: str) -> bool:
     return ident in view.state.villagers or ident in view.state.dead
 
 
+# Keep in step with pericles.core.exchange._valid: the engine re-checks what is agreed here.
 def _terms_problem(view: View, terms: Terms, intent: str) -> str | None:
     items = view.ctx.registry.items
     for side, bundle in (("give", terms.give), ("get", terms.get)):
@@ -101,6 +102,10 @@ def _terms_problem(view: View, terms: Terms, intent: str) -> str | None:
                 return f"terms.{side}: unknown item '{item}'"
     if any(qty < 1 for qty in (*terms.give.values(), *terms.get.values())):
         return "terms: quantities must be at least 1"
+    if intent == "promise" and not terms.give:
+        return "terms.give: a promise needs items"
+    if intent == "offer" and terms.get and not terms.give and not terms.partner:
+        return "terms.give: an offer must give something"
     if intent == "promise":
         limit = view.ctx.config.max_promise_days
         if terms.due_days is None or not 1 <= terms.due_days <= limit:
@@ -129,12 +134,10 @@ def check_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> str | None:
         and not _known_villager(view, talk, about)
     ):
         return f"about: '{about}' is not a villager you know"
-    if (
-        intent == "teach"
-        and about is not None
-        and not knows(view.state, view.state.villagers[speaker], about)
-    ):
-        return f"about: you do not know '{about}'"
+    if intent == "teach" and about is not None:
+        teacher = view.state.villagers.get(speaker)
+        if teacher is None or not knows(view.state, teacher, about):
+            return f"about: you do not know '{about}'"
     if intent == "offer" and terms is not None and not (terms.give or terms.get or terms.partner):
         return "terms: an offer needs give, get or partner"
     return None
@@ -162,6 +165,8 @@ def _agree(talk: Talk, proposer: str, turn: Turn, view: View) -> Outcome | None:
 
 def apply_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> None:
     """Record `turn` and carry out its effect on the dialogue. The turn must pass `check_turn`."""
+    if talk.ended is not None:
+        raise ValueError("dialogue has ended")
     intent = turn.intent
     listener = _listener(talk, speaker)
     first_reply = speaker == talk.partner and all(s != talk.partner for s, _ in talk.turns)
