@@ -1,10 +1,11 @@
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 
 from pericles.agents.config import AgentConfig
 from pericles.agents.controller import Controller
-from pericles.agents.memories import MemoryItem, MemoryStore, notable
+from pericles.agents.memories import MemoryItem, MemoryStore, notable, recall
 from pericles.agents.scripted import scripted_controller
 from pericles.agents.social import Social
 from pericles.core.buildings import Building, Ownership
@@ -14,6 +15,12 @@ from pericles.core.events import Event
 from pericles.core.geometry import Coord
 from pericles.core.state import Villager, WorldState
 from pericles.experiment.defaults import default_config
+from pericles.llm.backend import BackendError
+from pericles.llm.cache import ResponseCache
+from pericles.llm.config import EmbedderSpec
+from pericles.llm.fake import FakeBackend
+from pericles.llm.gateway import BackendUnavailable, FailurePolicy, Gateway
+from pericles.llm.types import ModelSpec, Sampling
 
 MakeWorld = Callable[..., WorldState]
 ROWS = ["." * 40] * 4
@@ -275,3 +282,57 @@ def test_load_restores_social_in_place_so_plan_minds_keep_seeing_it(
     with pytest.raises((ValueError, TypeError, IndexError)):
         ctrl.load(broken)
     assert social.to_dict() == source.social.to_dict()
+
+
+class DownEmbedder(FakeBackend):
+    def embed(self, model: str, texts: Any) -> Any:
+        raise BackendError("down")
+
+
+def down_gateway(mode: str) -> Gateway:
+    return Gateway(
+        {"m": ModelSpec("f", "fake-m", Sampling(0.7, 0.9, 64))},
+        {"f": DownEmbedder()},
+        ResponseCache(None, "off"),
+        FailurePolicy(mode, 0.0, 2.0, 0.0, 2),
+        embedder=EmbedderSpec("f", "fake-embed"),
+        sleep=lambda _s: None,
+    )
+
+
+@pytest.mark.req("REQ-AGT-006")
+def test_a_live_embedder_failure_stores_memories_without_vectors(make_world: MakeWorld) -> None:
+    """AC1: in live mode a failing embedder leaves vectors absent, so relevance is 0,
+    but the memories are stored and recall still ranks them."""
+    state = make_world(ROWS, [villager("a", 0), villager("b", 1)])
+    social = Social()
+    config = AgentConfig()
+    added = social.observe(
+        state,
+        [event("couple_formed", villagers=["a", "b"])],
+        config,
+        down_gateway("live").embed_all,
+        calendar=CALENDAR,
+    )
+    assert added and social.vectors == {}
+    assert [m.text for m in social.memories.of("a")] == ["Ana and Bo became partners."]
+    social.ensure_vectors(["a query"], state.tick, down_gateway("live").embed_all)
+    assert social.vectors == {}
+    found = recall(social, "a", state.tick, social.vectors.get("a query"), frozenset(), config, 6)
+    assert [m.text for m in found] == ["Ana and Bo became partners."]
+
+
+@pytest.mark.req("REQ-AGT-006")
+def test_a_wait_mode_embedder_failure_still_stops_the_run(make_world: MakeWorld) -> None:
+    """AC1: in wait mode an unavailable embedder raises and nothing is stored."""
+    state = make_world(ROWS, [villager("a", 0), villager("b", 1)])
+    social = Social()
+    with pytest.raises(BackendUnavailable, match="down"):
+        social.observe(
+            state,
+            [event("couple_formed", villagers=["a", "b"])],
+            AgentConfig(),
+            down_gateway("wait").embed_all,
+            calendar=CALENDAR,
+        )
+    assert social.memories.of("a") == []

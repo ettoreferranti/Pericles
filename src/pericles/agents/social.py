@@ -12,6 +12,7 @@ from pericles.core.calendar import Calendar
 from pericles.core.events import Event
 from pericles.core.geometry import Coord
 from pericles.core.state import WorldState
+from pericles.llm.backend import BackendError
 from pericles.llm.types import EmbedRequest, Vector
 
 WITNESSED = "witnessed"
@@ -47,8 +48,8 @@ class Social:
     ) -> list[tuple[str, MemoryItem]]:
         """Form this tick's memories and apply the opinion rules; returns the memories added.
 
-        New texts are embedded in one call before anything is stored, so a failing
-        embedder leaves the store untouched.
+        New texts are embedded in one call before anything is stored, so an embedder that
+        raises (wait mode) leaves the store untouched; a live failure stores them unembedded.
         """
         names = {vid: d.name for vid, d in state.dead.items()}
         names.update((vid, v.name) for vid, v in state.villagers.items())
@@ -90,14 +91,22 @@ class Social:
                 self.opinions.adjust(proposer, target, delta, IGNORED_NOTE, config)
 
     def ensure_vectors(self, texts: Iterable[str], tick: int, embed: Embed | None) -> None:
-        """Embed the texts we hold no vector for, in one call (cache hits after a resume)."""
+        """Embed the texts we hold no vector for, in one call.
+
+        A `BackendError` (the live failure mode) leaves those vectors absent, so their
+        relevance is 0; anything else, such as `BackendUnavailable` in wait mode, propagates.
+        """
         if embed is None:
             return
         missing = sorted({t for t in texts if t not in self.vectors})
         if not missing:
             return
         requests = [EmbedRequest("", tick, text) for text in missing]
-        self.vectors.update(zip(missing, embed(requests), strict=True))
+        try:
+            vectors = embed(requests)
+        except BackendError:
+            return
+        self.vectors.update(zip(missing, vectors, strict=True))
 
     def _witnesses(
         self, state: WorldState, event: Event, about: tuple[str, ...], radius: int
