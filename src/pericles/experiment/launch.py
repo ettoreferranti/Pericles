@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pericles.agents.controller import Controller
+from pericles.agents.dialogue import Dialogues
 from pericles.agents.planmind import plan_minds
 from pericles.agents.scripted import scripted_controller
 from pericles.agents.social import Social
@@ -49,14 +50,20 @@ def _backends(experiment: Experiment) -> dict[str, Backend]:
 
 def _controller(experiment: Experiment, engine: Engine, gateway: Gateway) -> Controller:
     """Scripted minds plus one plan mind per model key (ADR-0018 §1), all sharing one Social
-    and the gateway's embedder, if any (ADR-0019)."""
+    and the gateway's embedder, if any (ADR-0019). Runs with model minds also get the dialogue
+    runner (ADR-0020); scripted-only runs cannot talk."""
     social = Social()
     embed = gateway.embed_all if gateway.embedder else None
     agents = experiment.agents
     minds = plan_minds(
         experiment.llm.models, gateway.complete_all, agents, experiment.seed, social, embed
     )
-    return scripted_controller(engine.context, agents, minds, embed=embed, social=social)
+    dialogues = None
+    if minds:
+        dialogues = Dialogues(gateway.complete_all, agents, experiment.seed, social, embed)
+    return scripted_controller(
+        engine.context, agents, minds, embed=embed, social=social, dialogues=dialogues
+    )
 
 
 def start(experiment: Experiment, out: Path) -> Session:
@@ -69,7 +76,11 @@ def start(experiment: Experiment, out: Path) -> Session:
         replay_source(Path(experiment.llm.cache_from))
     existed = out.exists()
     agents = experiment.agents
-    templates = {"plan": agents.plan_template, "reflect": agents.reflection_template}
+    templates = {
+        "plan": agents.plan_template,
+        "reflect": agents.reflection_template,
+        "dialogue": agents.dialogue_template,
+    }
     run_dir = RunDirectory.create(
         out,
         experiment.resolved,

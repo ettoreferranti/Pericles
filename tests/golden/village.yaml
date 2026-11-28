@@ -14,7 +14,7 @@ map:
   start_radius: 6
 population:
   - {id: ada, name: Ada, sex: female, age_days: 210, model: fake, skills: {foraging: 20.0}, inventory: {berries: 4}}
-  - {id: bram, name: Bram, sex: male, age_days: 260, model: fake, skills: {foraging: 20.0}, inventory: {berries: 4}}
+  - {id: bram, name: Bram, sex: male, age_days: 260, model: fake, skills: {foraging: 20.0}, inventory: {berries: 4, wood: 2}}
   - {id: cora, name: Cora, sex: female, age_days: 180, model: fake, skills: {foraging: 20.0}, inventory: {berries: 4}}
   - {id: dov, name: Dov, sex: male, age_days: 300, model: fake, skills: {foraging: 20.0}, inventory: {berries: 4}}
 llm:

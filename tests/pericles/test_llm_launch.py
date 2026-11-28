@@ -330,7 +330,11 @@ def test_template_version_is_in_meta_json(tmp_path: Path) -> None:
     session = start(load_experiment(experiment_file(tmp_path, GOOD)), out)
     session.close()
     meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
-    assert meta["templates"] == {"plan": "plan.v4", "reflect": "reflect.v1"}
+    assert meta["templates"] == {
+        "plan": "plan.v4",
+        "reflect": "reflect.v1",
+        "dialogue": "dialogue.v1",
+    }
     assert meta["llm_mode"] == "wait"  # the gateway's run metadata stays
 
 
@@ -422,7 +426,11 @@ def test_runs_with_an_embedder_log_embed_calls_and_meta_lists_reflect(tmp_path: 
     embeds = [r for r in rows if r.kind == "embed"]
     assert embeds and all(r.valid and r.backend_model == "fake-embed" for r in embeds)
     meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
-    assert meta["templates"] == {"plan": "plan.v4", "reflect": "reflect.v1"}
+    assert meta["templates"] == {
+        "plan": "plan.v4",
+        "reflect": "reflect.v1",
+        "dialogue": "dialogue.v1",
+    }
 
 
 @pytest.mark.req("REQ-NFR-001")
@@ -477,3 +485,117 @@ def test_llm_village_example_declares_the_embedder() -> None:
     llm = load_experiment(example).llm
     assert llm.embedder == EmbedderSpec("local", "nomic-embed-text")
     assert llm.backends["local"].kind == "ollama"
+
+
+def turn(say: str, intent: str, **extra: Any) -> str:
+    return json.dumps({"say": say, "intent": intent, "terms": None, **extra})
+
+
+def said(villager: str, n: int, reply: str) -> dict[str, Any]:
+    return {
+        "kind": "dialogue",
+        "villager": villager,
+        "pattern": f"Turn {n} of",
+        "replies": [reply],
+    }
+
+
+def talking_to_b(then_rest: int = 0) -> str:
+    steps: list[dict[str, Any]] = [{"action": "talk", "target": "b"}]
+    if then_rest:
+        steps.insert(0, {"action": "rest", "qty": then_rest})
+    return json.dumps({"goal": "talk", "steps": steps, "reason": "r"})
+
+
+def dialogue_file(
+    tmp_path: Path, rules: list[dict[str, Any]], inventories: dict[str, dict[str, int]]
+) -> Path:
+    """Two villagers: a asks b to talk once, then rests; `rules` script the dialogue."""
+    asks = {"kind": "plan", "villager": "a", "replies": [rules[0]["plan"], REST]}
+    replies = [asks, *rules[1:], {"kind": "plan", "replies": [REST]}, *THOUGHTS]
+    path = experiment_file(tmp_path, replies, **EMBEDDER)
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for spec in data["population"]:
+        spec["inventory"] = inventories[spec["id"]]
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return path
+
+
+TRADE = [
+    {"plan": talking_to_b()},
+    said(
+        "a",
+        1,
+        turn("wood for berries", "offer", terms={"give": {"berries": 2}, "get": {"wood": 1}}),
+    ),
+    said("b", 2, turn("agreed", "accept")),
+    said("a", 3, turn("goodbye", "leave")),
+]
+PROMISE = [
+    {"plan": talking_to_b(then_rest=2)},
+    said(
+        "a",
+        1,
+        turn("berries by tomorrow", "promise", terms={"give": {"berries": 2}, "due_days": 1}),
+    ),
+    said("b", 2, turn("agreed", "accept")),
+    said("a", 3, turn("goodbye", "leave")),
+]
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_runs_with_dialogue_log_dialogue_calls_and_meta_lists_it(tmp_path: Path) -> None:
+    """AC4: a run with model villagers can talk: the transcript is events, every turn is a
+    logged dialogue call, and meta.json names the dialogue template."""
+    out = tmp_path / "out"
+    path = dialogue_file(tmp_path, TRADE, {"a": {"berries": 4}, "b": {"wood": 2}})
+    session = start(load_experiment(path), out)
+    advance(session, days=1)
+    rows = [r for r in calls_of(session.gateway) if r.kind == "dialogue"]
+    session.close()
+    run_dir = RunDirectory.open(out)
+    events = list(run_dir.event_log.events())
+    run_dir.close()
+    turns = [e for e in events if e.kind == "dialogue_turn"]
+    assert [e.data["speaker"] for e in turns] == ["a", "b", "a"]
+    assert [e.data["intent"] for e in turns] == ["offer", "accept", "leave"]
+    assert len(rows) == 3 and all(r.valid and r.template == "dialogue.v1" for r in rows)
+    (trade,) = [e for e in events if e.kind == "trade_executed"]
+    assert trade.data["dialogue"] == turns[0].data["dialogue"]
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    assert meta["templates"] == {
+        "plan": "plan.v4",
+        "reflect": "reflect.v1",
+        "dialogue": "dialogue.v1",
+    }
+
+
+@pytest.mark.req("REQ-SOC-002")
+@pytest.mark.req("REQ-NFR-001")
+def test_resume_judges_open_promises_identically(tmp_path: Path) -> None:
+    """SOC-002 AC2 / NFR-001 AC1: a promise made on day 0 and open at the day-1 snapshot is
+    judged at the same tick, with the same event log, as in an uninterrupted run."""
+    path = dialogue_file(tmp_path, PROMISE, {"a": {"berries": 4}, "b": {}})
+    whole = start(load_experiment(path), tmp_path / "whole")
+    advance(whole, days=2)
+    expected = whole.run_dir.event_log.digest()
+    judged = [e for e in whole.run_dir.event_log.events() if e.kind.startswith("promise_")]
+    whole.close()
+    assert [e.kind for e in judged] == ["promise_made", "promise_broken"]
+    assert judged[0].tick < 144 < judged[1].tick
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["llm"].update({"cache": "replay", "cache_from": "whole"})
+    replay = tmp_path / "replay.yaml"
+    replay.write_text(yaml.safe_dump(data), encoding="utf-8")
+    first = start(load_experiment(replay), tmp_path / "b")
+    advance(first, days=1)
+    first.close()
+    again = reopen(tmp_path / "b")
+    assert again.state.tick == 144
+    advance(again, days=2)
+    resumed = [e for e in again.run_dir.event_log.events() if e.kind.startswith("promise_")]
+    digest = again.run_dir.event_log.digest()
+    again.close()
+    assert [(e.kind, e.tick) for e in resumed] == [(e.kind, e.tick) for e in judged]
+    assert digest == expected
