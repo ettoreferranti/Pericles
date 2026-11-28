@@ -14,6 +14,7 @@ from pericles.core.intents import (
     Give,
     Intent,
     Outcome,
+    Sleep,
     TradeOutcome,
 )
 from pericles.core.state import Activity, Villager, WorldState
@@ -355,3 +356,21 @@ def test_rates_cover_every_pair_in_sorted_order() -> None:
         "wood/berries": 3.0,
         "wood/seed": 4.0,
     }
+
+
+@pytest.mark.req("REQ-ECO-002")
+@pytest.mark.parametrize("other", ["sleep", "give"])
+def test_converse_runs_before_the_partners_own_intent(
+    econ: Registry, make_world: MakeWorld, other: str
+) -> None:
+    """AC1 (ADR-0020 amendment): an agreement runs against the state the dialogue saw, so a
+    partner's same-tick sleep or give cannot void it; across many shuffles it always lands."""
+    for seed in range(16):
+        state = pair(make_world, econ, {"wood": 2}, {"berries": 6})
+        state.rng.seed(seed)
+        own: Intent = Sleep("b") if other == "sleep" else Give("b", "a", (("berries", 6),))
+        events = Engine(econ).step(state, [own, talk(WOOD2_FOR_BERRIES6)])[1]
+        assert of(events, "trade_executed"), seed
+        rejected = [r for r in of(events, "intent_rejected") if r["intent"] == "converse"]
+        assert not rejected and not of(events, "trade_failed")
+        assert state.villagers["a"].inventory.count("wood") == 0

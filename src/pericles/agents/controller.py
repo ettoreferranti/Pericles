@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from pericles.agents.config import AgentConfig, ticks_for_hours
+from pericles.agents.executor import busy_ticks
 from pericles.agents.memories import Embed
 from pericles.agents.plan import talkable
 from pericles.agents.social import Social
@@ -71,7 +73,7 @@ class Talker(Protocol):
 
     def talked(self, view: View, vid: str, turns: int) -> None: ...
 
-    def fire_dialogue(self, vid: str) -> None: ...
+    def fire_dialogue(self, vid: str, at: int) -> None: ...
 
 
 def failed_event(event: Event) -> bool:
@@ -185,35 +187,38 @@ class Controller:
         """Pair the talk requests in initiator order, run the dialogues, and hand back the
         agreements (ADR-0020 §5)."""
         villagers = view.state.villagers
-        paired: set[str] = set()
+        paired: dict[str, str] = {}  # each villager in a dialogue -> the other party
         pairs: list[tuple[str, str]] = []
         for vid in sorted(talks):
             planner, partner = talks[vid]
             other = villagers.get(partner)
-            busy = next((v for v in (vid, partner) if v in paired), None)
-            if busy is not None:
-                planner.talk_failed(view, vid, f"{villagers[busy].name} is busy")
+            if vid in paired:
+                with_whom = villagers[paired[vid]].name
+                planner.talk_failed(view, vid, f"you are already talking with {with_whom}")
+            elif partner in paired:
+                planner.talk_failed(view, vid, f"{villagers[partner].name} is busy")
             elif self.dialogues is None or other is None or not talkable(other):
                 name = other.name if other is not None else partner
                 planner.talk_failed(view, vid, f"{name} cannot talk now")
             else:
                 pairs.append((vid, partner))
-                paired.update((vid, partner))
+                paired.update({vid: partner, partner: vid})
         if not pairs or self.dialogues is None:
             return []
         agreed = self.dialogues.run(view, pairs)
         for talk in self.dialogues.finished:
             talks[talk.initiator][0].talked(view, talk.initiator, len(talk.turns))
-            for kind, data in talk.notes:
-                if kind in HEARD:
-                    self._heard.append(Event(view.tick, len(self._heard), kind, data))
+            self._heard.extend(
+                Event(view.tick, 0, kind, data) for kind, data in talk.notes if kind in HEARD
+            )
             if talk.outcomes or talk.notes:
+                at = view.tick + busy_ticks(view, len(talk.turns))  # the talk step's end
                 for vid in (talk.initiator, talk.partner):
                     mind = self._talker(villagers[vid])
                     if mind is not None:
-                        mind.fire_dialogue(vid)
-                        memory = self.memory[vid]  # due next tick, so the trigger fires then
-                        memory.idle_until = min(memory.idle_until, view.tick + 1)
+                        mind.fire_dialogue(vid, at)
+                        memory = self.memory[vid]  # due then, so the trigger fires
+                        memory.idle_until = min(memory.idle_until, at)
         return list(agreed)
 
     def _talker(self, villager: Villager) -> Talker | None:
@@ -263,7 +268,10 @@ class Controller:
     def observe(self, state: WorldState, events: Sequence[Event]) -> None:
         """Form memories (the parties' dialogue notes after the engine's events), then learn
         from failures (avoid the target, or idle)."""
-        heard, self._heard = self._heard, []
+        # Numbered after the engine's events of their tick, so no (tick, seq) is shared.
+        last = {e.tick: e.seq for e in events}
+        heard = [replace(e, seq=last.get(e.tick, -1) + 1 + i) for i, e in enumerate(self._heard)]
+        self._heard = []
         self.social.observe(
             state,
             [*events, *heard],

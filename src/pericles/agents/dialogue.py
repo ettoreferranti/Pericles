@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pericles.agents.config import AgentConfig, ticks_for_hours
 from pericles.agents.memories import Embed, recall
-from pericles.agents.planmind import Complete, seed_for
+from pericles.agents.planmind import SEED_SPACE, Complete, seed_for
 from pericles.agents.prompt import (
     ALWAYS,
     SAID,
@@ -72,6 +72,7 @@ ENDED_LEAVE = "leave"
 ENDED_DECLINED = "declined"
 ENDED_MAX_TURNS = "max_turns"
 DIALOGUE_KIND = "dialogue"
+NO_OUTPUT = "no valid output"  # a result with neither a value nor an error
 OUTCOME_KINDS: dict[type, str] = {
     TradeOutcome: "trade",
     GiftOutcome: "gift",
@@ -404,7 +405,7 @@ class Dialogues:
             view.tick,
             speaker.model,
             dialogue_messages(view, speaker, talk, recalled, self.template),
-            seed_for(self.seed, vid, view.tick) + index,
+            (seed_for(self.seed, vid, view.tick) + index) % SEED_SPACE,
             output=Turn,
             template=self.template.version,
         )
@@ -417,6 +418,8 @@ class Dialogues:
             return
         turn = cast(Turn | None, result.value)
         error = result.error
+        if turn is None and error is None:
+            error = NO_OUTPUT
         if error is None and turn is not None:
             error = check_turn(talk, speaker, turn, view)
         if error is None and turn is not None:

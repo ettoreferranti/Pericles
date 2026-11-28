@@ -8,11 +8,12 @@ import pytest
 from pericles.agents.config import AgentConfig
 from pericles.agents.controller import Controller
 from pericles.agents.dialogue import DIALOGUE_KIND, Dialogues
-from pericles.agents.executor import Outcome, Progress
-from pericles.agents.plan import Step
+from pericles.agents.executor import Outcome, Progress, advance
+from pericles.agents.plan import Plan, Step
 from pericles.agents.planmind import PlanMind, Record, plan_minds
 from pericles.agents.scripted import scripted_controller
 from pericles.agents.social import Social
+from pericles.agents.view import View
 from pericles.core.content.registry import Registry
 from pericles.core.engine import Engine
 from pericles.core.events import Event
@@ -54,7 +55,7 @@ def said(vid: str, n: int, *replies: str | FakeError) -> FakeRule:
     return FakeRule(tuple(replies), kind=DIALOGUE_KIND, villager=vid, pattern=rf"Turn {n} of")
 
 
-def plans(vid: str, *replies: str) -> FakeRule:
+def plans(vid: str, *replies: str | FakeError) -> FakeRule:
     return FakeRule(tuple(replies), kind="plan", villager=vid)
 
 
@@ -78,6 +79,7 @@ class Sim:
         calls: CallLog | None = None,
         with_dialogues: bool = True,
         engine_config: dict[str, Any] | None = None,
+        seed: int = 1,
         **config: Any,
     ) -> None:
         self.agents = AgentConfig(**config)
@@ -103,9 +105,10 @@ class Sim:
             self.social,
             dialogues if with_dialogues else None,
         )
-        self.state = make_world(ROWS, villagers)
+        self.state = make_world(ROWS, villagers, seed=seed)
         self.events: list[Event] = []
         self.notes: Notes = []
+        self.at: list[int] = []  # the tick of each note
 
     def _complete(self, requests: Sequence[Request]) -> list[Result]:
         self.batches.append(list(requests))
@@ -117,7 +120,9 @@ class Sim:
             self.state, events = self.engine.step(self.state, intents)
             self.controller.observe(self.state, events)
             self.events.extend(events)
-            self.notes.extend(self.controller.events())
+            notes = self.controller.events()
+            self.notes.extend(notes)
+            self.at.extend([self.state.tick - 1] * len(notes))
 
     def mind(self) -> PlanMind:
         mind = self.controller.minds["m"]
@@ -126,6 +131,9 @@ class Sim:
 
     def noted(self, kind: str) -> list[dict[str, Any]]:
         return [d for k, d in self.notes if k == kind]
+
+    def noted_at(self, kind: str) -> list[tuple[int, dict[str, Any]]]:
+        return [(t, d) for t, (k, d) in zip(self.at, self.notes, strict=True) if k == kind]
 
     def dialogue_calls(self) -> list[Request]:
         return [r for batch in self.batches for r in batch]
@@ -141,7 +149,7 @@ def pair(
 
 
 TRADE = [
-    plans("ada", talk_to("bo")),
+    plans("ada", talk_to("bo"), REST),
     said("ada", 1, OFFER),
     said("bo", 2, ACCEPT),
     said("ada", 3, LEAVE),
@@ -168,11 +176,21 @@ def test_a_dialogue_ending_in_a_trade_moves_the_goods(
 
 @pytest.mark.req("REQ-SOC-001")
 def test_partner_may_decline(registry: Registry, make_world: MakeWorld) -> None:
-    """AC1: the partner may decline (leave on the first reply); nothing is agreed, and both
-    parties remember it."""
-    rules = [plans("ada", talk_to("bo")), said("ada", 1, OFFER), said("bo", 2, LEAVE)]
+    """AC1: the partner may decline (leave on the first reply); nothing is agreed, both
+    parties remember it, and the initiator's talk step still completes."""
+    rules = [plans("ada", talk_to("bo"), REST), said("ada", 1, OFFER), said("bo", 2, LEAVE)]
     sim = Sim(registry, make_world, pair({"wood": 2}, {"berries": 6}), rules)
+    seen: list[Event] = []
+    observe = sim.social.observe
+
+    def spy(state: WorldState, events: Sequence[Event], *args: Any, **kw: Any) -> Any:
+        seen.extend(events)
+        return observe(state, events, *args, **kw)
+
+    sim.social.observe = spy  # type: ignore[method-assign]
     sim.step()
+    assert [e.kind for e in seen][-1] == "dialogue_declined"
+    assert len({(e.tick, e.seq) for e in seen}) == len(seen)  # no seq shared with the engine
     (ended,) = sim.noted("dialogue_ended")
     assert ended["reason"] == "declined" and ended["outcomes"] == []
     (declined,) = sim.noted("dialogue_declined")
@@ -182,6 +200,9 @@ def test_partner_may_decline(registry: Registry, make_world: MakeWorld) -> None:
     for vid in ("ada", "bo"):
         texts = [m.text for m in sim.social.memories.of(vid)]
         assert "Bo would not talk with Ada." in texts
+    sim.step(40)
+    talk_steps = [d for d in sim.noted("plan_step") if d["action"] == "talk"]
+    assert [d["status"] for d in talk_steps] == ["done"]
 
 
 @pytest.mark.req("REQ-SOC-001")
@@ -231,6 +252,10 @@ def test_every_turn_and_the_outcome_are_logged_as_events(
     }
     # the refusal is remembered by both (a memory from an agent event, at the end of the tick)
     assert any("refused to help" in m.text for m in sim.social.memories.of("bo"))
+    # the talk step waits out the turns, then completes; its event names the item too
+    sim.step(40)
+    (done,) = [d for d in sim.noted("plan_step") if d["action"] == "talk"]
+    assert done["target"] == "bo" and done["item"] is None and done["status"] == "done"
 
 
 @pytest.mark.req("REQ-SOC-001")
@@ -251,11 +276,9 @@ def test_crossed_requests_pair_each_villager_once_in_id_order(
     ]
     sim = Sim(registry, make_world, villagers, rules)
     sim.step()
-    assert sim.noted("dialogue_started") == [
-        {"dialogue": sim.noted("dialogue_started")[0]["dialogue"], "initiator": "a", "partner": "b"}
-    ]
+    assert sim.noted("dialogue_started") == [{"dialogue": "0-a", "initiator": "a", "partner": "b"}]
     failed = {d["actor"]: d["reason"] for d in sim.noted("plan_step") if d["status"] == "failed"}
-    assert failed == {"b": "Bo is busy", "c": "Ada is busy"}
+    assert failed == {"b": "you are already talking with Ada", "c": "Ada is busy"}
     assert [r.villager for r in sim.dialogue_calls()] == ["a"]
     # ending with neither outcome nor note fires no dialogue trigger
     sim.step()
@@ -424,16 +447,28 @@ def test_teaching_in_dialogue_teaches_after_teach_hours(
 def test_dialogue_with_outcomes_fires_the_dialogue_trigger(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """AC2: a dialogue that agreed something fires `dialogue` for both parties next tick."""
+    """AC2: a dialogue that agreed something fires `dialogue` for both parties once the
+    initiator's busy time (3 turns x 5 minutes) is over, when the talk step completes."""
     sim = Sim(registry, make_world, pair({"wood": 2}, {"berries": 6}), TRADE)
     sim.step()
-    before = len(sim.noted("plan_made"))
-    sim.step()
-    made = sim.noted("plan_made")[before:]
-    assert {d["actor"]: d["triggers"] for d in made} == {
-        "ada": ["dialogue"],
-        "bo": ["dialogue"],
-    }
+    assert sim.mind().records["bo"].dialogue_at == sim.mind().records["ada"].dialogue_at == 15
+    blob = sim.mind().records["bo"].to_dict()
+    assert blob["dialogue_at"] == 15
+    old = {k: v for k, v in blob.items() if k != "dialogue_at"}
+    assert Record.from_dict(old).dialogue_at is None
+    sim.step(14)
+    assert all("dialogue" not in d["triggers"] for d in sim.noted("plan_made"))
+    sim.step(5)
+    fired = [(t, d["actor"]) for t, d in sim.noted_at("plan_made") if "dialogue" in d["triggers"]]
+    assert ("bo", 15) in [(vid, t) for t, vid in fired]  # the partner is made due then
+    ((ada_at, _),) = [f for f in fired if f[1] == "ada"]
+    ((done_at, _),) = [
+        (t, d)
+        for t, d in sim.noted_at("plan_step")
+        if d["action"] == "talk" and d["status"] == "done"
+    ]
+    assert 15 <= ada_at == done_at  # the step completes, then the trigger asks again
+    assert sim.mind().records["ada"].dialogue_at is None
 
 
 def test_without_dialogues_talk_steps_fail(registry: Registry, make_world: MakeWorld) -> None:
@@ -518,3 +553,68 @@ def test_give_fails_without_the_items_or_the_receiver(make_world: MakeWorld, run
     assert outcome == Outcome(failed="you do not carry 2 wood")
     outcome, _ = run(state, "a", Step(action="give", target="z", item="wood"))
     assert outcome == Outcome(failed="z is not here")
+
+
+@pytest.mark.req("REQ-ECO-002")
+@pytest.mark.parametrize("own", ["sleep", "eat"])
+def test_the_agreed_trade_lands_whatever_the_partner_does_that_tick(
+    registry: Registry, make_world: MakeWorld, own: str
+) -> None:
+    """AC1: the partner's own plan that tick (sleep, or eat the very berries) cannot void the
+    agreement: the engine runs it first, against the state the dialogue saw."""
+    rules = [plans("bo", plan({"action": own})), *TRADE]
+    for seed in range(8):
+        villagers = pair({"wood": 2}, {"berries": 6})
+        villagers[1].needs = {"hunger": 60.0}
+        sim = Sim(registry, make_world, villagers, rules, seed=seed)
+        sim.step()
+        assert [d["steps"][0]["action"] for d in sim.noted("plan_made") if d["actor"] == "bo"] == [
+            own
+        ]
+        assert [e for e in sim.events if e.kind == "trade_executed"], seed
+        assert sim.state.villagers["ada"].inventory.count("berries") == 6
+
+
+def test_fall_back_drops_a_pending_talk(registry: Registry, make_world: MakeWorld) -> None:
+    """A villager whose re-plan fails falls back to the scripted mind, and the talk step of
+    the dropped plan does not start a dialogue."""
+    rules = [plans("ada", FakeError("down"))]
+    sim = Sim(registry, make_world, pair(), rules, mode="live")
+    sim.mind().records["ada"] = Record(
+        plan=Plan.model_validate_json(talk_to("bo")), pending=["idle"]
+    )
+    sim.step()
+    assert [d["actor"] for d in sim.noted("mind_fallback")] == ["ada"]
+    assert sim.noted("dialogue_started") == []
+
+
+def test_cannot_reach_fails_talk_and_give_before_any_dialogue(
+    make_world: MakeWorld, view_of: Callable[..., View], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no move that helps and the partner beyond dialogue_radius, both steps fail.
+    (`View.go` only returns None next to the target, so this guards a future pathing change.)"""
+    ada = Villager("a", "Ada", Coord(0, 0), model="m", inventory=Inventory({"wood": 1}))
+    state = make_world(ROWS, [ada, Villager("b", "Bo", Coord(5, 0), model="m")])
+    view = view_of(state)
+    monkeypatch.setattr(view, "go", lambda villager, tiles: None)
+    for step in (Step(action="talk", target="b"), Step(action="give", target="b", item="wood")):
+        outcome = advance(view, state.villagers["a"], step, Progress())
+        assert outcome == Outcome(failed="cannot reach Bo")
+
+
+def test_a_turn_with_neither_value_nor_error_is_retried(
+    make_world: MakeWorld, view_of: Callable[..., View]
+) -> None:
+    state = make_world(ROWS, pair())
+    seen: list[Request] = []
+
+    def complete(requests: Sequence[Request]) -> list[Result]:
+        seen.extend(requests)
+        return [Result(r, "", None, None, None, 0, 0, 0.0, False) for r in requests]
+
+    dialogues = Dialogues(complete, AgentConfig(max_retries=1), 7, Social(), None)
+    assert dialogues.run(view_of(state), [("ada", "bo")]) == []
+    assert [r.attempt for r in seen] == [0, 1]
+    assert "no valid output" in seen[1].messages[-1].content
+    invalid = [d for k, d in dialogues.take_events() if k == "dialogue_turn_invalid"]
+    assert [d["error"] for d in invalid] == ["no valid output", "no valid output"]

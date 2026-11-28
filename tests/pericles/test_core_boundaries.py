@@ -160,6 +160,7 @@ AGENT_ALLOWED_NUMBERS: dict[tuple[str, str, float], str] = {
     for rank in (2, 3, 4, 5, 6, 7, 99)
 }
 AGENT_ALLOWED_NUMBERS[("planmind.py", "<module>", 4)] = "request seed width in bytes, a format"
+AGENT_ALLOWED_NUMBERS[("planmind.py", "<module>", 8)] = "bits per byte, for the seed range"
 AGENT_ALLOWED_NUMBERS[("memories.py", "score", 2)] = "maps cosine in [-1, 1] onto [0, 1]"
 AGENT_ALLOWED_NUMBERS[("dialogue.py", "<module>", 400)] = "longest line a turn schema accepts"
 AGENT_PARAMETER_MODULES = {"config.py"}

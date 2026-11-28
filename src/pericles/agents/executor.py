@@ -422,13 +422,28 @@ def _name(view: View, vid: str) -> str:
     return villager.name if villager is not None else vid
 
 
+def busy_ticks(view: View, turns: int) -> int:
+    """The ticks a dialogue of `turns` turns keeps its initiator busy."""
+    minutes = turns * view.config.dialogue_turn_minutes
+    return ticks_for_hours(view.ctx.config.calendar.tick_minutes, minutes / MINUTES_PER_HOUR)
+
+
+def _approach(view: View, villager: Villager, other: Villager) -> Outcome | None:
+    """None once `other` is within dialogue_radius; else the move toward them, or a failure."""
+    if villager.pos.manhattan(other.pos) <= view.ctx.config.dialogue_radius:
+        return None
+    move = view.go(villager, [other.pos])
+    if move is None:
+        return fail(f"cannot reach {other.name}")
+    return act(Decision(move, target=other.id))
+
+
 def _talk(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
     """Walk up to the partner and talk; then stay `turns x dialogue_turn_minutes` (`p.count`
     holds the turns and `p.start` the tick of the dialogue)."""
     if p.issued:
-        minutes = p.count * view.config.dialogue_turn_minutes
-        ticks = ticks_for_hours(view.ctx.config.calendar.tick_minutes, minutes / MINUTES_PER_HOUR)
-        return DONE if view.tick >= p.start + ticks else act(Decision(Wait(villager.id)))
+        done = view.tick >= p.start + busy_ticks(view, p.count)
+        return DONE if done else act(Decision(Wait(villager.id)))
     target = str(step.target)
     other = view.state.villagers.get(target)
     if (
@@ -437,10 +452,8 @@ def _talk(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
         or villager.pos.manhattan(other.pos) > view.config.perception_radius
     ):
         return fail(f"{_name(view, target)} cannot talk now")
-    if villager.pos.manhattan(other.pos) <= view.ctx.config.dialogue_radius:
-        return Outcome(talk=target)
-    move = view.go(villager, [other.pos])
-    return act(Decision(move, target=target)) if move is not None else Outcome(talk=target)
+    walking = _approach(view, villager, other)
+    return walking if walking is not None else Outcome(talk=target)
 
 
 def _give(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
@@ -453,10 +466,9 @@ def _give(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
         return fail(f"{target} is not here")
     if villager.inventory.count(item) < qty:
         return fail(f"you do not carry {qty} {item}")
-    if villager.pos.manhattan(other.pos) > view.ctx.config.dialogue_radius:
-        move = view.go(villager, [other.pos])
-        if move is not None:
-            return act(Decision(move, target=target))
+    walking = _approach(view, villager, other)
+    if walking is not None:
+        return walking
     p.issued = True
     return act(Decision(Give(villager.id, target, ((item, qty),)), target=target))
 

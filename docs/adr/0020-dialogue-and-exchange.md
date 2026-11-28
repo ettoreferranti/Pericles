@@ -32,6 +32,11 @@ M3a lets villagers talk, trade, give, promise and teach one another, and notice 
    - Why: teaching needs something to pass on, and whether a Mint exists and who knows minting are run parameters (REQ-SOC-003 AC3, REQ-ECO-003 AC3).
 10. **Budget defaults.** `max_dialogue_turns` 6, `dialogues_per_day` 2, `dialogue_radius` 3, `teach_hours` 4, `max_promise_days` 7. The `dialogue` trigger joins `DEFAULT_TRIGGERS`. The new memory kinds get their importances in `agents.memory_importance`, and the promise opinion rules are `promise_kept` +0.1 and `promise_broken` -0.3.
 
+Amended on 2026-11-28 (M3a Task 7 review):
+
+- **Agreements run first.** In `Engine.step`, the tick's `Converse` intents are applied before every other intent, in actor-id order. The remaining intents are then shuffled and applied as before. The duplicate, unknown and too-young checks still apply to every intent. Why: an agreement is executed against the state the dialogue saw. Otherwise a partner's same-tick `Sleep` could void it as `partner_gone`, and an `Eat`, `Craft` or `Give` could spend the goods so the trade fails as missing. A tick with no `Converse` shuffles exactly as before.
+- **The `dialogue` trigger fires when the busy time ends.** A dialogue that agreed or noted something sets `dialogue_at = start + turns x dialogue_turn_minutes` for both parties. This value is saved with the plan record; a snapshot without it loads as none. The trigger joins the villager's pending triggers on the first tick at or after `dialogue_at` on which the villager is due. The initiator's `talk` step completes at the same point, so the re-plan comes after it and not in place of it. The partner, who is not busy, is made due by `dialogue_at`.
+
 ## Consequences
 
 - Every turn by either party is one logged call. One dialogue costs at most `max_dialogue_turns` calls, plus retries. A villager starts at most `dialogues_per_day` dialogues, and it can also be talked to by others. These calls count in the ADR-0019 budget. Live numbers: recorded by the M3a live check.

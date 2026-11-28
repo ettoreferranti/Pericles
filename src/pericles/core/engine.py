@@ -100,10 +100,14 @@ class Engine:
     def step(self, state: WorldState, intents: Sequence[Intent]) -> tuple[WorldState, list[Event]]:
         sink = EventSink(state.tick)
         before = item_totals(state) if self.config.debug_invariants else None
+        # Agreements first, in actor order, against the state their dialogue saw; then the
+        # rest shuffled (ADR-0020 amendment 2026-11-28).
         ordered = _in_order(intents)
-        state.rng.shuffle(ordered)
+        agreed = [i for i in ordered if isinstance(i, Converse)]
+        rest = [i for i in ordered if not isinstance(i, Converse)]
+        state.rng.shuffle(rest)
         acted: set[str] = set()
-        for intent in ordered:
+        for intent in agreed + rest:
             reason = None
             if intent.actor not in state.villagers:
                 reason = "unknown_actor"

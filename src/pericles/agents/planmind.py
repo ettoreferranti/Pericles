@@ -49,6 +49,7 @@ IDLE, STEP_COMPLETED, STEP_FAILED, NEED, PERIODIC, DIALOGUE = TRIGGERS
 KIND = "plan"
 STALLED = "the plan made no progress"
 SEED_BYTES = 4  # request seeds are unsigned 32-bit integers
+SEED_SPACE = 1 << (8 * SEED_BYTES)  # 8 bits a byte
 
 
 def seed_for(run_seed: int, villager: str, tick: int) -> int:
@@ -60,13 +61,18 @@ def _optional(value: object) -> str | None:
     return None if value is None else str(value)
 
 
+def _optional_int(value: Any) -> int | None:
+    return None if value is None else int(value)
+
+
 @dataclass
 class Record:
     """One villager's plan state; everything but `decision` is saved (ADR-0018 §7).
 
     `rejected` holds an engine failure seen since the step last ran; the step fails with it
     on its next run unless it turns out done (research someone else finished, say).
-    `dialogues_today` counts the dialogues started on day `dialogue_day` (REQ-SOC-001 AC3).
+    `dialogues_today` counts the dialogues started on day `dialogue_day` (REQ-SOC-001 AC3);
+    `dialogue_at` is when a dialogue that agreed or noted something fires `dialogue`.
     """
 
     plan: Plan | None = None
@@ -81,6 +87,7 @@ class Record:
     rejected: str | None = None
     dialogues_today: int = 0
     dialogue_day: int = 0
+    dialogue_at: int | None = None
     decision: Decision | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -97,6 +104,7 @@ class Record:
             "rejected": self.rejected,
             "dialogues_today": self.dialogues_today,
             "dialogue_day": self.dialogue_day,
+            "dialogue_at": self.dialogue_at,
         }
 
     @classmethod
@@ -115,6 +123,7 @@ class Record:
             rejected=_optional(data["rejected"]),
             dialogues_today=int(data.get("dialogues_today", 0)),  # absent before M3a
             dialogue_day=int(data.get("dialogue_day", 0)),
+            dialogue_at=_optional_int(data.get("dialogue_at")),
         )
 
 
@@ -152,6 +161,9 @@ class PlanMind:
         for villager in villagers:
             record = self.records.setdefault(villager.id, Record())
             record.decision = None
+            if record.dialogue_at is not None and view.tick >= record.dialogue_at:
+                record.pending.append(DIALOGUE)
+                record.dialogue_at = None
             if view.tick < record.fallback_until:
                 continue
             had_plan = record.plan is not None
@@ -222,11 +234,10 @@ class PlanMind:
         record.dialogues_today = self._started_today(view, record) + 1
         record.dialogue_day = self._day(view)
 
-    def fire_dialogue(self, vid: str) -> None:
-        """A dialogue `vid` took part in agreed or noted something: ask again next tick."""
-        record = self.records.setdefault(vid, Record())
-        if DIALOGUE not in record.pending:
-            record.pending.append(DIALOGUE)
+    def fire_dialogue(self, vid: str, at: int) -> None:
+        """A dialogue `vid` took part in agreed or noted something: ask again at tick `at`,
+        when the initiator's busy time is over."""
+        self.records.setdefault(vid, Record()).dialogue_at = at
 
     @staticmethod
     def _day(view: View) -> int:
