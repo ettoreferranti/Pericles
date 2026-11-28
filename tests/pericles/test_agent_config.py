@@ -92,3 +92,73 @@ def test_ticks_for_hours_rounds_and_is_at_least_one() -> None:
     assert ticks_for_hours(10, 6.0) == 36
     assert ticks_for_hours(10, 0.25) == 2  # 1.5 rounds to 2
     assert ticks_for_hours(60, 0.1) == 1
+
+
+@pytest.mark.req("REQ-AGT-006")
+@pytest.mark.req("REQ-AGT-007")
+@pytest.mark.req("REQ-SOC-010")
+def test_memory_and_reflection_defaults() -> None:
+    """REQ-AGT-006 AC2, REQ-AGT-007 AC1, REQ-SOC-010 AC2: memory settings."""
+    c = AgentConfig()
+    assert (c.memory_top_k, c.memory_max, c.memory_recency_decay_per_hour) == (5, 200, 0.995)
+    assert (c.memory_w_recency, c.memory_w_importance, c.memory_w_relevance) == (1.0, 1.0, 1.0)
+    assert c.memory_reputation_boost == 0.5
+    assert c.memory_importance == {
+        "died": 9,
+        "born": 7,
+        "couple_formed": 7,
+        "couple_proposed": 5,
+        "couple_proposal_expired": 4,
+        "conceived": 6,
+        "pregnancy_lost": 8,
+        "came_of_age": 5,
+        "building_completed": 4,
+        "technology_learned": 5,
+        "moved_in": 4,
+        "inherited": 5,
+        "need_critical": 6,
+        "tool_broken": 3,
+    }
+    assert (c.reflection_hour, c.reflection_template, c.reflection_recent) == (21, "reflect.v1", 20)
+    assert (c.reflection_max_memories, c.reflection_max_goals) == (3, 3)
+    assert (c.opinion_max_delta, c.opinion_note_chars) == (0.3, 120)
+    assert c.opinion_rules == {"couple_formed": 0.3, "couple_proposal_expired": -0.1}
+    assert c.plan_template == "plan.v2"  # moves to plan.v3 with the prompt (M2c task 6)
+
+
+@pytest.mark.req("REQ-AGT-006")
+@pytest.mark.req("REQ-AGT-007")
+@pytest.mark.req("REQ-SOC-010")
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"memory_top_k": 0}, "memory_top_k must be at least 1"),
+        ({"memory_max": 0}, "memory_max must be at least 1"),
+        (
+            {"memory_recency_decay_per_hour": 0.0},
+            r"memory_recency_decay_per_hour must be in \(0, 1\]",
+        ),
+        (
+            {"memory_recency_decay_per_hour": 1.5},
+            r"memory_recency_decay_per_hour must be in \(0, 1\]",
+        ),
+        ({"memory_w_relevance": -1.0}, "memory weights must be finite and non-negative"),
+        ({"memory_reputation_boost": math.nan}, "memory weights must be finite and non-negative"),
+        ({"memory_importance": {"died": 11}}, "memory_importance values must be in 1..10"),
+        ({"memory_importance": {"died": 0}}, "memory_importance values must be in 1..10"),
+        ({"reflection_hour": 24}, "reflection_hour must be in 0..23"),
+        ({"reflection_hour": -1}, "reflection_hour must be in 0..23"),
+        ({"opinion_max_delta": 0.0}, r"opinion_max_delta must be in \(0, 2\]"),
+        ({"opinion_max_delta": 2.5}, r"opinion_max_delta must be in \(0, 2\]"),
+        ({"opinion_rules": {"died": 3.0}}, r"opinion_rules values must be in \[-1, 1\]"),
+        ({"reflection_max_memories": -1}, "reflection limits must be non-negative"),
+        ({"reflection_max_goals": -1}, "reflection limits must be non-negative"),
+        ({"reflection_recent": -1}, "reflection limits must be non-negative"),
+        ({"opinion_note_chars": -1}, "reflection limits must be non-negative"),
+        ({"reflection_template": ""}, "plan_template and steering phrases must be non-empty"),
+    ],
+)
+def test_bad_memory_settings_fail(overrides: dict[str, object], message: str) -> None:
+    """REQ-AGT-006 AC2, REQ-AGT-007 AC1, REQ-SOC-010 AC2: nonsensical settings fail by name."""
+    with pytest.raises(ValueError, match=message):
+        dataclasses.replace(AgentConfig(), **overrides)  # type: ignore[arg-type]

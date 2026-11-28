@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from pericles.llm.config import BACKEND_KINDS, BackendSpec, LLMConfig
+from pericles.llm.config import BACKEND_KINDS, BackendSpec, EmbedderSpec, LLMConfig
 from pericles.llm.types import ModelSpec, Sampling
 
 OLLAMA = BackendSpec("ollama", 1, 300.0, url="http://localhost:11434")
@@ -153,3 +153,33 @@ def test_cache_from_is_rejected_unless_replaying() -> None:
         config(cache="record", cache_from="runs/a")
     assert str(caught.value) == "cache_from is only used with cache 'replay'"
     assert config(cache="replay", cache_from="runs/a").cache_from == "runs/a"
+
+
+@pytest.mark.req("REQ-AGT-006")
+@pytest.mark.req("REQ-NFR-004")
+def test_embedder_and_budget() -> None:
+    """REQ-AGT-006 AC1 (an embedder is configured), REQ-NFR-004 AC1 (a per-adult-day budget)."""
+    from pericles.experiment.settings import SettingsError, llm_config_from_mapping
+
+    assert LLMConfig().embedder is None
+    assert LLMConfig().budget_per_adult_day == 20.0
+    raw = {
+        "backends": {"local": {"kind": "ollama", "url": "http://localhost:11434"}},
+        "embedder": {"backend": "local", "name": "nomic-embed-text"},
+        "budget_per_adult_day": 20.0,
+    }
+    parsed = llm_config_from_mapping(raw)
+    assert parsed.embedder == EmbedderSpec("local", "nomic-embed-text")
+    assert parsed.budget_per_adult_day == 20.0
+    assert llm_config_from_mapping({"embedder": None}).embedder is None
+    bad_backend = {"backend": "x", "name": "nomic-embed-text"}
+    with pytest.raises(ValueError, match=r"embedder.backend: unknown backend 'x'"):
+        config(embedder=EmbedderSpec("x", "nomic-embed-text"))
+    with pytest.raises(SettingsError, match=r"embedder.backend: unknown backend 'x'"):
+        llm_config_from_mapping({**raw, "embedder": bad_backend})
+    with pytest.raises(ValueError, match=r"embedder.name: must not be empty"):
+        config(embedder=EmbedderSpec("local", ""))
+    with pytest.raises(ValueError, match="budget_per_adult_day must be positive"):
+        config(budget_per_adult_day=0)
+    with pytest.raises(ValueError, match="budget_per_adult_day must be positive"):
+        config(budget_per_adult_day=math.nan)

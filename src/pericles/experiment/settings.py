@@ -16,7 +16,7 @@ from pericles.core.config import EngineConfig
 from pericles.core.content.loader import ContentError, read_yaml
 from pericles.core.content.schema import ModifierDef
 from pericles.core.modifiers import Modifier
-from pericles.llm.config import BackendSpec, LLMConfig
+from pericles.llm.config import BackendSpec, EmbedderSpec, LLMConfig
 from pericles.llm.types import ModelSpec, Sampling
 
 SECTIONS = ("engine", "agents", "llm")
@@ -133,7 +133,7 @@ def load_agent_settings(path: Path) -> AgentConfig:
     return agent_config_from_mapping(_read(path).get("agents", {}))
 
 
-LLM_NESTED = {"backends", "models", "assign"}
+LLM_NESTED = {"backends", "models", "assign", "embedder"}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -156,6 +156,12 @@ class _ModelEntry:
 
 def _or(value: Any, default: Any) -> Any:
     return default if value is None else value
+
+
+def _embedder(data: object, where: str) -> EmbedderSpec | None:
+    if data is None:
+        return None
+    return EmbedderSpec(**values_for(EmbedderSpec, as_mapping(data, where), where, set()))
 
 
 def llm_config_from_mapping(data: object, where: str = "llm") -> LLMConfig:
@@ -196,8 +202,11 @@ def llm_config_from_mapping(data: object, where: str = "llm") -> LLMConfig:
         if isinstance(ratio, bool) or not isinstance(ratio, int | float):
             raise SettingsError(f"{where}.assign.{key}: expected a number")
         assign[key] = float(ratio)
+    embedder = _embedder(llm.get("embedder"), f"{where}.embedder")
     try:
-        return dataclasses.replace(base, backends=backends, models=models, assign=assign)
+        return dataclasses.replace(
+            base, backends=backends, models=models, assign=assign, embedder=embedder
+        )
     except ValueError as error:
         raise SettingsError(f"{where}: {error}") from None
 
@@ -215,6 +224,7 @@ def llm_config_to_mapping(config: LLMConfig) -> dict[str, Any]:
         for k, m in sorted(config.models.items())
     }
     out["assign"] = dict(sorted(config.assign.items()))
+    out["embedder"] = None if config.embedder is None else dataclasses.asdict(config.embedder)
     return out
 
 

@@ -22,5 +22,6 @@ Format: Michael Nygard. New ADRs get the next number. Superseded ADRs stay, with
 | [0016](0016-agent-layer-and-runs.md) | Agent layer, scripted villagers and running villages | Accepted |
 | [0017](0017-llm-gateway.md) | LLM gateway, backends, cache and call log | Accepted |
 | [0018](0018-plan-minds.md) | Plan minds | Accepted |
+| [0019](0019-memory-reflection-opinions.md) | Memory, reflection and opinions | Accepted |
 
 Template: copy any ADR and keep the sections Context / Decision / Consequences.

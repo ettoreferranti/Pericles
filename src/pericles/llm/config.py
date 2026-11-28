@@ -23,6 +23,14 @@ class BackendSpec:
     replies: str | None = None
 
 
+@dataclass(frozen=True)
+class EmbedderSpec:
+    """The model embedding text for memory recall (ADR-0019); `backend` is a key of `backends`."""
+
+    backend: str
+    name: str
+
+
 def _sampling_errors(where: str, sep: str, s: Sampling) -> list[str]:
     errors = []
     if not (math.isfinite(s.temperature) and s.temperature >= 0):
@@ -52,6 +60,8 @@ class LLMConfig:
     backends: Mapping[str, BackendSpec] = field(default_factory=dict)
     models: Mapping[str, ModelSpec] = field(default_factory=dict)
     assign: Mapping[str, float] = field(default_factory=dict)
+    embedder: EmbedderSpec | None = None
+    budget_per_adult_day: float = 20.0  # LLM calls per adult per day (REQ-NFR-004)
 
     def __post_init__(self) -> None:
         for name in ("backends", "models", "assign"):
@@ -103,4 +113,11 @@ class LLMConfig:
                 errors.append(f"assign.{key}: unknown model")
             elif not (math.isfinite(self.assign[key]) and self.assign[key] > 0):
                 errors.append(f"assign.{key}: ratio must be finite and positive")
+        if self.embedder is not None:
+            if self.embedder.backend not in self.backends:
+                errors.append(f"embedder.backend: unknown backend {self.embedder.backend!r}")
+            if not self.embedder.name:
+                errors.append("embedder.name: must not be empty")
+        if not (math.isfinite(self.budget_per_adult_day) and self.budget_per_adult_day > 0):
+            errors.append("budget_per_adult_day must be positive")
         return errors
