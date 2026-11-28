@@ -23,18 +23,19 @@ M2c gives villagers memory, a daily reflection, opinions of one another and an L
 7. **Reflection.**
    - **Schedule:** once per in-game day at `agents.reflection_hour`, each plan mind sends one batched call for all its living adults, before prompts for planning are prepared. Children do not reflect; they keep their memories and reflect from the first adult evening.
    - **No retries.** Invalid output is skipped, `Social` is left unchanged, and a `reflection_invalid` event is logged.
-   - **Limits:** more than `reflection_max_memories` memories or `reflection_max_goals` goals is invalid.
-   - **`trust_delta`** beyond `opinion_max_delta` is clamped, not rejected. Trust stays in [-1, 1].
+   - **Limits:** more than `reflection_max_memories` memories or `reflection_max_goals` goals is invalid, and so is a blank goal or memory text. Goals are cut to `reflection_goal_chars` (default 120).
+   - **`trust_delta`** beyond `opinion_max_delta` is clamped, not rejected. Trust stays in [-1, 1]. A second update about the same villager makes the reflection invalid, so updates cannot add up past the cap.
    - **The dead and the unknown:** an update about a dead villager is dropped. An update about an id that never existed, or about the villager itself, makes the whole reflection invalid.
-   - **Atomicity:** new memory texts are embedded first; if that fails nothing is applied.
+   - **Atomicity:** the new memory texts of every valid reflection in a batch are embedded in one call before any is applied; if that raises, nothing in the batch is applied. In live mode an embedder failure (`BackendError`) does not raise: the memories are stored without vectors and score relevance 0. In wait mode `BackendUnavailable` still stops the run.
+   - **Ids:** the reflection prompt lists the villagers it knows of (named in its recent memories, held an opinion of, family, in sight) as `Name (id)`, sorted by id, and its recent memories are trimmed oldest first.
 8. **Opinion rules are config-driven.** `agents.opinion_rules` maps an event kind to a trust change. For a rule the villagers named by the event adjust their opinion of each other, except `couple_proposal_expired`, where only the proposer adjusts. Defaults: `couple_formed` +0.3, `couple_proposal_expired` -0.1. Promise rules arrive with M3 as new entries.
-9. **Prompt.** `plan.v3` adds three sections: `Your goals` (never trimmed), `What you remember` (trimming rank 3, lowest score trimmed first) and `What you think of others` (rank 4). Ranks become recipes 1, nearby 2, memories 3, opinions 4, stores 5, family 6, belongings 7. `plan.v2` stays loadable and stays the default until `plan.v3` lands (M2c task 6).
+9. **Prompt.** `plan.v3` adds three sections: `Your goals` (never trimmed), `What you remember` (trimming rank 3, lowest score trimmed first) and `What you think of others` (rank 4). Ranks become recipes 1, nearby 2, memories 3, opinions 4, stores 5, family 6, belongings 7. `plan.v3` is the default; `plan.v2` stays loadable.
 10. **Budget.** `llm_calls_per_adult` is the count of `calls` rows whose kind is not `embed`, cached or not, per adult per day. Cache hits count so a replay reports the same number as the run it replays. `llm.budget_per_adult_day` (default 20) is what the end-of-run line compares against (REQ-NFR-004).
 
 ## Consequences
 
 - Planning costs one embedding call per tick with asking villagers or new memories, and reflection adds one generation call per adult per day. Embedding calls are cheap and excluded from the budget; reflection counts.
-- Dropping vectors from snapshots keeps them small and engine-agnostic, at the cost of a burst of cache hits after a resume.
+- Dropping vectors from snapshots keeps them small and engine-agnostic, at the cost of re-embedding every held memory after a resume: in replay mode that is a burst of cache hits, but in record mode the resumed run re-embeds them through the backend.
 - A reflection that fails is lost, not retried: one day's thoughts for one villager. The next evening tries again.
 - Memory text is whatever the notable table says, so changing a template changes embeddings and cache keys.
 - Hearsay memories (source `hearsay`) have a place in the model but are produced only once dialogue exists (M3).
