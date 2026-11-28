@@ -17,6 +17,7 @@ from pericles.experiment.defaults import default_config
 
 MakeWorld = Callable[..., WorldState]
 ROWS = ["." * 40] * 4
+TICKS_PER_DAY = 48
 NAMES = {"a": "Ana", "b": "Bo", "c": "Cy"}
 
 
@@ -31,7 +32,7 @@ def event(kind: str, /, **data: object) -> Event:
 def observe(
     social: Social, state: WorldState, *events: Event, config: AgentConfig | None = None
 ) -> list[tuple[str, MemoryItem]]:
-    return social.observe(state, list(events), config or AgentConfig())
+    return social.observe(state, list(events), config or AgentConfig(), ticks_per_day=TICKS_PER_DAY)
 
 
 @pytest.mark.req("REQ-AGT-006")

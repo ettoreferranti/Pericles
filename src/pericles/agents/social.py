@@ -40,7 +40,8 @@ class Social:
         events: Sequence[Event],
         config: AgentConfig,
         embed: Embed | None = None,
-        ticks_per_day: int = 1,
+        *,
+        ticks_per_day: int,
     ) -> list[tuple[str, MemoryItem]]:
         """Form this tick's memories and apply the opinion rules; returns the memories added.
 

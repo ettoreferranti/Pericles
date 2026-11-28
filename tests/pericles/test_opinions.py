@@ -70,7 +70,7 @@ def test_ignored_proposal_lowers_the_proposers_trust_only(make_world: MakeWorld)
     social = Social()
     config = AgentConfig()
     event = Event(1, 0, "couple_proposal_expired", {"actor": "a", "target": "b"})
-    social.observe(world(make_world), [event], config)
+    social.observe(world(make_world), [event], config, ticks_per_day=TICKS_PER_DAY)
     assert social.opinions.get("a", "b") == Opinion(
         config.opinion_rules["couple_proposal_expired"], "ignored my proposal"
     )
@@ -85,7 +85,12 @@ def test_rules_come_from_config(make_world: MakeWorld) -> None:
         Event(1, 0, "couple_formed", {"villagers": ["a", "b"]}),
         Event(1, 1, "couple_proposal_expired", {"actor": "a", "target": "b"}),
     ]
-    social.observe(world(make_world), events, AgentConfig(opinion_rules={}))
+    social.observe(
+        world(make_world),
+        events,
+        AgentConfig(opinion_rules={}),
+        ticks_per_day=TICKS_PER_DAY,
+    )
     assert social.opinions.to_dict() == {}
 
 
@@ -99,7 +104,7 @@ def test_failing_embed_leaves_opinions_unchanged(make_world: MakeWorld) -> None:
         raise RuntimeError("down")
 
     with pytest.raises(RuntimeError):
-        social.observe(world(make_world), [event], AgentConfig(), boom)  # type: ignore[arg-type]
+        social.observe(world(make_world), [event], AgentConfig(), boom, ticks_per_day=TICKS_PER_DAY)  # type: ignore[arg-type]
     assert social.opinions.to_dict() == {}
 
 
@@ -122,7 +127,7 @@ def test_opinions_round_trip_and_holders_are_pruned_on_death(make_world: MakeWor
     social.opinions.adjust("b", "a", 0.2, "y", config)
     state = world(make_world)
     del state.villagers["b"]
-    social.observe(state, [], config)
+    social.observe(state, [], config, ticks_per_day=TICKS_PER_DAY)
     assert set(social.opinions.of("b")) == set()
     assert social.opinions.get("a", "b") is not None
     loaded = Social.from_dict(social.to_dict())

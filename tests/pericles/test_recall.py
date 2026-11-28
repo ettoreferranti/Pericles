@@ -19,6 +19,7 @@ from pericles.llm.types import EmbedRequest, ModelSpec, Sampling, Vector
 
 MakeWorld = Callable[..., WorldState]
 TPH = 60
+TICKS_PER_DAY = 48
 CONFIG = AgentConfig()
 
 
@@ -150,7 +151,7 @@ def test_without_an_embedder_relevance_is_zero(make_world: MakeWorld) -> None:
     state = make_world(["." * 5] * 2, [Villager("a", "Ana", Coord(0, 0))])
     social = Social()
     ev = Event(0, 0, "died", {"villager": "a", "cause": "old_age"})
-    social.observe(state, [ev], CONFIG, None)
+    social.observe(state, [ev], CONFIG, None, ticks_per_day=TICKS_PER_DAY)
     assert social.vectors == {}
     assert len(social.memories.of("a")) == 1
 
@@ -176,7 +177,7 @@ def test_observe_embeds_new_texts_in_one_call_and_ensure_fetches_only_missing(
         Event(5, 0, "came_of_age", {"villager": "a"}),
         Event(5, 1, "came_of_age", {"villager": "b"}),
     ]
-    added = social.observe(state, events, CONFIG, embed)
+    added = social.observe(state, events, CONFIG, embed, ticks_per_day=TICKS_PER_DAY)
     assert len(added) >= 2
     assert len(calls) == 1
     assert [r.text for r in calls[0]] == sorted({r.text for r in calls[0]})
@@ -206,6 +207,6 @@ def test_embed_failure_leaves_the_store_unchanged(make_world: MakeWorld) -> None
     before = social.memories.to_dict()
     ev = Event(5, 0, "came_of_age", {"villager": "a"})
     with pytest.raises(BackendUnavailable):
-        social.observe(state, [ev], CONFIG, broken)
+        social.observe(state, [ev], CONFIG, broken, ticks_per_day=TICKS_PER_DAY)
     assert social.memories.to_dict() == before
     assert social.vectors == {}
