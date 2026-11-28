@@ -47,9 +47,8 @@ def _problem(ctx: Context, state: WorldState, teacher: str, learner: str, ident:
         return "village_knowledge"
     if not knows(state, state.villagers[teacher], ident):
         return "unknown_to_teacher"
-    pending = Lesson(teacher, learner, ident, 0)
     if knows(state, state.villagers[learner], ident) or any(
-        (x.learner, x.knowledge) == (pending.learner, ident) for x in state.lessons
+        lesson.learner == learner and lesson.knowledge == ident for lesson in state.lessons
     ):
         return "already_known"
     return None

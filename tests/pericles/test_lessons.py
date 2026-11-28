@@ -2,6 +2,8 @@ from collections.abc import Callable
 
 import pytest
 
+from pericles.core.calendar import Calendar, Season
+from pericles.core.config import EngineConfig
 from pericles.core.content.registry import Registry
 from pericles.core.engine import Engine
 from pericles.core.events import Event, EventSink
@@ -12,7 +14,7 @@ from pericles.core.intents import (
     Intent,
     TeachOutcome,
 )
-from pericles.core.state import Villager, WorldState
+from pericles.core.state import Proposal, Villager, WorldState
 
 MakeWorld = Callable[..., WorldState]
 ROWS = ("......", "......")
@@ -176,7 +178,9 @@ def test_couple_by_agreement_uses_the_courting_rules(econ: Registry, make_world:
     """The agreed pair is partnered with the same checks as accepting a proposal: adults only,
     neither already partnered, and any open proposals of the pair are cleared."""
     state, talk = couple(make_world)
+    state.proposals = {"a": Proposal("b", 99), "b": Proposal("a", 99), "z": Proposal("a", 99)}
     events = run(Engine(econ), state, [talk])
+    assert sorted(state.proposals) == ["z"]
     assert of(events, "couple_formed") == [{"villagers": ["a", "b"]}]
     assert (state.villagers["a"].partner, state.villagers["b"].partner) == ("b", "a")
 
@@ -191,3 +195,16 @@ def test_couple_by_agreement_uses_the_courting_rules(econ: Registry, make_world:
     state, talk = couple(make_world)
     state.villagers["a"].partner = "y"
     assert of(run(Engine(econ), state, [talk]), "couple_failed")[0]["reason"] == "already_partnered"
+
+
+@pytest.mark.req("REQ-SOC-003")
+@pytest.mark.parametrize(("teach_hours", "ticks"), [(4.0, 4), (0.01, 1)])
+def test_lesson_duration_follows_tick_minutes_with_a_one_tick_floor(
+    econ: Registry, make_world: MakeWorld, teach_hours: float, ticks: int
+) -> None:
+    """AC1: teach_hours converts through tick_minutes, and a lesson takes at least one tick."""
+    calendar = Calendar(seasons=(Season("year", 100),), tick_minutes=60)
+    config = EngineConfig(calendar=calendar, teach_hours=teach_hours)
+    state = world(make_world, knowledge={"saw"})
+    events = run(Engine(econ, config), state, [teach("a", "saw")])
+    assert of(events, "lesson_started")[0]["done_tick"] == ticks

@@ -218,6 +218,11 @@ def _converse_gift(
     _gift(ctx, state, giver, receiver, outcome.items, intent.dialogue, sink)
 
 
+def _other(actor: Villager, partner: Villager, speaker: str) -> Villager | None:
+    """The other party of a conversation, given one named party; None if not a party."""
+    return {actor.id: partner, partner.id: actor}.get(speaker)
+
+
 def _promise(
     ctx: Context,
     state: WorldState,
@@ -227,12 +232,8 @@ def _promise(
     outcome: PromiseOutcome,
     sink: EventSink,
 ) -> None:
-    pair = {actor.id: partner, partner.id: actor}
-    promisee = pair.get(outcome.promisor)
-    reason = "bad_party" if promisee is None else None
-    if reason is None and not _valid(ctx, outcome.give):
-        reason = "bad_items"
-    if reason is not None or promisee is None:
+    promisee = _other(actor, partner, outcome.promisor)
+    if promisee is None or not _valid(ctx, outcome.give):
         sink.emit(
             "promise_rejected",
             promisor=outcome.promisor,
@@ -240,7 +241,7 @@ def _promise(
             give=dict(outcome.give),
             due_tick=outcome.due_tick,
             dialogue=intent.dialogue,
-            reason=reason,
+            reason="bad_party" if promisee is None else "bad_items",
         )
         return
     promises.make(
@@ -264,8 +265,7 @@ def _teach(
     outcome: TeachOutcome,
     sink: EventSink,
 ) -> None:
-    pair = {actor.id: partner, partner.id: actor}
-    learner = pair.get(outcome.teacher)
+    learner = _other(actor, partner, outcome.teacher)
     if learner is None:
         sink.emit(
             "lesson_rejected",

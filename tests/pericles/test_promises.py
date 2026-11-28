@@ -213,3 +213,83 @@ def test_promises_round_trip_and_old_snapshots_load_empty(
     assert WorldState.from_dict(data).digest() == state.digest()
     old = {k: v for k, v in data.items() if k not in ("promises", "lessons")}
     assert WorldState.from_dict(old).promises == {}
+
+
+def idle(engine: Engine, state: WorldState, ticks: int) -> None:
+    for _ in range(ticks):
+        run(engine, state)
+
+
+@pytest.mark.req("REQ-SOC-002")
+def test_partial_delivery_survives_a_snapshot_and_is_judged_the_same(
+    econ: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: `delivered` is restored with a snapshot taken mid-promise, so the restored world
+    emits exactly the events of an uninterrupted run."""
+    engine = Engine(econ)
+    state = world(make_world, econ, {"wood": 4}, {})
+    run(engine, state, [talk(promise("a", (("wood", 4),), 5))])
+    run(engine, state, [Give("a", "b", (("wood", 1),))])
+    restored = WorldState.from_dict(state.to_dict())
+    assert restored.promises["p0-a-0"].delivered == {"wood": 1}
+    logs = []
+    for world_ in (state, restored):
+        events: list[Event] = []
+        events += run(engine, world_, [Give("a", "b", (("wood", 3),))])
+        for _ in range(4):
+            events += run(engine, world_)
+        logs.append([e.to_dict() for e in events])
+    assert logs[0] == logs[1]
+    assert [e["kind"] for e in logs[0] if str(e["kind"]).startswith("promise")] == ["promise_kept"]
+    assert restored.digest() == state.digest()
+
+
+@pytest.mark.req("REQ-SOC-002")
+def test_due_span_boundary_holds_at_a_later_tick(econ: Registry, make_world: MakeWorld) -> None:
+    """AC1: relative to the current tick, a due tick of tick+7 days is accepted, one more is
+    rejected, and the next tick is accepted."""
+    engine = Engine(econ)
+    state = world(make_world, econ, {}, {})
+    idle(engine, state, 3)
+    for offset, reason in (
+        (7 * DAY, None),
+        (7 * DAY + 1, "due_too_far"),
+        (1, None),
+        (0, "due_not_future"),
+    ):
+        state.promises.clear()
+        due = state.tick + offset
+        events = run(engine, state, [talk(promise("a", (("wood", 1),), due))])
+        rejected = [e["reason"] for e in of(events, "promise_rejected")]
+        assert rejected == ([reason] if reason else [])
+        assert bool(of(events, "promise_made")) == (reason is None)
+
+
+@pytest.mark.req("REQ-SOC-002")
+def test_gift_before_promise_in_one_conversation_is_not_credited(
+    econ: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: outcomes run in order: [gift, promise] leaves nothing delivered, [promise, gift]
+    credits the gift."""
+    gift = GiftOutcome("a", (("wood", 1),))
+    for outcomes, delivered in (
+        ((gift, promise("a", (("wood", 1),), 9)), {}),
+        ((promise("a", (("wood", 1),), 9), gift), {"wood": 1}),
+    ):
+        state = world(make_world, econ, {"wood": 1}, {})
+        run(Engine(econ), state, [talk(*outcomes)])
+        assert state.promises["p0-a-0"].delivered == delivered
+
+
+@pytest.mark.req("REQ-SOC-002")
+def test_a_give_in_the_due_tick_itself_keeps_the_promise(
+    econ: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: deliveries are counted before the due tick is judged, so a gift at the due tick
+    keeps the promise."""
+    engine = Engine(econ)
+    state = world(make_world, econ, {"wood": 1}, {})
+    run(engine, state, [talk(promise("a", (("wood", 1),), 2))])
+    run(engine, state)
+    events = run(engine, state, [Give("a", "b", (("wood", 1),))])
+    assert of(events, "promise_kept") == [{"id": "p0-a-0"}]

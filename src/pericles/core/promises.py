@@ -1,4 +1,9 @@
-"""The promise ledger: promises are judged by what is delivered (REQ-SOC-002, REQ-ECO-004)."""
+"""The promise ledger: promises are judged by what is delivered (REQ-SOC-002, REQ-ECO-004).
+
+Only deliveries made after a promise exists count towards it. Within one `Converse` the outcomes
+run in order, so `[gift, promise]` does not credit the gift and `[promise, gift]` does. Separate
+intents in the same tick likewise depend on the engine's (seeded) intent order.
+"""
 
 from __future__ import annotations
 
