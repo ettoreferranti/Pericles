@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Protocol, runtime_checkable
 
 from pericles.agents.config import AgentConfig
+from pericles.agents.social import Social
 from pericles.agents.view import Decision, Memory, NodeIndex, OriginCache, View
 from pericles.core.context import Context
 from pericles.core.events import Event
@@ -92,6 +93,7 @@ class Controller:
         self.child = child
         self.minds = dict(minds or {})
         self.memory: dict[str, Memory] = {}
+        self.social = Social()
         self.fallbacks = 0
         self._index: tuple[dict[str, Node], NodeIndex] | None = None
         self._origins = OriginCache()
@@ -103,6 +105,7 @@ class Controller:
 
     def intents(self, state: WorldState) -> list[Intent]:
         self.memory = {vid: m for vid, m in self.memory.items() if vid in state.villagers}
+        self.social.see(state)
         view = self.view(state)
         due: list[Villager] = []
         for vid in sorted(state.villagers):
@@ -159,7 +162,8 @@ class Controller:
             return self.adult.decide(view, villager)
 
     def observe(self, state: WorldState, events: Sequence[Event]) -> None:
-        """Learn from the tick's failures: avoid failed targets, idle on untargeted failures."""
+        """Form memories, then learn from failures (avoid the target, or idle)."""
+        self.social.observe(state, events, self.config)
         for event in events:
             if event.kind not in WATCHED or not failed_event(event):
                 continue
@@ -181,6 +185,7 @@ class Controller:
         out: dict[str, Any] = {
             "fallbacks": self.fallbacks,
             "memory": {vid: self.memory[vid].to_dict() for vid in sorted(self.memory)},
+            "social": self.social.to_dict(),
         }
         planners = self._planners()
         if planners:
@@ -191,8 +196,9 @@ class Controller:
         """Restore from `to_dict` output. On error the controller is left unchanged."""
         fallbacks = int(data.get("fallbacks", 0))
         memory = {str(k): Memory.from_dict(v) for k, v in data.get("memory", {}).items()}
+        social = Social.from_dict(data.get("social", {}))
         minds = data.get("minds", {})
         parsed = [(p, p.parse(minds[key])) for key, p in self._planners() if key in minds]
-        self.fallbacks, self.memory = fallbacks, memory
+        self.fallbacks, self.memory, self.social = fallbacks, memory, social
         for planner, value in parsed:
             planner.restore(value)
