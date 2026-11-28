@@ -7,6 +7,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from pericles.analysis.metrics import budget_line
 from pericles.experiment.config import ExperimentError, load_experiment
 from pericles.experiment.launch import advance, reopen, start
 from pericles.experiment.rundir import RunDirectoryError
@@ -70,4 +71,5 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Day {state.tick // per_day}: {len(state.villagers)} villagers.")
     else:  # the last villager died during the tick before the current one
         print(f"The village died out on day {(state.tick - 1) // per_day}.")
+    print(budget_line(session.run_dir.read_metrics(), session.experiment.llm.budget_per_adult_day))
     return 0

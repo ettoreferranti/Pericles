@@ -52,6 +52,10 @@ def test_golden_run_digest_is_pinned_and_replay_reproduces_it(
     session.close()
     replayed = RunDirectory.open(tmp_path / "replay")
     assert replayed.event_log.digest() == digest
+    recorded_run = RunDirectory.open(out)
+    llm = [r for r in recorded_run.read_metrics() if r.metric.startswith("llm_calls")]
+    recorded_run.close()
+    assert llm and llm == [r for r in replayed.read_metrics() if r.metric.startswith("llm_calls")]
     replayed.close()
     if UPDATE:
         pinned.write_text(digest + "\n", encoding="utf-8")

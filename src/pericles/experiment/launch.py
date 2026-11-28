@@ -10,7 +10,7 @@ from pericles.agents.controller import Controller
 from pericles.agents.planmind import plan_minds
 from pericles.agents.scripted import scripted_controller
 from pericles.agents.social import Social
-from pericles.analysis.metrics import daily_survival
+from pericles.analysis.metrics import daily_survival, llm_usage
 from pericles.core.engine import Engine
 from pericles.core.state import WorldState
 from pericles.experiment.config import Experiment, build_world, experiment_from_mapping
@@ -150,4 +150,7 @@ def _write_metrics(session: Session) -> None:
     last = log.last_tick()
     through = 0 if last is None else last + 1
     rows = daily_survival(session.run_dir.config, log.events(), through)
+    if session.gateway.calls is not None:
+        per_day = session.experiment.engine.calendar.ticks_per_day
+        rows += llm_usage(rows, session.gateway.calls.records(), per_day)
     session.run_dir.write_metrics(rows)
