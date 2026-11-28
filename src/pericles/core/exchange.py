@@ -55,6 +55,16 @@ def _near(ctx: Context, a: Villager, b: Villager) -> bool:
     return a.pos.manhattan(b.pos) <= ctx.config.dialogue_radius
 
 
+def _fits(ctx: Context, villager: Villager, items: Bundle, freed: Bundle = ()) -> bool:
+    return fits(
+        ctx.registry,
+        villager.inventory,
+        dict(items),
+        ctx.config.carry_limit,
+        freed=bundle_weight(ctx.registry, dict(freed)),
+    )
+
+
 def give(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> None:
     assert isinstance(intent, Give)
     giver = state.villagers[intent.actor]
@@ -71,16 +81,6 @@ def give(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> No
         return reject(sink, intent, "carry_limit")
     _gift(ctx, state, giver, receiver, intent.items, None, sink)
     return None
-
-
-def _fits(ctx: Context, villager: Villager, items: Bundle, freed: Bundle = ()) -> bool:
-    return fits(
-        ctx.registry,
-        villager.inventory,
-        dict(items),
-        ctx.config.carry_limit,
-        freed=bundle_weight(ctx.registry, dict(freed)),
-    )
 
 
 def _gift(
@@ -167,6 +167,21 @@ def _trade_problem(ctx: Context, a: Villager, b: Villager, outcome: TradeOutcome
     return None
 
 
+def _gift_problem(
+    ctx: Context, giver: Villager | None, receiver: Villager, items: Bundle
+) -> str | None:
+    if giver is None:
+        return "bad_giver"
+    if not _valid(ctx, items):
+        return "bad_items"
+    missing = _missing(giver, items)
+    if missing is not None:
+        return missing
+    if not _fits(ctx, receiver, items):
+        return f"carry_limit:{receiver.id}"
+    return None
+
+
 def _converse_gift(
     ctx: Context,
     state: WorldState,
@@ -178,18 +193,8 @@ def _converse_gift(
 ) -> None:
     pair = {actor.id: partner, partner.id: actor}
     giver = state.villagers[outcome.giver] if outcome.giver in pair else None
-    if giver is None:
-        reason: str | None = "bad_giver"
-        receiver = partner
-    else:
-        receiver = pair[giver.id]
-        reason = None
-        if not _valid(ctx, outcome.items):
-            reason = "bad_items"
-        else:
-            reason = _missing(giver, outcome.items)
-            if reason is None and not _fits(ctx, receiver, outcome.items):
-                reason = f"carry_limit:{receiver.id}"
+    receiver = partner if giver is None else pair[giver.id]
+    reason = _gift_problem(ctx, giver, receiver, outcome.items)
     if reason is not None or giver is None:
         sink.emit(
             "gift_failed",

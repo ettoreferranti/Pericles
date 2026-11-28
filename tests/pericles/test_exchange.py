@@ -6,6 +6,7 @@ from pericles.core.config import EngineConfig
 from pericles.core.content.registry import Registry
 from pericles.core.engine import Engine
 from pericles.core.events import Event
+from pericles.core.exchange import rates
 from pericles.core.geometry import Coord
 from pericles.core.intents import (
     Converse,
@@ -233,3 +234,124 @@ def test_malformed_outcomes_fail_without_moving_anything(
         "missing:a:wood",
     ]
     assert state.to_dict()["villagers"] == before
+
+
+@pytest.mark.req("REQ-ECO-002")
+@pytest.mark.parametrize(
+    ("a_has", "b_has", "trade", "reason"),
+    [
+        # Ada is exactly full (15 wood = 30): 1 wood out (2) frees room for 2 planks in (2).
+        ({"wood": 15}, {"plank": 2}, TradeOutcome((("wood", 1),), (("plank", 2),)), None),
+        (
+            {"wood": 15},
+            {"plank": 3},
+            TradeOutcome((("wood", 1),), (("plank", 3),)),
+            "carry_limit:a",
+        ),
+        # Bo is exactly full (14 wood + 2 planks = 30): 2 planks out (2) make room for 1 wood.
+        (
+            {"wood": 2},
+            {"wood": 14, "plank": 2},
+            TradeOutcome((("wood", 1),), (("plank", 2),)),
+            None,
+        ),
+        (
+            {"wood": 2},
+            {"wood": 14, "plank": 2},
+            TradeOutcome((("wood", 2),), (("plank", 2),)),
+            "carry_limit:b",
+        ),
+        # Both lack goods: the initiator's gap is reported first.
+        ({}, {}, WOOD2_FOR_BERRIES6, "missing:a:wood"),
+        # One side lacks goods, the other is full: the missing goods are reported.
+        (
+            {"wood": 2, "berries": 56},
+            {"berries": 5},
+            WOOD2_FOR_BERRIES6,
+            "missing:b:berries",
+        ),
+        # Both sides full: the initiator's carry limit is reported first.
+        (
+            {"wood": 2, "berries": 56},
+            {"berries": 6, "plank": 29},
+            WOOD2_FOR_BERRIES6,
+            "carry_limit:a",
+        ),
+    ],
+)
+def test_a_trade_counts_the_weight_each_side_frees_and_reports_reasons_in_order(
+    econ: Registry,
+    make_world: MakeWorld,
+    a_has: dict[str, int],
+    b_has: dict[str, int],
+    trade: TradeOutcome,
+    reason: str | None,
+) -> None:
+    """AC2: carry limits are checked after the outgoing bundle leaves; missing goods are
+    reported before carry limits, and the initiator before the partner."""
+    state = pair(make_world, econ, a_has, b_has)
+    events = step(econ, state, talk(trade))
+    if reason is None:
+        assert of(events, "trade_executed") and not of(events, "trade_failed")
+    else:
+        assert [f["reason"] for f in of(events, "trade_failed")] == [reason]
+        assert not of(events, "trade_executed")
+
+
+@pytest.mark.req("REQ-ECO-004")
+def test_a_conversation_gift_to_a_full_receiver_fails(
+    econ: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: a gift that would exceed the receiver's carry limit fails and moves nothing."""
+    state = pair(make_world, econ, {"berries": 5}, {"plank": 30})
+    before = holdings(state)
+    events = step(econ, state, talk(GiftOutcome("a", (("berries", 1),))))
+    assert of(events, "gift_failed") == [
+        {
+            "giver": "a",
+            "receiver": "b",
+            "items": {"berries": 1},
+            "dialogue": "deal?",
+            "reason": "carry_limit:b",
+        }
+    ]
+    assert not of(events, "gift")
+    assert holdings(state) == before
+
+
+@pytest.mark.req("REQ-ECO-002")
+def test_converse_with_oneself_is_rejected(econ: Registry, make_world: MakeWorld) -> None:
+    state = pair(make_world, econ, {"wood": 2}, {})
+    events = step(econ, state, Converse("a", "a", "hm", (GiftOutcome("a", (("wood", 1),)),)))
+    assert of(events, "intent_rejected")[0]["reason"] == "partner_gone"
+    assert not of(events, "gift")
+
+
+@pytest.mark.req("REQ-ECO-002")
+def test_dialogue_distance_is_manhattan_across_both_axes(
+    econ: Registry, make_world: MakeWorld
+) -> None:
+    """Review focus 1: (1, 2) is 3 tiles away, within radius 3; (2, 2) is 4, beyond it."""
+    for pos, ok in ((Coord(1, 2), True), (Coord(2, 2), False)):
+        state = pair(make_world, econ, {"wood": 2}, {"berries": 6})
+        state.villagers["b"].pos = pos
+        events = step(econ, state, talk(WOOD2_FOR_BERRIES6))
+        assert bool(of(events, "trade_executed")) is ok
+        assert bool(of(events, "intent_rejected")) is not ok
+
+
+@pytest.mark.req("REQ-ECO-002")
+def test_rates_cover_every_pair_in_sorted_order() -> None:
+    """AC3: each item of one bundle is rated against each item of the other, both ways."""
+    result = rates((("plank", 4), ("wood", 2)), (("berries", 6), ("seed", 8)))
+    assert list(result) == sorted(result)
+    assert result == {
+        "berries/plank": 0.666667,
+        "berries/wood": 0.333333,
+        "plank/berries": 1.5,
+        "plank/seed": 2.0,
+        "seed/plank": 0.5,
+        "seed/wood": 0.25,
+        "wood/berries": 3.0,
+        "wood/seed": 4.0,
+    }
