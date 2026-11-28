@@ -205,9 +205,10 @@ def test_memories_are_kept_in_a_fixed_order() -> None:
 
 @pytest.mark.req("REQ-AGT-006")
 def test_dead_villagers_are_pruned_but_remembered(make_world: MakeWorld) -> None:
-    """AC1: a dead villager's own memories go, the living keep theirs of them."""
+    """AC1: a dead villager's own memories and goals go, the living keep theirs of them."""
     state = make_world(ROWS, [villager("a", 0), villager("b", 1)])
     social = Social()
+    social.goals = {"a": ("farm",), "b": ("wed",)}
     observe(social, state, event("couple_formed", villagers=["a", "b"]))
     assert social.memories.of("a") and social.memories.of("b")
     del state.villagers["a"]
@@ -216,6 +217,7 @@ def test_dead_villagers_are_pruned_but_remembered(make_world: MakeWorld) -> None
     assert [m.about for m in social.memories.of("b")] == [("a", "b")]
     observe(social, state, event("need_critical", actor="b", need="food"))
     assert "a" not in social.memories.items
+    assert social.goals == {"b": ("wed",)}
 
 
 @pytest.mark.req("REQ-AGT-006")

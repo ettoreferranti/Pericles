@@ -68,6 +68,8 @@ class Social:
         self._apply_opinion_rules(events, config, calendar)
         self.memories.prune(state.villagers)
         self.opinions.prune(state.villagers)
+        for vid in [v for v in self.goals if v not in state.villagers]:
+            del self.goals[vid]
         return added
 
     def _apply_opinion_rules(
