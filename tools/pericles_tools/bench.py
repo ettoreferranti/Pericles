@@ -44,7 +44,7 @@ def perf_experiment(villagers: int = 150, size: int = 128) -> Experiment:
 def measure(villagers: int = 150, size: int = 128, warmup: int = 2000, ticks: int = 3000) -> float:
     """Ticks per second over `ticks` steps after `warmup` steps, engine plus scripted agents."""
     experiment = perf_experiment(villagers, size)
-    engine = Engine(experiment.registry, experiment.engine)
+    engine = Engine(experiment.registry, experiment.engine, experiment.restricted)
     controller = scripted_controller(engine.context, experiment.agents)
     state = build_world(experiment)
     for _ in range(warmup):

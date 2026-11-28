@@ -460,7 +460,6 @@ def _place_buildings(experiment: Experiment, state: WorldState, centre: Coord) -
             spec.kind,
             origin,
             Ownership(spec.ownership, owners),
-            delivered=dict(definition.cost),
-            work_done=float(definition.build_work),
+            work_done=float(definition.build_work),  # as construction leaves a finished building
             complete=True,
         )
