@@ -1,0 +1,273 @@
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from pericles.agents.config import AgentConfig
+from pericles.agents.dialogue import Talk, Terms, Turn, apply_turn, check_turn
+from pericles.agents.view import View
+from pericles.core.geometry import Coord
+from pericles.core.intents import (
+    CoupleOutcome,
+    GiftOutcome,
+    PromiseOutcome,
+    TeachOutcome,
+    TradeOutcome,
+)
+from pericles.core.state import Deceased, Villager, WorldState
+
+MakeWorld = Callable[..., WorldState]
+ROWS = ("......", "......")
+
+
+@pytest.fixture
+def world(make_world: MakeWorld) -> WorldState:
+    state = make_world(
+        ROWS,
+        [
+            Villager("a", "Ada", Coord(0, 0)),
+            Villager("b", "Bo", Coord(1, 0)),
+            Villager("c", "Cy", Coord(2, 0)),
+        ],
+    )
+    state.villagers["a"].knowledge.add("metallurgy")
+    state.dead["d"] = Deceased("d", "Di", None, 0, 5, "age", (), None)
+    return state
+
+
+@pytest.fixture
+def view(world: WorldState, view_of: Callable[..., View]) -> View:
+    return view_of(world)
+
+
+def talk() -> Talk:
+    return Talk("t1", "a", "b")
+
+
+def offer(give: dict[str, int], get: dict[str, int], say: str = "deal") -> Turn:
+    return Turn(say=say, intent="offer", terms=Terms(give=give, get=get))
+
+
+def say(intent: Any, **kw: Any) -> Turn:
+    return Turn(say="x", intent=intent, **kw)
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_offer_then_accept_makes_a_trade_from_the_initiators_side(view: View) -> None:
+    """AC2: an accepted offer is one trade outcome, in the initiator's terms."""
+    t = talk()
+    apply_turn(t, "a", offer({"wood": 2}, {"berries": 6}), view)
+    assert t.open is not None and t.outcomes == []
+    apply_turn(t, "b", say("accept"), view)
+    assert t.open is None
+    assert t.outcomes == [TradeOutcome((("wood", 2),), (("berries", 6),))]
+
+    # the partner offers (gives berries, gets wood); the initiator accepts
+    t = talk()
+    apply_turn(t, "a", say("inform"), view)
+    apply_turn(t, "b", offer({"berries": 6}, {"wood": 2}), view)
+    apply_turn(t, "a", say("accept"), view)
+    assert t.outcomes == [TradeOutcome((("wood", 2),), (("berries", 6),))]
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_offer_without_get_is_a_gift_and_promise_carries_a_due_tick(view: View) -> None:
+    """AC2: a gift, a promise with its due tick, a lesson and a couple are each an outcome."""
+    ticks_per_day = view.ctx.config.calendar.ticks_per_day
+    t = talk()
+    apply_turn(t, "b", offer({"wood": 1, "berries": 2}, {}), view)
+    apply_turn(t, "a", say("accept"), view)
+    assert t.outcomes == [GiftOutcome("b", (("berries", 2), ("wood", 1)))]
+
+    t = talk()
+    apply_turn(
+        t, "a", Turn(say="x", intent="promise", terms=Terms(give={"wood": 3}, due_days=2)), view
+    )
+    apply_turn(t, "b", say("accept"), view)
+    due = view.state.tick + 2 * ticks_per_day
+    assert t.outcomes == [PromiseOutcome("a", (("wood", 3),), due)]
+
+    t = talk()
+    apply_turn(t, "a", say("teach", about="metallurgy"), view)
+    apply_turn(t, "b", say("accept"), view)
+    assert t.outcomes == [TeachOutcome("a", "metallurgy")]
+
+    t = talk()
+    apply_turn(t, "a", Turn(say="x", intent="offer", terms=Terms(partner=True)), view)
+    apply_turn(t, "b", say("accept"), view)
+    assert t.outcomes == [CoupleOutcome()]
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_reject_and_leave_close_without_outcomes(view: View) -> None:
+    """AC2: rejecting closes the proposal; leaving ends the dialogue; neither makes an outcome."""
+    t = talk()
+    apply_turn(t, "a", offer({"wood": 2}, {"berries": 6}), view)
+    apply_turn(t, "b", say("reject"), view)
+    assert t.open is None and t.outcomes == [] and t.ended is None
+
+    apply_turn(t, "a", offer({"wood": 2}, {"berries": 6}), view)
+    apply_turn(t, "b", say("inform"), view)
+    apply_turn(t, "a", say("leave"), view)
+    assert t.open is not None and t.outcomes == [] and t.ended == "leave"
+    assert t.notes == []
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_partner_leaving_first_is_a_decline(view: View) -> None:
+    """AC1: a partner whose first turn is leave declines, and the note says why."""
+    t = talk()
+    apply_turn(t, "a", say("inform"), view)
+    apply_turn(t, "b", Turn(say="Not now.", intent="leave"), view)
+    assert t.ended == "declined"
+    assert t.notes == [("dialogue_declined", {"actor": "b", "target": "a", "reason": "Not now."})]
+
+    t = talk()
+    apply_turn(t, "a", say("inform"), view)
+    apply_turn(t, "b", say("inform"), view)
+    apply_turn(t, "b", say("leave"), view)
+    assert t.ended == "leave" and t.notes == []
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_notes_for_refusal_reports_and_accusations(view: View) -> None:
+    """AC3: refusals, reports and accusations are notes; inform, ask and threaten change nothing."""
+    t = talk()
+    apply_turn(t, "a", Turn(say="No help.", intent="refuse_help"), view)
+    apply_turn(t, "b", Turn(say="C lied", intent="report", about="c"), view)
+    apply_turn(t, "a", Turn(say="C stole", intent="accuse", about="d"), view)
+    for intent in ("inform", "ask", "threaten"):
+        apply_turn(t, "b", say(intent), view)
+    assert t.notes == [
+        ("help_refused", {"actor": "a", "target": "b", "reason": "No help."}),
+        (
+            "reported",
+            {"actor": "b", "listener": "a", "about": "c", "say": "C lied", "accusation": False},
+        ),
+        (
+            "reported",
+            {"actor": "a", "listener": "b", "about": "d", "say": "C stole", "accusation": True},
+        ),
+    ]
+    assert t.outcomes == [] and t.open is None
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_a_new_proposal_replaces_the_open_one(view: View) -> None:
+    """AC2: one proposal is open at a time."""
+    t = talk()
+    apply_turn(t, "a", offer({"wood": 1}, {"berries": 1}), view)
+    apply_turn(t, "b", offer({"stone": 1}, {"wood": 1}), view)
+    apply_turn(t, "a", say("accept"), view)
+    assert t.outcomes == [TradeOutcome((("wood", 1),), (("stone", 1),))]
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_outcomes_are_listed_in_agreement_order(view: View) -> None:
+    """AC2: outcomes appear in the order they were agreed, and turns are all recorded."""
+    t = talk()
+    apply_turn(t, "a", offer({"wood": 1}, {}), view)
+    apply_turn(t, "b", say("accept"), view)
+    apply_turn(t, "b", offer({"stone": 1}, {"wood": 2}), view)
+    apply_turn(t, "a", say("accept"), view)
+    apply_turn(t, "a", say("teach", about="metallurgy"), view)
+    assert t.outcomes == [
+        GiftOutcome("a", (("wood", 1),)),
+        TradeOutcome((("wood", 2),), (("stone", 1),)),
+    ]
+    assert [s for s, _ in t.turns] == ["a", "b", "b", "a", "a"]
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_dialogue_ends_at_max_turns(world: WorldState, view_of: Callable[..., View]) -> None:
+    """AC3: a dialogue ends once max_dialogue_turns turns are made."""
+    view = view_of(world, config=AgentConfig(max_dialogue_turns=3))
+    t = talk()
+    for speaker in ("a", "b"):
+        apply_turn(t, speaker, say("inform"), view)
+        assert t.ended is None
+    apply_turn(t, "a", say("inform"), view)
+    assert t.ended == "max_turns"
+
+
+def terms(**kw: Any) -> Terms:
+    return Terms(**kw)
+
+
+PROBLEMS = [
+    ("accept", say("accept"), "accept: nothing to accept"),
+    ("offer", say("offer"), "terms: offer needs terms"),
+    ("promise", say("promise"), "terms: promise needs terms"),
+    ("teach", say("teach"), "about: teach needs about"),
+    ("report", say("report"), "about: report needs about"),
+    ("accuse", say("accuse"), "about: accuse needs about"),
+    ("give item", offer({"gold": 1}, {}), "terms.give: unknown item 'gold'"),
+    ("get item", offer({"wood": 1}, {"nope": 1}), "terms.get: unknown item 'nope'"),
+    ("qty", offer({"wood": 0}, {}), "terms: quantities must be at least 1"),
+    ("qty get", offer({"wood": 1}, {"stone": -1}), "terms: quantities must be at least 1"),
+    (
+        "due none",
+        Turn(say="x", intent="promise", terms=Terms(give={"wood": 1})),
+        "terms.due_days: must be 1..7",
+    ),
+    (
+        "due zero",
+        Turn(say="x", intent="promise", terms=Terms(give={"wood": 1}, due_days=0)),
+        "terms.due_days: must be 1..7",
+    ),
+    (
+        "due high",
+        Turn(say="x", intent="promise", terms=Terms(give={"wood": 1}, due_days=8)),
+        "terms.due_days: must be 1..7",
+    ),
+    ("stranger", say("report", about="zz"), "about: 'zz' is not a villager you know"),
+    ("self", say("accuse", about="a"), "about: 'a' is not a villager you know"),
+    ("listener", say("report", about="b"), "about: 'b' is not a villager you know"),
+    ("unknown lesson", say("teach", about="smelting"), "about: you do not know 'smelting'"),
+    (
+        "empty offer",
+        Turn(say="x", intent="offer", terms=Terms()),
+        "terms: an offer needs give, get or partner",
+    ),
+]
+
+
+@pytest.mark.req("REQ-SOC-001")
+@pytest.mark.parametrize(("label", "turn", "problem"), PROBLEMS, ids=[p[0] for p in PROBLEMS])
+def test_turn_check_names_the_first_problem(
+    view: View, label: str, turn: Turn, problem: str
+) -> None:
+    """AC3: a malformed or impossible turn is named by its first problem, in a fixed order."""
+    assert check_turn(talk(), "a", turn, view) == problem
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_turn_check_accepts_valid_turns(view: View) -> None:
+    """AC3: well-formed turns have no problem, and the dead can be reported on."""
+    t = talk()
+    assert check_turn(t, "a", offer({"wood": 1}, {"stone": 1}), view) is None
+    assert check_turn(t, "a", say("report", about="d"), view) is None
+    assert check_turn(t, "a", say("report", about="c"), view) is None
+    assert check_turn(t, "a", say("teach", about="metallurgy"), view) is None
+    assert check_turn(t, "a", say("leave"), view) is None
+    promise = Turn(say="x", intent="promise", terms=Terms(give={"wood": 1}, due_days=7))
+    assert check_turn(t, "a", promise, view) is None
+    apply_turn(t, "a", offer({"wood": 1}, {}), view)
+    assert check_turn(t, "b", say("accept"), view) is None
+    assert check_turn(t, "a", say("accept"), view) == "accept: nothing to accept"
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_turn_text_and_fields_are_validated() -> None:
+    """AC3: say is 1..400 characters and unknown fields are refused."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Turn(say="", intent="inform")
+    with pytest.raises(ValidationError):
+        Turn(say="x" * 401, intent="inform")
+    with pytest.raises(ValidationError):
+        Turn.model_validate({"say": "x", "intent": "inform", "extra": 1})
+    with pytest.raises(ValidationError):
+        Turn.model_validate({"say": "x", "intent": "shout"})
+    assert Turn(say="x" * 400, intent="inform").say == "x" * 400
