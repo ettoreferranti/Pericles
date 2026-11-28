@@ -115,6 +115,7 @@ agents:
   reflection_recent: 20                 # recent memories shown to the reflection
   reflection_max_memories: 3
   reflection_max_goals: 3
+  reflection_goal_chars: 120            # a longer goal is cut to this length
   opinion_max_delta: 0.3                # largest trust change from one update
   opinion_note_chars: 120
   opinion_rules:                        # trust change for both villagers of an event kind

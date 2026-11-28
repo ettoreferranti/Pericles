@@ -301,6 +301,41 @@ def test_a_second_opinion_update_about_one_villager_is_rejected(
     assert (kind, data["error"]) == ("reflection_invalid", "a second opinion update about 'bram'")
 
 
+@pytest.mark.req("REQ-AGT-007")
+def test_blank_goals_and_memory_texts_are_rejected(make_world: MakeWorld) -> None:
+    """AC2: a blank or whitespace-only goal or memory text makes the reflection invalid."""
+    config = AgentConfig()
+    state = village(make_world)
+    ada = state.villagers["ada"]
+
+    def check(memories: Sequence[str] = (), goals: Sequence[str] = ()) -> str | None:
+        value = Reflection(
+            memories=tuple(NewMemory(text=t, importance=1) for t in memories),
+            opinion_updates=(),
+            goals=tuple(goals),
+        )
+        return check_reflection(value, ada, state, config)
+
+    assert check(["A thought."], ["rest"]) is None
+    assert check(goals=["rest", ""]) == "a blank goal"
+    assert check(goals=[" \t\n"]) == "a blank goal"
+    assert check(memories=["   "]) == "a blank memory text"
+
+
+@pytest.mark.req("REQ-AGT-007")
+def test_goals_are_cut_to_reflection_goal_chars(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: each goal is cut to `reflection_goal_chars` when applied; duplicates after
+    cutting are kept once."""
+    config = AgentConfig(reflection_goal_chars=5)
+    social = Social()
+    planner = mind(
+        registry, social, [reply(goals=["harvest", "harvesting", "rest"])], reflection_goal_chars=5
+    )
+    state = village(make_world)
+    planner.reflect(view_of(registry, state, config), [state.villagers["ada"]])
+    assert social.goals["ada"] == ("harve", "rest")
+
+
 @pytest.mark.req("REQ-SOC-010")
 def test_reflection_about_the_dead_drops_that_update(
     registry: Registry, make_world: MakeWorld

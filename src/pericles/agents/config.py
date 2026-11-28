@@ -124,6 +124,7 @@ class AgentConfig:
     reflection_recent: int = 20
     reflection_max_memories: int = 3
     reflection_max_goals: int = 3
+    reflection_goal_chars: int = 120
     opinion_max_delta: float = 0.3
     opinion_note_chars: int = 120
     opinion_rules: dict[str, float] = field(default_factory=_opinion_rules)
@@ -244,6 +245,7 @@ def _problems(c: AgentConfig) -> list[str]:
             >= 0,
             "reflection limits must be non-negative",
         ),
+        (c.reflection_goal_chars >= 1, "reflection_goal_chars must be at least 1"),
         (0 < c.opinion_max_delta <= MAX_TRUST_DELTA, "opinion_max_delta must be in (0, 2]"),
         (
             all(-1 <= v <= 1 for v in c.opinion_rules.values()),

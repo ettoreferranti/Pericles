@@ -122,6 +122,7 @@ def test_memory_and_reflection_defaults() -> None:
     assert (c.reflection_hour, c.reflection_template, c.reflection_recent) == (21, "reflect.v1", 20)
     assert (c.reflection_max_memories, c.reflection_max_goals) == (3, 3)
     assert (c.opinion_max_delta, c.opinion_note_chars) == (0.3, 120)
+    assert c.reflection_goal_chars == 120
     assert c.opinion_rules == {"couple_formed": 0.3, "couple_proposal_expired": -0.1}
 
 
@@ -154,6 +155,7 @@ def test_memory_and_reflection_defaults() -> None:
         ({"reflection_max_goals": -1}, "reflection limits must be non-negative"),
         ({"reflection_recent": -1}, "reflection limits must be non-negative"),
         ({"opinion_note_chars": -1}, "reflection limits must be non-negative"),
+        ({"reflection_goal_chars": 0}, "reflection_goal_chars must be at least 1"),
         ({"reflection_template": ""}, "plan_template and steering phrases must be non-empty"),
     ],
 )

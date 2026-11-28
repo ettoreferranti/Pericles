@@ -99,6 +99,10 @@ def check_reflection(
         return f"{len(value.memories)} memories; at most {config.reflection_max_memories} allowed"
     if len(value.goals) > config.reflection_max_goals:
         return f"{len(value.goals)} goals; at most {config.reflection_max_goals} allowed"
+    if any(not m.text.strip() for m in value.memories):
+        return "a blank memory text"
+    if any(not g.strip() for g in value.goals):
+        return "a blank goal"
     seen: set[str] = set()
     for update in value.opinion_updates:
         if update.villager == villager.id:
@@ -123,7 +127,7 @@ def apply_reflection(
     """Apply a checked reflection.
 
     The new memories are embedded first, so a failing embedder applies nothing. Updates
-    about the dead are dropped (`living_updates`).
+    about the dead are dropped (`living_updates`); goals are cut to `reflection_goal_chars`.
     """
     social.ensure_vectors((m.text for m in value.memories), tick, embed)
     for memory in value.memories:
@@ -131,7 +135,7 @@ def apply_reflection(
         social.memories.add(vid, item, config.memory_max)
     for update in living_updates(value, state):
         social.opinions.adjust(vid, update.villager, update.trust_delta, update.note, config)
-    social.goals[vid] = tuple(dict.fromkeys(value.goals))
+    social.goals[vid] = tuple(dict.fromkeys(g[: config.reflection_goal_chars] for g in value.goals))
 
 
 def living_updates(value: Reflection, state: WorldState) -> list[OpinionUpdate]:
