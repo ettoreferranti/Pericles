@@ -99,11 +99,15 @@ def check_reflection(
         return f"{len(value.memories)} memories; at most {config.reflection_max_memories} allowed"
     if len(value.goals) > config.reflection_max_goals:
         return f"{len(value.goals)} goals; at most {config.reflection_max_goals} allowed"
+    seen: set[str] = set()
     for update in value.opinion_updates:
         if update.villager == villager.id:
             return f"an opinion update about yourself ({villager.id})"
         if update.villager not in state.villagers and update.villager not in state.dead:
             return f"an opinion update about unknown villager {update.villager!r}"
+        if update.villager in seen:  # updates would add up past opinion_max_delta
+            return f"a second opinion update about {update.villager!r}"
+        seen.add(update.villager)
     return None
 
 

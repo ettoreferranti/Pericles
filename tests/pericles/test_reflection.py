@@ -285,6 +285,23 @@ def test_check_reflection_names_the_first_problem(make_world: MakeWorld) -> None
 
 
 @pytest.mark.req("REQ-SOC-010")
+def test_a_second_opinion_update_about_one_villager_is_rejected(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: repeated updates about one villager cannot add up past `opinion_max_delta`;
+    the reflection is invalid and trust is unchanged."""
+    config = AgentConfig(opinion_max_delta=0.3)
+    social = Social()
+    answer = reply(updates=[("bram", 1.0, "kind")] * 5)
+    planner = mind(registry, social, [answer], opinion_max_delta=0.3)
+    state = village(make_world)
+    planner.reflect(view_of(registry, state, config), [state.villagers["ada"]])
+    assert social.opinions.get("ada", "bram") is None
+    ((kind, data),) = planner.take_events()
+    assert (kind, data["error"]) == ("reflection_invalid", "a second opinion update about 'bram'")
+
+
+@pytest.mark.req("REQ-SOC-010")
 def test_reflection_about_the_dead_drops_that_update(
     registry: Registry, make_world: MakeWorld
 ) -> None:
