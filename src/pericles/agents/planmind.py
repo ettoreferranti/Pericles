@@ -17,6 +17,7 @@ from pericles.agents.plan import (
     catalog_for,
     check_plan,
     normalised,
+    plan_schema,
     resolved,
     talk_limit,
     without_ignored_targets,
@@ -45,6 +46,7 @@ from pericles.agents.social import Social
 from pericles.agents.view import Decision, View
 from pericles.core.events import Event
 from pericles.core.state import Villager, WorldState
+from pericles.llm.config import LLMConfig
 from pericles.llm.types import Message, Request, Result
 
 Complete = Callable[[Sequence[Request]], list[Result]]
@@ -153,7 +155,9 @@ class PlanMind:
         template: Template,
         social: Social,
         embed: Embed | None,
+        max_enum_values: int = LLMConfig.max_enum_values,
     ) -> None:
+        self.max_enum_values = max_enum_values
         self.model = model
         self.complete = complete
         self.fallback = fallback
@@ -504,6 +508,7 @@ class PlanMind:
                     seed_for(self.seed, vid, view.tick),
                     output=Plan,
                     template=self.template.version,
+                    schema=plan_schema(catalogs[vid], self.max_enum_values),
                 )
             )
         adopted: dict[str, tuple[Plan, int]] = {}
@@ -601,10 +606,13 @@ def plan_minds(
     seed: int,
     social: Social,
     embed: Embed | None,
+    max_enum_values: int = LLMConfig.max_enum_values,
 ) -> dict[str, PlanMind]:
     """One plan mind per model key, sharing the gateway, the social state and the fallback."""
     template = load_template(config.plan_template)
     return {
-        key: PlanMind(key, complete, ScriptedMind(), config, seed, template, social, embed)
+        key: PlanMind(
+            key, complete, ScriptedMind(), config, seed, template, social, embed, max_enum_values
+        )
         for key in sorted(models)
     }

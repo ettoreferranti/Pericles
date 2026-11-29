@@ -7,6 +7,7 @@ machine that turns agreed proposals into outcomes; only `apply_turn` creates out
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, cast
@@ -15,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pericles.agents.config import AgentConfig, ticks_for_hours
 from pericles.agents.memories import Embed, recall
+from pericles.agents.plan import nullable_enum
 from pericles.agents.planmind import SEED_SPACE, Complete, seed_for
 from pericles.agents.prompt import (
     ALWAYS,
@@ -49,6 +51,7 @@ from pericles.core.intents import (
     TradeOutcome,
 )
 from pericles.core.state import Villager
+from pericles.llm.config import LLMConfig
 from pericles.llm.types import Message, Request, Result
 
 Intent = Literal[
@@ -100,6 +103,23 @@ class Turn(BaseModel):
     intent: Intent
     terms: Terms | None = None
     about: str | None = None
+
+
+def turn_schema(items: Sequence[str], about: Sequence[str], limit: int) -> dict[str, Any]:
+    """`Turn`'s JSON schema with the trade items and `about` limited to the given ids
+    (ADR-0021 §2); `check_turn` stays the authority on ownership and knowledge."""
+    schema = copy.deepcopy(Turn.model_json_schema())
+    terms = schema["$defs"]["Terms"]["properties"]
+    for side in ("give", "get"):
+        if len(items) <= limit:
+            terms[side] = {
+                "type": "object",
+                "properties": {item: {"type": "integer", "minimum": 1} for item in items},
+                "additionalProperties": False,
+            }
+    props = schema["properties"]
+    props["about"] = nullable_enum(sorted(about), limit, props["about"])
+    return schema
 
 
 @dataclass
@@ -376,9 +396,11 @@ class Dialogues:
         seed: int,
         social: Social,
         embed: Embed | None,
+        max_enum_values: int = LLMConfig.max_enum_values,
     ) -> None:
         self.complete = complete
         self.config = config
+        self.max_enum_values = max_enum_values
         self.seed = seed
         self.social = social
         self.embed = embed
@@ -449,7 +471,14 @@ class Dialogues:
             (seed_for(self.seed, vid, view.tick) + index) % SEED_SPACE,
             output=Turn,
             template=self.template.version,
+            schema=self._schema(view, speaker),
         )
+
+    def _schema(self, view: View, speaker: Villager) -> dict[str, Any]:
+        state = view.state
+        about = {*speaker.knowledge, *state.village_knowledge}
+        about |= {other for other in state.villagers if other != speaker.id}
+        return turn_schema(sorted(view.ctx.registry.items), sorted(about), self.max_enum_values)
 
     def _settle(self, view: View, run: _Run, result: Result) -> None:
         talk, request = run.talk, result.request

@@ -1222,3 +1222,35 @@ def test_routine_off_matches_pre_routine_run(
     baseline = run(False)
     assert guarded == baseline
     assert guarded[0] and not any(k == "plan_routine" for k, _ in guarded[1])
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_plan_requests_carry_the_catalog_schema(registry: Registry, make_world: MakeWorld) -> None:
+    """AC3: the plan request's schema limits target and item to this villager's catalog."""
+    seen: list[Request] = []
+
+    def complete(requests: Sequence[Request]) -> list[Result]:
+        seen.extend(requests)
+        return [Result(r, REST, None, "stop", None, 0, 0, 0.0, False) for r in requests]
+
+    agents = AgentConfig(routine=OFF, max_retries=0)
+    engine = Engine(registry, default_config())
+    limit = 64 if len(registry.items) <= 64 else len(registry.items)
+    controller = scripted_controller(
+        engine.context, agents, plan_minds(["m"], complete, agents, 7, Social(), None, limit)
+    )
+    people = [
+        Villager("ada", "Ada", Coord(2, 2), model="m"),
+        Villager("bo", "Bo", Coord(3, 2), model="m"),
+    ]
+    state = make_world(ROWS, people, nodes=[Node("n0", "berry_bush", Coord(4, 2), 50)])
+    controller.intents(state)
+    request = next(r for r in seen if r.villager == "ada")
+    assert request.schema is not None
+    props = request.schema["$defs"]["Step"]["properties"]
+    targets = props["target"]["anyOf"][0]["enum"]
+    assert "bo" in targets and "berries" in targets and targets == sorted(targets)
+    assert props["item"]["anyOf"][0]["enum"] == sorted(registry.items)
+    seen.clear()
+    tight = plan_minds(["m"], complete, agents, 7, Social(), None, 1)["m"]
+    assert tight.max_enum_values == 1

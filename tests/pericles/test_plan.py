@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -11,6 +12,7 @@ from pericles.agents.plan import (
     catalog_for,
     check_plan,
     normalised,
+    plan_schema,
     resolved,
     without_ignored_targets,
 )
@@ -358,3 +360,41 @@ def test_resolved_leaves_ambiguous_and_unknown_targets_alone() -> None:
     )
     ids = Plan(goal="g", steps=(Step(action="sleep"), Step(action="eat")), reason="r")
     assert resolved(ids, RESOLVE, NAMES) == ids
+
+
+def _step_props(schema: dict[str, Any]) -> dict[str, Any]:
+    props: dict[str, Any] = schema["$defs"]["Step"]["properties"]
+    return props
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_plan_schema_lists_valid_targets_and_items() -> None:
+    """AC3: each plan call's schema limits target and item to the values valid for it."""
+    catalog = Catalog(
+        {a: () for a in ACTIONS} | {"gather": ("wood", "berries"), "talk": ("b",)},
+        items=("wood", "iron"),
+    )
+    props = _step_props(plan_schema(catalog, 64))
+    assert props["target"] == {"anyOf": [{"enum": ["b", "berries", "wood"]}, {"type": "null"}]}
+    assert props["item"] == {"anyOf": [{"enum": ["iron", "wood"]}, {"type": "null"}]}
+    assert set(props["action"]["enum"]) == set(ACTIONS)
+    assert props["qty"] == Plan.model_json_schema()["$defs"]["Step"]["properties"]["qty"]
+    assert _step_props(Plan.model_json_schema())["target"] != props["target"]  # a copy
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_schema_falls_back_above_limit() -> None:
+    """AC3: a field with more values than the limit keeps its original schema."""
+    catalog = Catalog({a: () for a in ACTIONS} | {"gather": ("a", "b", "c")}, items=("x", "y"))
+    original = _step_props(Plan.model_json_schema())
+    props = _step_props(plan_schema(catalog, 2))
+    assert props["target"] == original["target"]
+    assert props["item"] != original["item"]  # two values fit the limit of two
+    assert _step_props(plan_schema(catalog, 1))["item"] == original["item"]
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_empty_target_set_allows_only_null() -> None:
+    """AC3: with nothing valid, target and item can only be null."""
+    props = _step_props(plan_schema(Catalog({a: () for a in ACTIONS}), 64))
+    assert props["target"] == {"type": "null"} and props["item"] == {"type": "null"}

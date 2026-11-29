@@ -55,12 +55,13 @@ def _controller(experiment: Experiment, engine: Engine, gateway: Gateway) -> Con
     social = Social()
     embed = gateway.embed_all if gateway.embedder else None
     agents = experiment.agents
+    limit = experiment.llm.max_enum_values
     minds = plan_minds(
-        experiment.llm.models, gateway.complete_all, agents, experiment.seed, social, embed
+        experiment.llm.models, gateway.complete_all, agents, experiment.seed, social, embed, limit
     )
     dialogues = None
     if minds:
-        dialogues = Dialogues(gateway.complete_all, agents, experiment.seed, social, embed)
+        dialogues = Dialogues(gateway.complete_all, agents, experiment.seed, social, embed, limit)
     return scripted_controller(
         engine.context, agents, minds, embed=embed, social=social, dialogues=dialogues
     )

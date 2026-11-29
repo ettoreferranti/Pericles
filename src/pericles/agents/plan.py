@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import typing
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -256,3 +257,25 @@ def without_ignored_targets(plan: Plan) -> Plan:
         s.model_copy(update={"target": None}) if s.action in NO_TARGET else s for s in plan.steps
     )
     return plan.model_copy(update={"steps": steps})
+
+
+def nullable_enum(values: Sequence[str], limit: int, original: Mapping[str, Any]) -> dict[str, Any]:
+    """A schema for an optional id: one of `values`, or null. No values allows only null; more
+    than `limit` values keep the `original` schema, since a grammar that long is not worth it."""
+    if len(values) > limit:
+        return dict(original)
+    if not values:
+        return {"type": "null"}
+    return {"anyOf": [{"enum": list(values)}, {"type": "null"}]}
+
+
+def plan_schema(catalog: Catalog, limit: int) -> dict[str, Any]:
+    """`Plan`'s JSON schema with each step's target and item limited to what `catalog` allows
+    (ADR-0021 §2). Constrained decoding then cannot invent an id; `check_plan` stays the
+    authority on which action takes which target."""
+    schema = copy.deepcopy(Plan.model_json_schema())
+    props = schema["$defs"]["Step"]["properties"]
+    targets = sorted({t for valid in catalog.targets.values() for t in valid})
+    props["target"] = nullable_enum(targets, limit, props["target"])
+    props["item"] = nullable_enum(sorted(catalog.items), limit, props["item"])
+    return schema

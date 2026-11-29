@@ -1,6 +1,7 @@
 import itertools
 import threading
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -491,3 +492,28 @@ def test_backend_error_type_is_reexported_for_callers() -> None:
     """Callers catch BackendError from pericles.llm.backend."""
     assert issubclass(BackendUnavailable, Exception)
     assert not issubclass(BackendUnavailable, BackendError)
+
+
+class Schemas(FakeBackend):
+    """Records the schema of each call."""
+
+    def __init__(self, rules: Sequence[FakeRule]) -> None:
+        super().__init__(rules)
+        self.schemas: list[object] = []
+
+    def complete(self, call: BackendCall) -> Completion:
+        self.schemas.append(call.schema)
+        return super().complete(call)
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_gateway_sends_request_schema_over_output_schema(tmp_path: Path) -> None:
+    """AC3: a request's own schema is what the backend gets; without one, the output model's."""
+    backend = Schemas([FakeRule(('{"pick": 1}', '{"pick": 2}'))])
+    g = gateway({"f": backend}, tmp_path)
+    own = {"type": "object", "properties": {"pick": {"enum": [1, 2]}}}
+    plain = request("ada")
+    g.complete(replace(plain, schema=own))
+    g.complete(replace(plain, villager="bo"))
+    assert backend.schemas == [own, Choice.model_json_schema()]
+    g.close()

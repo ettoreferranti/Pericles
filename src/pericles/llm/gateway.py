@@ -294,7 +294,9 @@ class Gateway:
 
     @staticmethod
     def _call(request: Request, spec: ModelSpec) -> BackendCall:
-        schema = None if request.output is None else schema_of(request.output)
+        schema = request.schema
+        if schema is None and request.output is not None:
+            schema = schema_of(request.output)
         return BackendCall(
             spec.name,
             request.messages,
