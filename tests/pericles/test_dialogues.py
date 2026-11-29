@@ -217,7 +217,7 @@ def test_every_turn_and_the_outcome_are_logged_as_events(
         said("ada", 3, turn("I won't help you", "refuse_help")),
         said("bo", 4, LEAVE),
     ]
-    sim = Sim(registry, make_world, pair({"wood": 2}, {"berries": 6}), rules)
+    sim = Sim(registry, make_world, pair({"wood": 4}, {"berries": 12}), rules)
     sim.step()
     talk = [(k, d) for k, d in sim.notes if k in (*DIALOGUE_NOTES, "help_refused")]
     assert [k for k, _ in talk] == [

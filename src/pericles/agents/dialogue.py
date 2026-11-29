@@ -8,7 +8,7 @@ machine that turns agreed proposals into outcomes; only `apply_turn` creates out
 from __future__ import annotations
 
 import copy
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, cast
 
@@ -160,6 +160,9 @@ def _terms_problem(view: View, terms: Terms, intent: str) -> str | None:
                 return f"terms.{side}: unknown item '{item}'"
     if any(qty < 1 for qty in (*terms.give.values(), *terms.get.values())):
         return "terms: quantities must be at least 1"
+    both = sorted(terms.give.keys() & terms.get.keys())
+    if both:
+        return f"terms: {both[0]} is on both sides"
     if terms.partner and (terms.give or terms.get):
         return "terms: a partner offer cannot also trade or give"
     if intent == "promise" and not terms.give:
@@ -190,11 +193,28 @@ def _couple_problem(talk: Talk, speaker: str, view: View) -> str | None:
     return None
 
 
+def _lacking(view: View, vid: str, bundle: Mapping[str, int]) -> str | None:
+    """What `vid` lacks of `bundle` now, or None. Only the villager's own goods are checked,
+    so a turn never tells a speaker what the other party holds (ADR-0020 Amendment 3)."""
+    inventory = view.state.villagers[vid].inventory
+    for item in sorted(bundle):
+        held = inventory.count(item)
+        if held < bundle[item]:
+            return f"you have {held} {item}, not {bundle[item]}"
+    return None
+
+
 def check_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> str | None:
     """The first problem with `turn`, or None when the engine can apply it."""
     intent = turn.intent
-    if intent == "accept" and (talk.open is None or talk.open[0] == speaker):
-        return "accept: nothing to accept"
+    if intent == "accept":
+        if talk.open is None or talk.open[0] == speaker:
+            return "accept: nothing to accept"
+        proposal = talk.open[1]
+        if proposal.intent == "offer" and proposal.terms is not None:
+            lacking = _lacking(view, speaker, proposal.terms.get)
+            if lacking is not None:
+                return f"accept: {lacking}"
     terms = turn.terms
     if intent in NEEDS_TERMS and terms is None:
         return f"terms: {intent} needs terms"
@@ -204,6 +224,10 @@ def check_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> str | None:
         problem = _terms_problem(view, terms, intent)
         if problem is not None:
             return problem
+    if intent == "offer" and terms is not None:
+        lacking = _lacking(view, speaker, terms.give)
+        if lacking is not None:
+            return f"terms.give: {lacking}"
     if intent == "offer" and terms is not None and terms.partner:
         problem = _couple_problem(talk, speaker, view)
         if problem is not None:

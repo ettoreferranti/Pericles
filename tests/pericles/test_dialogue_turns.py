@@ -281,6 +281,7 @@ def test_turn_check_names_the_first_problem(
 @pytest.mark.req("REQ-SOC-001")
 def test_turn_check_accepts_valid_turns(view: View) -> None:
     """AC3: well-formed turns have no problem, and the dead can be reported on."""
+    stock(view, "a", wood=1)
     t = talk()
     assert check_turn(t, "a", offer({"wood": 1}, {"stone": 1}), view) is None
     assert check_turn(t, "a", say("report", about="d"), view) is None
@@ -420,3 +421,52 @@ def test_notes_keep_spoken_text_on_one_line(view: View) -> None:
     apply_turn(t, "a", say("inform"), view)
     apply_turn(t, "b", Turn(say=forged, intent="leave"), view)
     assert t.notes[0][1]["reason"] == flat
+
+
+def stock(view: View, vid: str, **items: int) -> None:
+    for item, qty in items.items():
+        view.state.villagers[vid].inventory.add(view.ctx.registry, item, qty)
+
+
+@pytest.mark.req("REQ-ECO-002")
+def test_an_offer_must_give_only_what_the_speaker_holds(view: View) -> None:
+    """AC4: an offer whose speaker lacks the goods they give is invalid, named by item."""
+    stock(view, "a", wood=1)
+    assert check_turn(talk(), "a", offer({"wood": 2}, {"stone": 1}), view) == (
+        "terms.give: you have 1 wood, not 2"
+    )
+    assert check_turn(talk(), "a", offer({"berries": 1}, {}), view) == (
+        "terms.give: you have 0 berries, not 1"
+    )
+    assert check_turn(talk(), "a", offer({"wood": 1}, {"stone": 9}), view) is None
+
+
+@pytest.mark.req("REQ-ECO-002")
+def test_an_offer_cannot_have_an_item_on_both_sides(view: View) -> None:
+    """AC4: the same item given and asked for is invalid."""
+    stock(view, "a", berries=5)
+    assert check_turn(talk(), "a", offer({"berries": 1}, {"berries": 1}), view) == (
+        "terms: berries is on both sides"
+    )
+
+
+@pytest.mark.req("REQ-ECO-002")
+def test_an_accept_needs_the_goods_the_proposal_asks_of_the_accepter(view: View) -> None:
+    """AC4: the accepter must hold what the open proposal asks of them; each party is
+    checked only against their own inventory."""
+    stock(view, "a", wood=2)
+    t = talk()
+    apply_turn(t, "a", offer({"wood": 2}, {"fish": 2}), view)
+    assert check_turn(t, "b", say("accept"), view) == "accept: you have 0 fish, not 2"
+    stock(view, "b", fish=2)
+    assert check_turn(t, "b", say("accept"), view) is None
+
+
+@pytest.mark.req("REQ-ECO-002")
+def test_a_promise_is_not_checked_against_holdings(view: View) -> None:
+    """AC4: a promise gives later, so it needs no goods now."""
+    promise = Turn(say="x", intent="promise", terms=Terms(give={"wood": 3}, due_days=2))
+    assert check_turn(talk(), "a", promise, view) is None
+    t = talk()
+    apply_turn(t, "a", promise, view)
+    assert check_turn(t, "b", say("accept"), view) is None
