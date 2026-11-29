@@ -1146,6 +1146,52 @@ def test_standing_job_then_periodic_asks_llm(registry: Registry, make_world: Mak
 
 
 @pytest.mark.req("REQ-AGT-012")
+def test_idle_past_replan_hours_asks_the_llm_not_a_standing_job(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: an idle villager whose LLM plan is replan_hours old is asked, with no plan_routine."""
+    controller, engine, state, backend = setup(
+        registry, make_world, [JOB, JOB], triggers=("idle", "step_completed", "periodic")
+    )
+    for _ in range(40):
+        state, notes = step(controller, engine, state)
+        if "plan_routine" in kinds(notes):
+            break
+    assert len(backend.calls) == 1
+    record = mind_of(controller).records["ada"]
+    record.plan, record.pending = None, []  # the routine plan ended; idle fires next
+    state.tick = ticks_for_hours(default_config().calendar.tick_minutes, 6.0)
+    state.villagers["ada"].path, state.villagers["ada"].activity = [], None
+    controller.memory["ada"].idle_until = 0
+    state, notes = step(controller, engine, state)
+    assert "plan_routine" not in kinds(notes) and len(backend.calls) == 2
+    assert dict(notes)["plan_made"]["triggers"] == ["idle"]
+
+
+@pytest.mark.req("REQ-AGT-012")
+def test_max_in_row_forces_an_llm_plan(registry: Registry, make_world: MakeWorld) -> None:
+    """AC2: with max_in_row=2 and no periodic re-plan, two routine plans are followed by an
+    LLM plan."""
+    controller, engine, state, backend = setup(
+        registry,
+        make_world,
+        [JOB, JOB],
+        triggers=("idle", "step_completed"),
+        replan_hours=1000.0,
+        routine=RoutineConfig(max_in_row=2),
+    )
+    seen: list[str] = []
+    for _ in range(200):
+        state, notes = step(controller, engine, state)
+        seen += [k for k in kinds(notes) if k in ("plan_made", "plan_routine")]
+        if seen.count("plan_made") == 2:
+            break
+    assert seen == ["plan_made", "plan_routine", "plan_routine", "plan_made"]
+    assert len(backend.calls) == 2
+    assert mind_of(controller).records["ada"].routine_in_row == 0
+
+
+@pytest.mark.req("REQ-AGT-012")
 def test_routine_off_matches_pre_routine_run(
     registry: Registry, make_world: MakeWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:

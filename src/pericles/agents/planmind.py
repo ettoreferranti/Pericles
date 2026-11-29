@@ -422,11 +422,14 @@ class PlanMind:
         """Adopt a rule-made plan for an obvious decision; False sends the ask to the LLM.
 
         `planned_tick` stays: the periodic re-plan counts from the last LLM plan. A routine
-        plan that ends at once leaves `pending` as `_run` set it, so the next tick asks the
-        LLM rather than looping on rules (`routine_in_row` still counts it).
+        plan that ends at once leaves `pending` as `_run` set it; the chain of routine plans
+        is bounded by `routine_in_row` (`max_in_row`) and by the periodic re-plan.
         """
         if not view.config.routine.enabled:
             return False
+        replan = ticks_for_hours(view.ctx.config.calendar.tick_minutes, self.config.replan_hours)
+        if record.last_llm_plan is not None and view.tick - record.planned_tick >= replan:
+            return False  # the periodic re-plan is due: the LLM decides, not a standing job
         catalog = catalog_for(view, villager, self._started_today(view, record))
         found = routine(
             view, villager, fired, catalog, record.last_llm_plan, record.failure,
