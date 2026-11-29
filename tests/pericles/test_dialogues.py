@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from pericles.agents.config import AgentConfig
+from pericles.agents.config import AgentConfig, RoutineConfig
 from pericles.agents.controller import Controller
 from pericles.agents.dialogue import DIALOGUE_KIND, Dialogues
 from pericles.agents.executor import Outcome, Progress, advance
@@ -566,7 +566,9 @@ def test_the_agreed_trade_lands_whatever_the_partner_does_that_tick(
     for seed in range(8):
         villagers = pair({"wood": 2}, {"berries": 6})
         villagers[1].needs = {"hunger": 60.0}
-        sim = Sim(registry, make_world, villagers, rules, seed=seed)
+        sim = Sim(
+            registry, make_world, villagers, rules, seed=seed, routine=RoutineConfig(enabled=False)
+        )
         sim.step()
         assert [d["steps"][0]["action"] for d in sim.noted("plan_made") if d["actor"] == "bo"] == [
             own

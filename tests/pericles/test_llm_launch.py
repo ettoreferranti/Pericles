@@ -602,3 +602,39 @@ def test_resume_judges_open_promises_identically(tmp_path: Path) -> None:
     again.close()
     assert [(e.kind, e.tick) for e in resumed] == [(e.kind, e.tick) for e in judged]
     assert digest == expected
+
+
+@pytest.mark.req("REQ-AGT-012")
+@pytest.mark.req("REQ-NFR-001")
+def test_resume_mid_standing_job_replays_identically(tmp_path: Path) -> None:
+    """AGT-012 AC1 / NFR-001 AC1: a snapshot taken while a standing job runs carries the last
+    LLM plan and the routine count, and the resumed run equals an uninterrupted one."""
+    job = json.dumps(
+        {
+            "goal": "food",
+            "steps": [{"action": "gather", "target": "berries", "qty": 1}],
+            "reason": "stock up",
+        }
+    )
+    path = experiment_file(tmp_path, [{"kind": "plan", "replies": [job]}, *THOUGHTS], **EMBEDDER)
+    whole = start(load_experiment(path), tmp_path / "whole")
+    advance(whole, days=2)
+    expected = whole.run_dir.event_log.digest()
+    routines = [e for e in whole.run_dir.event_log.events() if e.kind == "plan_routine"]
+    whole.close()
+    assert "standing_job" in {e.data["rule"] for e in routines}
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["llm"].update({"cache": "replay", "cache_from": "whole"})
+    replay = tmp_path / "replay.yaml"
+    replay.write_text(yaml.safe_dump(data), encoding="utf-8")
+    first = start(load_experiment(replay), tmp_path / "b")
+    advance(first, days=1)
+    first.close()
+    again = reopen(tmp_path / "b")
+    records = cast(Any, again.controller).minds["m"].records
+    assert any(r.last_llm_plan is not None and r.routine_in_row > 0 for r in records.values())
+    advance(again, days=2)
+    digest = again.run_dir.event_log.digest()
+    again.close()
+    assert digest == expected
