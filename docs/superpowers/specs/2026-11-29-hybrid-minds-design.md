@@ -1,6 +1,6 @@
 # Hybrid minds: fewer, better-placed LLM calls
 
-Status: **proposal, for review** (2026-11-29). If approved, this becomes ADR-0021 plus the requirement changes listed under "Requirement changes", and runs as the first plan of M3b.
+Status: **approved** (2026-11-29). Decided: routine decisions on by default; the roles mechanism built now with no default roles; mistral-small3.2:24b as the second live-check model. Recorded as ADR-0021, REQ-AGT-012, REQ-LLM-010 and REQ-AGT-003 AC3; implemented as plan M3b-0.
 
 ## Problem
 
