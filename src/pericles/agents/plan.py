@@ -229,6 +229,27 @@ def normalised(plan: Plan) -> Plan:
     return plan.model_copy(update={"steps": steps})
 
 
+def resolved(plan: Plan, catalog: Catalog, names: Mapping[str, str]) -> Plan:
+    """`plan` with each target that is not valid as written mapped to the one valid target it
+    clearly meant: the same id in another case, or a villager's display name (`names` maps
+    villager ids to names) whose id is valid. An ambiguous or unknown target stays as written."""
+
+    def fix(step: Step) -> Step:
+        valid = catalog.targets.get(step.action, ())
+        if step.action in NO_TARGET or step.target is None or step.target in valid:
+            return step
+        wanted = step.target.casefold()
+        exact = [v for v in valid if v.casefold() == wanted]
+        if len(exact) == 1:
+            return step.model_copy(update={"target": exact[0]})
+        bearers = [vid for vid, name in names.items() if name.casefold() == wanted]
+        if len(bearers) == 1 and bearers[0] in valid:  # a shared name is ambiguous
+            return step.model_copy(update={"target": bearers[0]})
+        return step
+
+    return plan.model_copy(update={"steps": tuple(fix(s) for s in plan.steps)})
+
+
 def without_ignored_targets(plan: Plan) -> Plan:
     """`plan` with the targets of `NO_TARGET` steps dropped: `sleep house b0` means sleep."""
     steps = tuple(

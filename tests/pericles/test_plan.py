@@ -11,6 +11,7 @@ from pericles.agents.plan import (
     catalog_for,
     check_plan,
     normalised,
+    resolved,
     without_ignored_targets,
 )
 from pericles.agents.view import NodeIndex, View
@@ -283,3 +284,77 @@ def test_eat_on_a_later_step_is_accepted_while_not_hungry(
     )
     error = check_plan(talk, catalog, 6)
     assert error is not None and error.startswith("steps[2].action: talk is not possible now")
+
+
+NAMES = {"elin": "Elin", "h1": "Hugo", "h2": "Hugo"}
+RESOLVE = Catalog(
+    {a: () for a in ACTIONS}
+    | {
+        "gather": ("berries", "wood"),
+        "give": ("elin", "h1", "h2"),
+        "talk": ("elin", "h1"),
+        "court": ("elin",),
+    },
+    items=("berries",),
+)
+
+
+def _targets(plan: Plan) -> list[str | None]:
+    return [s.target for s in plan.steps]
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_resolved_maps_case_and_display_names_to_ids() -> None:
+    """AC2: `'Elin'` and `'BERRIES'` are what the model clearly meant: map them to valid ids."""
+    raw = Plan(
+        goal="g",
+        steps=(
+            Step(action="give", target="Elin", item="berries"),
+            Step(action="talk", target="ELIN"),
+            Step(action="gather", target="BERRIES"),
+            Step(action="gather", target="wood"),
+        ),
+        reason="r",
+    )
+    assert check_plan(raw, RESOLVE, 6) is not None
+    fixed = resolved(raw, RESOLVE, NAMES)
+    assert _targets(fixed) == ["elin", "elin", "berries", "wood"]
+    assert check_plan(fixed, RESOLVE, 6) is None
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_resolved_matches_a_display_name_only_to_a_valid_target() -> None:
+    """AC2: a display name maps to its villager's id only when that id is valid for the action."""
+    names = {"elin": "Elin", "h1": "Hugo", "h2": "Hugo", "kai": "Kai"}
+    raw = Plan(
+        goal="g",
+        steps=(
+            Step(action="court", target="Elin"),
+            Step(
+                action="court", target="Hugo"
+            ),  # two villagers are named Hugo and neither is a court target
+            Step(action="talk", target="Hugo"),  # two villagers are named Hugo: ambiguous
+            Step(action="talk", target="Kai"),  # kai is not valid for talk
+        ),
+        reason="r",
+    )
+    assert _targets(resolved(raw, RESOLVE, names)) == ["elin", "Hugo", "Hugo", "Kai"]
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_resolved_leaves_ambiguous_and_unknown_targets_alone() -> None:
+    """AC2: a name two villagers share is not resolved, and an unknown one keeps its error."""
+    raw = Plan(
+        goal="g",
+        steps=(Step(action="give", target="Hugo", item="berries"),),
+        reason="r",
+    )
+    assert _targets(resolved(raw, RESOLVE, NAMES)) == ["Hugo"]
+    unknown = Plan(goal="g", steps=(Step(action="talk", target="Zed"),), reason="r")
+    same = resolved(unknown, RESOLVE, NAMES)
+    assert same == unknown
+    assert check_plan(same, RESOLVE, 6) == (
+        "steps[0].target: 'Zed' is not a valid target for talk; valid: elin, h1"
+    )
+    ids = Plan(goal="g", steps=(Step(action="sleep"), Step(action="eat")), reason="r")
+    assert resolved(ids, RESOLVE, NAMES) == ids

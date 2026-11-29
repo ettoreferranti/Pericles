@@ -1053,3 +1053,33 @@ def test_eat_on_a_later_step_is_adopted_without_a_plan_invalid_event(
     assert len(backend.calls) == 1
     assert "plan_invalid" not in dict(notes)
     assert [s["action"] for s in dict(notes)["plan_made"]["steps"]] == ["gather", "eat"]
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_a_name_in_the_wrong_case_is_adopted_without_a_plan_invalid_event(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: `'BERRIES'` and a display name resolve to ids instead of being rejected."""
+    loose = json.dumps(
+        {
+            "goal": "food",
+            "steps": [
+                {"action": "gather", "target": "BERRIES"},
+                {"action": "talk", "target": "BOB"},
+            ],
+            "reason": "r",
+        }
+    )
+    people = [
+        Villager("ada", "Ada", Coord(2, 2), model="m"),
+        Villager("v2", "Bob", Coord(3, 2), model="m"),
+    ]
+    controller, engine, state, _backend = setup(registry, make_world, [loose], villagers=people)
+    state, notes = step(controller, engine, state)
+    # the scripted reply is the same for Bob, for whom "BOB" is himself and still invalid
+    assert not [d for k, d in notes if k == "plan_invalid" and d["actor"] == "ada"]
+    made = next(d for k, d in notes if k == "plan_made" and d["actor"] == "ada")
+    assert [(s["action"], s["target"]) for s in made["steps"]] == [
+        ("gather", "berries"),
+        ("talk", "v2"),
+    ]

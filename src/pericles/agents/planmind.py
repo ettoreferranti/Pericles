@@ -17,6 +17,7 @@ from pericles.agents.plan import (
     catalog_for,
     check_plan,
     normalised,
+    resolved,
     talk_limit,
     without_ignored_targets,
 )
@@ -430,6 +431,7 @@ class PlanMind:
     def _plan(self, view: View, asks: Mapping[str, tuple[str, ...]]) -> None:
         villagers = view.state.villagers
         catalogs: dict[str, Catalog] = {}
+        names = {vid: v.name for vid, v in villagers.items()}
         batch: list[Request] = []
         situations = self._situations(view, asks)
         for vid in sorted(asks):
@@ -465,6 +467,7 @@ class PlanMind:
                 plan = cast(Plan | None, result.value)
                 if plan is not None:
                     plan = normalised(plan)
+                    plan = resolved(plan, catalogs[vid], names)
                 if error is None and plan is not None:
                     error = check_plan(plan, catalogs[vid], self.config.max_plan_steps)
                 if error is None and plan is not None:
