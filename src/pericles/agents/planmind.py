@@ -52,6 +52,7 @@ from pericles.llm.types import Message, Request, Result
 Complete = Callable[[Sequence[Request]], list[Result]]
 IDLE, STEP_COMPLETED, STEP_FAILED, NEED, PERIODIC, DIALOGUE = TRIGGERS
 KIND = "plan"
+REFLECTION_NOTES = ("reflected", "reflection_invalid")  # the notes a reflection call makes
 STALLED = "the plan made no progress"
 SEED_BYTES = 4  # request seeds are unsigned 32-bit integers
 SEED_SPACE = 1 << (8 * SEED_BYTES)  # 8 bits a byte
@@ -156,8 +157,10 @@ class PlanMind:
         social: Social,
         embed: Embed | None,
         max_enum_values: int = LLMConfig.max_enum_values,
+        roles: Mapping[str, str] | None = None,
     ) -> None:
         self.max_enum_values = max_enum_values
+        self.roles = dict(roles or {})  # call kind -> the model key serving it (REQ-LLM-010)
         self.model = model
         self.complete = complete
         self.fallback = fallback
@@ -327,7 +330,9 @@ class PlanMind:
     # -- Steps -------------------------------------------------------------------------
 
     def _note(self, kind: str, **data: Any) -> None:
-        self._events.append((kind, {"model": self.model, **data}))
+        call_kind = REFLECT_KIND if kind in REFLECTION_NOTES else KIND
+        model = self.roles.get(call_kind, self.model)
+        self._events.append((kind, {"model": model, **data}))
 
     def _start(self, tick: int, villager: Villager, record: Record) -> None:
         assert record.plan is not None
@@ -535,7 +540,7 @@ class PlanMind:
                     (
                         "plan_invalid",
                         {
-                            "model": self.model,
+                            "model": request.model,
                             "actor": vid,
                             "attempt": request.attempt,
                             "error": error,
@@ -607,12 +612,22 @@ def plan_minds(
     social: Social,
     embed: Embed | None,
     max_enum_values: int = LLMConfig.max_enum_values,
+    roles: Mapping[str, str] | None = None,
 ) -> dict[str, PlanMind]:
     """One plan mind per model key, sharing the gateway, the social state and the fallback."""
     template = load_template(config.plan_template)
     return {
         key: PlanMind(
-            key, complete, ScriptedMind(), config, seed, template, social, embed, max_enum_values
+            key,
+            complete,
+            ScriptedMind(),
+            config,
+            seed,
+            template,
+            social,
+            embed,
+            max_enum_values,
+            roles,
         )
         for key in sorted(models)
     }

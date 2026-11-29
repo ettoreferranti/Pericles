@@ -529,6 +529,65 @@ def test_invalid_output_is_retried_with_the_error(
     assert dict(notes)["plan_made"]["retries"] == 1
 
 
+def routed_setup(
+    registry: Registry, make_world: MakeWorld, replies: Sequence[str]
+) -> tuple[Controller, Engine, WorldState, FakeBackend]:
+    """`setup` with a second model `b` and `llm.roles: {plan: b, reflection: b}`."""
+    roles = {"plan": "b", "reflection": "b"}
+    backend = FakeBackend([FakeRule(tuple(replies), kind="plan")])
+    gateway = Gateway(
+        {
+            "m": ModelSpec("f", "fake-model", Sampling(0.7, 0.9, 256)),
+            "b": ModelSpec("f", "fake-b", Sampling(0.7, 0.9, 256)),
+        },
+        {"f": backend},
+        ResponseCache(None, "off"),
+        FailurePolicy("wait", 0.0, 2.0, 0.0, 2),
+        roles=roles,
+        sleep=lambda s: None,
+    )
+    agents = AgentConfig()
+    engine = Engine(registry, default_config())
+    minds = plan_minds(["m"], gateway.complete_all, agents, 7, Social(), None, roles=roles)
+    controller = scripted_controller(engine.context, agents, minds)
+    state = make_world(
+        ROWS,
+        [Villager("ada", "Ada", Coord(2, 2), model="m")],
+        nodes=[Node("n0", "berry_bush", Coord(4, 2), 50)],
+    )
+    return controller, engine, state, backend
+
+
+@pytest.mark.req("REQ-LLM-010")
+def test_plan_events_and_a_retry_record_the_role_routed_model(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: under `roles: {plan: b}` the retry is served by b, and plan_invalid and plan_made
+    name b, the model that served the call, not the villager's own."""
+    controller, engine, state, backend = routed_setup(registry, make_world, ["not json", GATHER])
+    state, notes = step(controller, engine, state)
+    assert [c.model for c in backend.calls] == ["fake-b", "fake-b"]
+    assert dict(notes)["plan_invalid"]["model"] == "b"
+    assert dict(notes)["plan_made"]["model"] == "b"
+
+
+@pytest.mark.req("REQ-LLM-010")
+def test_reflection_notes_record_the_reflection_role_model(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: a reflection note names the reflection role's model."""
+    controller, _engine, _state, _backend = routed_setup(registry, make_world, [GATHER])
+    mind = mind_of(controller)
+    mind._note("reflected", actor="ada")
+    mind._note("mind_fallback", actor="ada")
+    assert [d["model"] for _, d in mind._events] == ["b", "b"]
+    mind.roles = {"reflection": "r"}
+    mind._events.clear()
+    mind._note("reflection_invalid", actor="ada")
+    mind._note("plan_made", actor="ada")
+    assert [d["model"] for _, d in mind._events] == ["r", "m"]
+
+
 @pytest.mark.req("REQ-AGT-005")
 def test_invalid_action_target_counts_as_invalid(registry: Registry, make_world: MakeWorld) -> None:
     """AC1: a target outside the catalog is invalid output, retried with the error."""

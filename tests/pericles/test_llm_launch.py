@@ -355,6 +355,24 @@ def test_launch_passes_roles_to_the_gateway(tmp_path: Path) -> None:
     assert {r.model for r in rows if r.kind == "reflection"} == {"m"}
 
 
+@pytest.mark.req("REQ-LLM-010")
+def test_meta_records_roles_only_when_set(tmp_path: Path) -> None:
+    """AC2: meta.json lists llm_roles when roles are set, and has no such key otherwise."""
+    models = {"m": {"backend": "f", "name": "fake-m"}, "p": {"backend": "f", "name": "fake-p"}}
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    roled = start(
+        load_experiment(experiment_file(tmp_path / "a", GOOD, models=models, roles={"plan": "p"})),
+        tmp_path / "a" / "out",
+    )
+    plain = start(load_experiment(experiment_file(tmp_path / "b", GOOD)), tmp_path / "b" / "out")
+    metas = [json.loads((s.run_dir.path / "meta.json").read_text()) for s in (roled, plain)]
+    roled.close()
+    plain.close()
+    assert metas[0]["llm_roles"] == {"plan": "p"}
+    assert "llm_roles" not in metas[1]
+
+
 @pytest.mark.req("REQ-AGT-010")
 def test_template_version_is_in_meta_json(tmp_path: Path) -> None:
     """AC2: the template version is recorded in meta.json and each LLM call."""

@@ -57,7 +57,14 @@ def _controller(experiment: Experiment, engine: Engine, gateway: Gateway) -> Con
     agents = experiment.agents
     limit = experiment.llm.max_enum_values
     minds = plan_minds(
-        experiment.llm.models, gateway.complete_all, agents, experiment.seed, social, embed, limit
+        experiment.llm.models,
+        gateway.complete_all,
+        agents,
+        experiment.seed,
+        social,
+        embed,
+        limit,
+        experiment.llm.roles,
     )
     dialogues = None
     if minds:
