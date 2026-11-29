@@ -243,21 +243,21 @@ def apply_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> None:
     elif intent == "reject":
         talk.open = None
     elif intent == "refuse_help":
-        data = {"actor": speaker, "target": listener, "reason": turn.say}
+        data = {"actor": speaker, "target": listener, "reason": _one_line(turn.say)}
         talk.notes.append(("help_refused", data))
     elif intent in ("report", "accuse"):
         reported: dict[str, Any] = {
             "actor": speaker,
             "listener": listener,
             "about": turn.about,
-            "say": turn.say,
+            "say": _one_line(turn.say),
             "accusation": intent == "accuse",
         }
         talk.notes.append(("reported", reported))
     elif intent == "leave":
         if first_reply:
             talk.ended = ENDED_DECLINED
-            data = {"actor": speaker, "target": listener, "reason": turn.say}
+            data = {"actor": speaker, "target": listener, "reason": _one_line(turn.say)}
             talk.notes.append(("dialogue_declined", data))
         else:
             talk.ended = ENDED_LEAVE
@@ -469,7 +469,7 @@ class Dialogues:
                 "dialogue": talk.id,
                 "turn": len(talk.turns),
                 "speaker": speaker,
-                "say": turn.say,
+                "say": _one_line(turn.say),
                 "intent": turn.intent,
                 "terms": None if turn.terms is None else turn.terms.model_dump(mode="json"),
                 "about": turn.about,
