@@ -138,7 +138,7 @@ def _eat(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
     items = view.ctx.registry.items
     level = view.level(villager, EAT)
     if level < view.config.act_at[EAT]:
-        return fail("not hungry")  # eating now would waste food (the engine eats at least one)
+        return DONE  # skipped: eating now would waste food (the engine eats at least one)
     for food in foods:
         have = villager.inventory.count(food)
         if have:

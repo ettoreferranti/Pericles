@@ -157,19 +157,20 @@ def test_rest_without_hours_waits_rest_hours(
 
 
 @pytest.mark.req("REQ-AGT-004")
-def test_eat_when_not_hungry_fails_without_eating(
+def test_eat_when_not_hungry_is_skipped_without_eating(
     registry: Registry, make_world: MakeWorld, rows: list[str], run: Runner
 ) -> None:
-    """AC2: eat below the eat act_at fails ("not hungry") rather than wasting food."""
+    """AC2: eat below the eat act_at is skipped (done, no failure, no re-plan) rather than
+    wasting food: hunger rises while earlier steps run, so a later eat is eat-if-needed."""
     act_at = AgentConfig().act_at["eat"]
     ada = Villager(
         "ada", "Ada", Coord(1, 1), inventory=Inventory({"berries": 5}), needs={"hunger": 0.0}
     )
     state = make_world(rows, [ada])
     out, progress = run(state, "ada", Step(action="eat"))
-    assert out == Outcome(failed="not hungry") and progress.issued is False
+    assert out == Outcome(done=True) and progress.issued is False
     ada.needs["hunger"] = act_at - 1
-    assert run(state, "ada", Step(action="eat"))[0].failed == "not hungry"
+    assert run(state, "ada", Step(action="eat"))[0] == Outcome(done=True)
     ada.needs["hunger"] = act_at
     out, _ = run(state, "ada", Step(action="eat"))
     assert out.decision is not None and isinstance(out.decision.intent, Eat)

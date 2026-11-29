@@ -1030,3 +1030,26 @@ def test_a_stray_target_on_sleep_is_adopted_without_a_retry(
     assert len(backend.calls) == 1
     assert "plan_invalid" not in kinds(notes)
     assert made[0]["retries"] == 0 and made[0]["steps"][0]["target"] is None
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_eat_on_a_later_step_is_adopted_without_a_plan_invalid_event(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: an `eat` after step 0 needs no hunger yet, so the plan is not rejected."""
+    later = json.dumps(
+        {
+            "goal": "food",
+            "steps": [
+                {"action": "gather", "target": "berries"},
+                {"action": "eat", "target": "berries"},
+            ],
+            "reason": "r",
+        }
+    )
+    villager = Villager("ada", "Ada", Coord(2, 2), model="m", needs={"hunger": 0.0})
+    controller, engine, state, backend = setup(registry, make_world, [later], villagers=[villager])
+    state, notes = step(controller, engine, state)
+    assert len(backend.calls) == 1
+    assert "plan_invalid" not in dict(notes)
+    assert [s["action"] for s in dict(notes)["plan_made"]["steps"]] == ["gather", "eat"]

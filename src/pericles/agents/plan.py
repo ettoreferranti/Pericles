@@ -191,7 +191,8 @@ def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
         where = f"steps[{i}].target"
         if step.item is not None and step.action not in HAS_ITEM:
             return f"steps[{i}].item: {step.action} takes no item (only give does)"
-        if step.action in catalog.unavailable:
+        # hunger rises while earlier steps run, so `eat` is only checked as the first step
+        if step.action in catalog.unavailable and (step.action != "eat" or i == 0):
             reason = catalog.unavailable[step.action]
             return f"steps[{i}].action: {step.action} is not possible now: {reason}"
         valid = catalog.targets.get(step.action, ())

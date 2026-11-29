@@ -216,11 +216,11 @@ def test_eat_is_not_offered_below_the_eating_level(
     hungry = Villager("bob", "Bob", Coord(2, 1), sex="male", needs={"hunger": 50.0})
     state = make_world(ROWS, [full, hungry])
     view = view_of(registry, state)
-    eat = Plan(goal="g", steps=(Step(action="rest"), Step(action="eat")), reason="r")
+    eat = Plan(goal="g", steps=(Step(action="eat"), Step(action="rest")), reason="r")
     not_hungry = catalog_for(view, full)
     assert not any(line.startswith("- eat") for line in not_hungry.lines())
     assert check_plan(eat, not_hungry, 6) == (
-        "steps[1].action: eat is not possible now: you are not hungry enough "
+        "steps[0].action: eat is not possible now: you are not hungry enough "
         "(eating works from 50, you are at 49)"
     )
     can_eat = catalog_for(view, hungry)
@@ -259,3 +259,27 @@ def test_a_stray_item_on_a_non_give_step_is_moved_to_the_target_or_dropped() -> 
     missing = normalised(Plan(goal="g", steps=(Step(action="give", target="bo"),), reason="r"))
     assert check_plan(missing, catalog, 6) == "steps[0].item: give needs an item id; got None"
     assert (clean.goal, clean.reason) == ("g", "r")
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_eat_on_a_later_step_is_accepted_while_not_hungry(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: hunger rises while earlier steps run, so only `steps[0]` needs the eating level;
+    other unavailable reasons (the talk limit) still apply to every step."""
+    full = Villager("ada", "Ada", Coord(1, 1), sex="female", needs={"hunger": 0.0})
+    view = view_of(registry, make_world(ROWS, [full]))
+    catalog = catalog_for(view, full, started_today=AgentConfig().dialogues_per_day)
+    later = Plan(
+        goal="g", steps=(Step(action="rest"), Step(action="rest"), Step(action="eat")), reason="r"
+    )
+    assert check_plan(later, catalog, 6) is None
+    first = Plan(goal="g", steps=(Step(action="eat"),), reason="r")
+    assert check_plan(first, catalog, 6) is not None
+    talk = Plan(
+        goal="g",
+        steps=(Step(action="rest"), Step(action="rest"), Step(action="talk", target="bo")),
+        reason="r",
+    )
+    error = check_plan(talk, catalog, 6)
+    assert error is not None and error.startswith("steps[2].action: talk is not possible now")
