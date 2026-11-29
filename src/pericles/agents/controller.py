@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Protocol, runtime_checkable
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from pericles.agents.config import AgentConfig, ticks_for_hours
+from pericles.agents.executor import busy_ticks
 from pericles.agents.memories import Embed
+from pericles.agents.plan import talkable
 from pericles.agents.social import Social
 from pericles.agents.view import Decision, Memory, NodeIndex, OriginCache, View
 from pericles.core.context import Context
@@ -16,10 +19,14 @@ from pericles.core.life import SLEEP
 from pericles.core.nodes import Node
 from pericles.core.state import Villager, WorldState
 
+if TYPE_CHECKING:
+    from pericles.agents.dialogue import Dialogues
+
 FAILURES = ("intent_rejected", "move_failed")
 INTERRUPTED, ENGINE_CAUSE = "work_interrupted", "engine"
 WATCHED = frozenset((*FAILURES, INTERRUPTED))  # the only kinds `failed_event` can accept
 ACTION, CONSTRUCTION = "action", "construction"
+HEARD = ("help_refused", "dialogue_declined")  # dialogue notes the parties remember
 
 
 class MindFailure(Exception):
@@ -54,6 +61,19 @@ class Reflector(Protocol):
     """A planner whose adults reflect once a day (REQ-AGT-007)."""
 
     def reflect(self, view: View, villagers: Sequence[Villager]) -> None: ...
+
+
+@runtime_checkable
+class Talker(Protocol):
+    """A planner whose villagers can ask to talk (REQ-SOC-001)."""
+
+    def take_talks(self) -> list[tuple[str, str, str]]: ...
+
+    def talk_failed(self, view: View, vid: str, reason: str) -> None: ...
+
+    def talked(self, view: View, vid: str, turns: int) -> None: ...
+
+    def fire_dialogue(self, vid: str, at: int) -> None: ...
 
 
 def failed_event(event: Event) -> bool:
@@ -96,6 +116,7 @@ class Controller:
         minds: Mapping[str, Mind] | None = None,
         embed: Embed | None = None,
         social: Social | None = None,
+        dialogues: Dialogues | None = None,
     ) -> None:
         self.ctx = ctx
         self.embed = embed
@@ -105,7 +126,9 @@ class Controller:
         self.minds = dict(minds or {})
         self.memory: dict[str, Memory] = {}
         self.social = Social() if social is None else social  # shared with the plan minds
+        self.dialogues = dialogues
         self.fallbacks = 0
+        self._heard: list[Event] = []  # dialogue notes for the end-of-tick `observe`
         self._index: tuple[dict[str, Node], NodeIndex] | None = None
         self._origins = OriginCache()
 
@@ -136,8 +159,15 @@ class Controller:
             group = [v for v in due if v.adult and v.model == key]
             if group:
                 planner.prepare(view, group)
+        talks = {
+            vid: (planner, partner, goal)
+            for _, planner in self._talkers()
+            for vid, partner, goal in planner.take_talks()
+        }
         intents: list[Intent] = []
         for villager in due:
+            if villager.id in talks:
+                continue  # the dialogue below is this villager's intent this tick
             memory = self.memory[villager.id]
             decision = self._decide(view, villager)
             if decision is None:
@@ -150,7 +180,53 @@ class Controller:
                 memory.idle_until = state.tick + self.config.idle_ticks
                 continue
             intents.append(decision.intent)
+        intents.extend(self._converse(view, talks))
         return intents
+
+    def _converse(self, view: View, talks: Mapping[str, tuple[Talker, str, str]]) -> list[Intent]:
+        """Pair the talk requests in initiator order, run the dialogues, and hand back the
+        agreements (ADR-0020 §5)."""
+        villagers = view.state.villagers
+        paired: dict[str, str] = {}  # each villager in a dialogue -> the other party
+        pairs: list[tuple[str, str, str]] = []
+        for vid in sorted(talks):
+            planner, partner, goal = talks[vid]
+            other = villagers.get(partner)
+            if vid in paired:
+                with_whom = villagers[paired[vid]].name
+                planner.talk_failed(view, vid, f"you are already talking with {with_whom}")
+            elif partner in paired:
+                planner.talk_failed(view, vid, f"{villagers[partner].name} is busy")
+            elif self.dialogues is None or other is None or not talkable(other):
+                name = other.name if other is not None else partner
+                planner.talk_failed(view, vid, f"{name} cannot talk now")
+            else:
+                pairs.append((vid, partner, goal))
+                paired.update({vid: partner, partner: vid})
+        if not pairs or self.dialogues is None:
+            return []
+        agreed = self.dialogues.run(view, pairs)
+        for talk in self.dialogues.finished:
+            talks[talk.initiator][0].talked(view, talk.initiator, len(talk.turns))
+            self._heard.extend(
+                Event(view.tick, 0, kind, data) for kind, data in talk.notes if kind in HEARD
+            )
+            if talk.outcomes or talk.notes:
+                at = view.tick + busy_ticks(view, len(talk.turns))  # the talk step's end
+                for vid in (talk.initiator, talk.partner):
+                    mind = self._talker(villagers[vid])
+                    if mind is not None:
+                        mind.fire_dialogue(vid, at)
+                        memory = self.memory[vid]  # due then, so the trigger fires
+                        memory.idle_until = min(memory.idle_until, at)
+        return list(agreed)
+
+    def _talker(self, villager: Villager) -> Talker | None:
+        mind = self.minds.get(villager.model) if villager.model is not None else None
+        return mind if isinstance(mind, Talker) else None
+
+    def _talkers(self) -> list[tuple[str, Talker]]:
+        return [(k, m) for k, m in self._planners() if isinstance(m, Talker)]
 
     def _reflecting(self, tick: int) -> bool:
         calendar = self.ctx.config.calendar
@@ -173,6 +249,8 @@ class Controller:
         out: list[tuple[str, dict[str, Any]]] = []
         for _, planner in self._planners():
             out.extend(planner.take_events())
+        if self.dialogues is not None:
+            out.extend(self.dialogues.take_events())
         return out
 
     def _decide(self, view: View, villager: Villager) -> Decision | None:
@@ -188,10 +266,15 @@ class Controller:
             return self.adult.decide(view, villager)
 
     def observe(self, state: WorldState, events: Sequence[Event]) -> None:
-        """Form memories, then learn from failures (avoid the target, or idle)."""
+        """Form memories (the parties' dialogue notes after the engine's events), then learn
+        from failures (avoid the target, or idle)."""
+        # Numbered after the engine's events of their tick, so no (tick, seq) is shared.
+        last = {e.tick: e.seq for e in events}
+        heard = [replace(e, seq=last.get(e.tick, -1) + 1 + i) for i, e in enumerate(self._heard)]
+        self._heard = []
         self.social.observe(
             state,
-            events,
+            [*events, *heard],
             self.config,
             self.embed,
             calendar=self.ctx.config.calendar,

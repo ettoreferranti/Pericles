@@ -3,6 +3,46 @@
   replies:
     - '{"goal": "eat", "steps": [{"action": "eat"}, {"action": "gather", "target": "berries", "qty": 4}], "reason": "hungry"}'
 - kind: plan
+  villager: ada
+  replies:
+    - '{"goal": "talk", "steps": [{"action": "talk", "target": "bram"}], "reason": "company"}'
+    - '{"goal": "rest", "steps": [{"action": "rest", "qty": 2}], "reason": "tired"}'
+- kind: plan
+  villager: dov
+  replies:
+    - '{"goal": "talk", "steps": [{"action": "talk", "target": "cora"}], "reason": "company"}'
+    - '{"goal": "rest", "steps": [{"action": "rest", "qty": 2}], "reason": "tired"}'
+- kind: dialogue
+  villager: ada
+  pattern: "Turn 1 of"
+  replies:
+    - '{"say": "My berries for your wood?", "intent": "offer", "terms": {"give": {"berries": 2}, "get": {"wood": 1}}}'
+- kind: dialogue
+  villager: bram
+  pattern: "Turn 2 of"
+  replies:
+    - '{"say": "Agreed.", "intent": "accept"}'
+- kind: dialogue
+  villager: ada
+  pattern: "Turn 3 of"
+  replies:
+    - '{"say": "Farewell.", "intent": "leave"}'
+- kind: dialogue
+  villager: dov
+  pattern: "Turn 1 of"
+  replies:
+    - '{"say": "Two berries by tomorrow.", "intent": "promise", "terms": {"give": {"berries": 2}, "due_days": 1}}'
+- kind: dialogue
+  villager: cora
+  pattern: "Turn 2 of"
+  replies:
+    - '{"say": "I trust you.", "intent": "accept"}'
+- kind: dialogue
+  villager: dov
+  pattern: "Turn 3 of"
+  replies:
+    - '{"say": "Farewell.", "intent": "leave"}'
+- kind: plan
   villager: cora
   replies:
     - "not json"

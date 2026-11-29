@@ -51,9 +51,9 @@ def test_plan_mind_defaults() -> None:
     c = AgentConfig()
     assert (c.perception_radius, c.replan_hours, c.fallback_hours) == (12, 6.0, 1.0)
     assert (c.max_retries, c.max_plan_steps, c.prompt_budget_tokens) == (2, 6, 2000)
-    assert (c.chars_per_token, c.plan_template, c.drawn_traits) == (4.0, "plan.v3", 0)
-    assert TRIGGERS == ("idle", "step_completed", "step_failed", "need", "periodic")
-    assert c.triggers == ("idle", "step_failed", "need", "periodic")
+    assert (c.chars_per_token, c.plan_template, c.drawn_traits) == (4.0, "plan.v4", 0)
+    assert TRIGGERS == ("idle", "step_completed", "step_failed", "need", "periodic", "dialogue")
+    assert c.triggers == ("idle", "step_failed", "need", "periodic", "dialogue")
     assert c.steering_phrases == STEERING
     assert (c.rest_hours, c.stall_hours) == (1.0, 1.0)
     assert "you must obey" in STEERING and "you may break" in STEERING
@@ -118,12 +118,26 @@ def test_memory_and_reflection_defaults() -> None:
         "inherited": 5,
         "need_critical": 6,
         "tool_broken": 3,
+        "trade_executed": 5,
+        "gift": 5,
+        "promise_made": 6,
+        "promise_kept": 6,
+        "promise_broken": 8,
+        "lesson_started": 4,
+        "taught": 6,
+        "help_refused": 6,
+        "dialogue_declined": 3,
     }
     assert (c.reflection_hour, c.reflection_template, c.reflection_recent) == (21, "reflect.v1", 20)
     assert (c.reflection_max_memories, c.reflection_max_goals) == (3, 3)
     assert (c.opinion_max_delta, c.opinion_note_chars) == (0.3, 120)
     assert c.reflection_goal_chars == 120
-    assert c.opinion_rules == {"couple_formed": 0.3, "couple_proposal_expired": -0.1}
+    assert c.opinion_rules == {
+        "couple_formed": 0.3,
+        "couple_proposal_expired": -0.1,
+        "promise_kept": 0.1,
+        "promise_broken": -0.3,
+    }
 
 
 @pytest.mark.req("REQ-AGT-006")
@@ -161,5 +175,57 @@ def test_memory_and_reflection_defaults() -> None:
 )
 def test_bad_memory_settings_fail(overrides: dict[str, object], message: str) -> None:
     """REQ-AGT-006 AC2, REQ-AGT-007 AC1, REQ-SOC-010 AC2: nonsensical settings fail by name."""
+    with pytest.raises(ValueError, match=message):
+        dataclasses.replace(AgentConfig(), **overrides)  # type: ignore[arg-type]
+
+
+@pytest.mark.req("REQ-SOC-001")
+@pytest.mark.req("REQ-SOC-011")
+def test_dialogue_and_exchange_defaults() -> None:
+    """REQ-SOC-001 AC1, REQ-SOC-011 AC1: dialogue, exchange and witnessing defaults (ADR-0020)."""
+    c = AgentConfig()
+    assert (c.max_dialogue_turns, c.dialogue_turn_minutes, c.dialogues_per_day) == (6, 5, 2)
+    assert c.dialogue_template == "dialogue.v2"
+    assert c.witness_radius == 6
+    assert c.witness_importance == {
+        "item_taken": 3,
+        "item_deposited": 2,
+        "work_done": 2,
+        "delivered": 2,
+    }
+    assert c.triggers == ("idle", "step_failed", "need", "periodic", "dialogue")
+    assert "dialogue" in TRIGGERS
+    for kind, importance in {
+        "trade_executed": 5,
+        "gift": 5,
+        "promise_made": 6,
+        "promise_kept": 6,
+        "promise_broken": 8,
+        "lesson_started": 4,
+        "taught": 6,
+        "help_refused": 6,
+        "dialogue_declined": 3,
+    }.items():
+        assert c.memory_importance[kind] == importance
+    assert c.opinion_rules["promise_kept"] == 0.1
+    assert c.opinion_rules["promise_broken"] == -0.3
+
+
+@pytest.mark.req("REQ-SOC-001")
+@pytest.mark.req("REQ-SOC-011")
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"max_dialogue_turns": 1}, "max_dialogue_turns must be at least 2"),
+        ({"dialogue_turn_minutes": 0}, "dialogue_turn_minutes must be at least 1"),
+        ({"dialogues_per_day": -1}, "dialogues_per_day must be non-negative"),
+        ({"witness_radius": 0}, "witness_radius must be at least 1"),
+        ({"witness_importance": {"item_taken": 0}}, "witness_importance values must be in 1..10"),
+        ({"witness_importance": {"item_taken": 11}}, "witness_importance values must be in 1..10"),
+        ({"dialogue_template": ""}, "dialogue_template must be non-empty"),
+    ],
+)
+def test_bad_dialogue_settings_fail(overrides: dict[str, object], message: str) -> None:
+    """REQ-SOC-001 AC1, REQ-SOC-011 AC1: nonsensical dialogue settings fail by name."""
     with pytest.raises(ValueError, match=message):
         dataclasses.replace(AgentConfig(), **overrides)  # type: ignore[arg-type]

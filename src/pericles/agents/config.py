@@ -9,9 +9,9 @@ from pericles.core.calendar import Calendar
 
 RELIEFS = ("eat", "sleep", "shelter")
 MAX_LEVEL = 100.0
-TRIGGERS = ("idle", "step_completed", "step_failed", "need", "periodic")  # ADR-0018 §2
+TRIGGERS = ("idle", "step_completed", "step_failed", "need", "periodic", "dialogue")  # ADR-0018 §2
 # step_completed is off by default: a finished step moves on to the next step (ADR-0018 §2).
-DEFAULT_TRIGGERS = ("idle", "step_failed", "need", "periodic")
+DEFAULT_TRIGGERS = ("idle", "step_failed", "need", "periodic", "dialogue")
 STEERING = (
     "you must obey",
     "you must follow the law",
@@ -62,11 +62,30 @@ def _memory_importance() -> dict[str, int]:
         "inherited": 5,
         "need_critical": 6,
         "tool_broken": 3,
+        "trade_executed": 5,
+        "gift": 5,
+        "promise_made": 6,
+        "promise_kept": 6,
+        "promise_broken": 8,
+        "lesson_started": 4,
+        "taught": 6,
+        "help_refused": 6,
+        "dialogue_declined": 3,
     }
 
 
+def _witness_importance() -> dict[str, int]:
+    """Importance (1..10) of each witnessed event kind (ADR-0020 §7)."""
+    return {"item_taken": 3, "item_deposited": 2, "work_done": 2, "delivered": 2}
+
+
 def _opinion_rules() -> dict[str, float]:
-    return {"couple_formed": 0.3, "couple_proposal_expired": -0.1}
+    return {
+        "couple_formed": 0.3,
+        "couple_proposal_expired": -0.1,
+        "promise_kept": 0.1,
+        "promise_broken": -0.3,
+    }
 
 
 @dataclass(frozen=True)
@@ -106,7 +125,7 @@ class AgentConfig:
     prompt_budget_tokens: int = 2000
     chars_per_token: float = 4.0
     triggers: tuple[str, ...] = DEFAULT_TRIGGERS
-    plan_template: str = "plan.v3"
+    plan_template: str = "plan.v4"
     steering_phrases: tuple[str, ...] = STEERING
     drawn_traits: int = 0
     # Memory and recall (ADR-0019)
@@ -128,6 +147,13 @@ class AgentConfig:
     opinion_max_delta: float = 0.3
     opinion_note_chars: int = 120
     opinion_rules: dict[str, float] = field(default_factory=_opinion_rules)
+    # Dialogue, exchange and witnessing (ADR-0020)
+    max_dialogue_turns: int = 6
+    dialogue_turn_minutes: int = 5
+    dialogues_per_day: int = 2
+    dialogue_template: str = "dialogue.v2"
+    witness_radius: int = 6
+    witness_importance: dict[str, int] = field(default_factory=_witness_importance)
 
     def __post_init__(self) -> None:
         problems = _problems(self)
@@ -220,6 +246,7 @@ def _problems(c: AgentConfig) -> list[str]:
             bool(c.plan_template and c.reflection_template) and all(c.steering_phrases),
             "plan_template and steering phrases must be non-empty",
         ),
+        (bool(c.dialogue_template), "dialogue_template must be non-empty"),
         (c.memory_top_k >= 1, "memory_top_k must be at least 1"),
         (c.memory_max >= 1, "memory_max must be at least 1"),
         (
@@ -250,6 +277,14 @@ def _problems(c: AgentConfig) -> list[str]:
         (
             all(-1 <= v <= 1 for v in c.opinion_rules.values()),
             "opinion_rules values must be in [-1, 1]",
+        ),
+        (c.max_dialogue_turns >= 2, "max_dialogue_turns must be at least 2"),
+        (c.dialogue_turn_minutes >= 1, "dialogue_turn_minutes must be at least 1"),
+        (c.dialogues_per_day >= 0, "dialogues_per_day must be non-negative"),
+        (c.witness_radius >= 1, "witness_radius must be at least 1"),
+        (
+            all(1 <= v <= MAX_IMPORTANCE for v in c.witness_importance.values()),
+            f"witness_importance values must be in 1..{MAX_IMPORTANCE}",
         ),
     ]
     return [message for ok, message in checks if not ok]

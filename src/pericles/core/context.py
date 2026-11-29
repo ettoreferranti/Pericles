@@ -21,8 +21,12 @@ class Context:
     traits: Mapping[str, tuple[Modifier, ...]]
 
     @classmethod
-    def build(cls, registry: Registry, config: EngineConfig) -> Context:
-        locked: set[str] = set()
+    def build(
+        cls, registry: Registry, config: EngineConfig, restricted: frozenset[str] = frozenset()
+    ) -> Context:
+        """`restricted` ids are recipes or buildings left out of the common manual: they are
+        locked like a technology's unlocks, so only who knows them can use them."""
+        locked: set[str] = set(restricted)
         for tech in registry.technologies.values():
             locked.update(tech.unlocks_recipes)
             locked.update(tech.unlocks_buildings)

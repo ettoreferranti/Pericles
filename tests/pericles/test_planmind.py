@@ -133,8 +133,8 @@ def test_first_tick_plans_on_idle_and_records_the_trigger(
     state, notes = step(controller, engine, state)
     assert len(backend.calls) == 1
     made = dict(notes)["plan_made"]
-    assert made["triggers"] == ["idle"] and made["model"] == "m" and made["template"] == "plan.v3"
-    assert made["steps"][0] == {"action": "gather", "target": "berries", "qty": 2}
+    assert made["triggers"] == ["idle"] and made["model"] == "m" and made["template"] == "plan.v4"
+    assert made["steps"][0] == {"action": "gather", "target": "berries", "item": None, "qty": 2}
     assert backend.calls[0].seed == seed_for(7, "ada", 0)
 
 
@@ -269,6 +269,7 @@ def test_failed_step_fires_step_failed_and_the_reason_reaches_the_next_prompt(
             "index": 0,
             "action": "gather",
             "target": "iron_ore",
+            "item": None,
             "status": "failed",
             "reason": "no iron_ore source within reach",
         }
@@ -530,6 +531,33 @@ def test_invalid_action_target_counts_as_invalid(registry: Registry, make_world:
     assert "'castle' is not a valid target for build" in dict(notes)["plan_invalid"]["error"]
 
 
+@pytest.mark.req("REQ-AGT-003")
+def test_a_stray_item_is_adopted_without_a_plan_invalid_event(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: `item` on a non-give step is normalised away, not rejected and retried."""
+    stray = json.dumps(
+        {
+            "goal": "food",
+            "steps": [
+                {"action": "gather", "target": None, "item": "berries", "qty": 2},
+                {"action": "store", "target": None, "item": "berries"},
+            ],
+            "reason": "r",
+        }
+    )
+    controller, engine, state, backend = setup(registry, make_world, [stray])
+    state, notes = step(controller, engine, state)
+    assert len(backend.calls) == 1
+    assert "plan_invalid" not in dict(notes)
+    made = dict(notes)["plan_made"]
+    assert made["retries"] == 0
+    assert [(s["action"], s["target"], s["item"]) for s in made["steps"]] == [
+        ("gather", "berries", None),
+        ("store", "berries", None),
+    ]
+
+
 @pytest.mark.req("REQ-AGT-005")
 def test_after_retries_the_scripted_mind_takes_over(
     registry: Registry, make_world: MakeWorld
@@ -686,12 +714,12 @@ def test_events_carry_their_full_payloads(registry: Registry, make_world: MakeWo
         "triggers": ["idle"],
         "goal": "food",
         "steps": [
-            {"action": "gather", "target": "berries", "qty": 2},
-            {"action": "eat", "target": None, "qty": None},
+            {"action": "gather", "target": "berries", "item": None, "qty": 2},
+            {"action": "eat", "target": None, "item": None, "qty": None},
         ],
         "reason": "hungry",
         "retries": 0,
-        "template": "plan.v3",
+        "template": "plan.v4",
     }
     steps = [d for k, d in notes if k == "plan_step"]
     assert steps[:2] == [
@@ -701,6 +729,7 @@ def test_events_carry_their_full_payloads(registry: Registry, make_world: MakeWo
             "index": 0,
             "action": "gather",
             "target": "berries",
+            "item": None,
             "status": "done",
         },
         {
@@ -709,6 +738,7 @@ def test_events_carry_their_full_payloads(registry: Registry, make_world: MakeWo
             "index": 1,
             "action": "eat",
             "target": None,
+            "item": None,
             "status": "done",
         },
     ]
@@ -842,7 +872,7 @@ def test_requests_name_kind_villager_tick_seed_and_template(
     (request,) = seen
     assert (request.kind, request.villager, request.tick, request.model) == ("plan", "ada", 5, "m")
     assert (request.seed, request.output, request.attempt) == (seed_for(7, "ada", 5), Plan, 0)
-    assert request.template == "plan.v3"
+    assert request.template == "plan.v4"
 
 
 def test_decide_without_a_record_uses_the_fallback(
@@ -1000,3 +1030,56 @@ def test_a_stray_target_on_sleep_is_adopted_without_a_retry(
     assert len(backend.calls) == 1
     assert "plan_invalid" not in kinds(notes)
     assert made[0]["retries"] == 0 and made[0]["steps"][0]["target"] is None
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_eat_on_a_later_step_is_adopted_without_a_plan_invalid_event(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: an `eat` after step 0 needs no hunger yet, so the plan is not rejected."""
+    later = json.dumps(
+        {
+            "goal": "food",
+            "steps": [
+                {"action": "gather", "target": "berries"},
+                {"action": "eat", "target": "berries"},
+            ],
+            "reason": "r",
+        }
+    )
+    villager = Villager("ada", "Ada", Coord(2, 2), model="m", needs={"hunger": 0.0})
+    controller, engine, state, backend = setup(registry, make_world, [later], villagers=[villager])
+    state, notes = step(controller, engine, state)
+    assert len(backend.calls) == 1
+    assert "plan_invalid" not in dict(notes)
+    assert [s["action"] for s in dict(notes)["plan_made"]["steps"]] == ["gather", "eat"]
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_a_name_in_the_wrong_case_is_adopted_without_a_plan_invalid_event(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: `'BERRIES'` and a display name resolve to ids instead of being rejected."""
+    loose = json.dumps(
+        {
+            "goal": "food",
+            "steps": [
+                {"action": "gather", "target": "BERRIES"},
+                {"action": "talk", "target": "BOB"},
+            ],
+            "reason": "r",
+        }
+    )
+    people = [
+        Villager("ada", "Ada", Coord(2, 2), model="m"),
+        Villager("v2", "Bob", Coord(3, 2), model="m"),
+    ]
+    controller, engine, state, _backend = setup(registry, make_world, [loose], villagers=people)
+    state, notes = step(controller, engine, state)
+    # the scripted reply is the same for Bob, for whom "BOB" is himself and still invalid
+    assert not [d for k, d in notes if k == "plan_invalid" and d["actor"] == "ada"]
+    made = next(d for k, d in notes if k == "plan_made" and d["actor"] == "ada")
+    assert [(s["action"], s["target"]) for s in made["steps"]] == [
+        ("gather", "berries"),
+        ("talk", "v2"),
+    ]

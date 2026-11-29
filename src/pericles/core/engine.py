@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from functools import partial
 
-from pericles.core import construction, life, lifecycle, work
+from pericles.core import construction, exchange, lessons, life, lifecycle, promises, work
 from pericles.core.config import EngineConfig
 from pericles.core.content.registry import Registry
 from pericles.core.context import Context
@@ -14,10 +14,12 @@ from pericles.core.geometry import Coord
 from pericles.core.intents import (
     AcceptCouple,
     Construct,
+    Converse,
     Craft,
     Deliver,
     Deposit,
     Eat,
+    Give,
     Intent,
     MoveTo,
     PlaceBuilding,
@@ -48,10 +50,15 @@ def _in_order(intents: Sequence[Intent]) -> list[Intent]:
 
 
 class Engine:
-    def __init__(self, registry: Registry, config: EngineConfig | None = None) -> None:
+    def __init__(
+        self,
+        registry: Registry,
+        config: EngineConfig | None = None,
+        restricted: frozenset[str] = frozenset(),
+    ) -> None:
         self.registry = registry
         self.config = config if config is not None else EngineConfig()
-        self.context = Context.build(registry, self.config)
+        self.context = Context.build(registry, self.config, restricted)
         self._handlers: dict[type[Intent], Handler] = {
             MoveTo: self._move_to,
             Wait: self._wait,
@@ -68,6 +75,8 @@ class Engine:
             SetHome: partial(lifecycle.set_home, self.context),
             ProposeCouple: partial(lifecycle.propose_couple, self.context),
             AcceptCouple: partial(lifecycle.accept_couple, self.context),
+            Give: partial(exchange.give, self.context),
+            Converse: partial(exchange.converse, self.context),
         }
         self._cache: tuple[TileMap, tuple[tuple[str, str, Coord], ...], TerrainCostField] | None = (
             None  # pragma: no mutate - cache sentinel; any non-matching value just forces a rebuild
@@ -88,13 +97,22 @@ class Engine:
         """Kill a villager (god powers, interventions, tests); the usual death rules apply."""
         lifecycle.die(self.context, state, villager_id, cause, sink)
 
+    def _settle_social(self, state: WorldState, sink: EventSink) -> None:
+        """Judge due promises, then finish due lessons (REQ-SOC-002, REQ-SOC-003)."""
+        promises.judge(state, sink)
+        lessons.finish(self.context, state, sink)
+
     def step(self, state: WorldState, intents: Sequence[Intent]) -> tuple[WorldState, list[Event]]:
         sink = EventSink(state.tick)
         before = item_totals(state) if self.config.debug_invariants else None
+        # Agreements first, in actor order, against the state their dialogue saw; then the
+        # rest shuffled (ADR-0020 amendment 2026-11-28).
         ordered = _in_order(intents)
-        state.rng.shuffle(ordered)
+        agreed = [i for i in ordered if isinstance(i, Converse)]
+        rest = [i for i in ordered if not isinstance(i, Converse)]
+        state.rng.shuffle(rest)
         acted: set[str] = set()
-        for intent in ordered:
+        for intent in agreed + rest:
             reason = None
             if intent.actor not in state.villagers:
                 reason = "unknown_actor"
@@ -124,6 +142,7 @@ class Engine:
             lifecycle.old_age_deaths(self.context, state, sink)
             lifecycle.come_of_age(self.context, state, sink)
             lifecycle.conceive(self.context, state, sink)
+        self._settle_social(state, sink)
         lifecycle.witness(self.context, state, sink.events)
         state.modifiers = expire(state.modifiers, state.tick + 1)
         state.tick += 1

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pericles.agents import rules
 from pericles.agents.view import View
+from pericles.core.life import sleeping
 from pericles.core.state import Villager
 
 Action = Literal[
@@ -26,11 +27,14 @@ Action = Literal[
     "build",
     "craft",
     "research",
+    "talk",
+    "give",
 ]
 ACTIONS: tuple[str, ...] = typing.get_args(Action)
 NO_TARGET = frozenset({"sleep", "rest", "go_home", "move_in"})
 OPTIONAL_TARGET = frozenset({"eat", "store"})
 UNLISTED = frozenset({"store"})  # accepts any item id in the packs; listing them all is noise
+HAS_ITEM = frozenset({"give"})  # takes a villager as target and an item in `item`
 USAGE = {
     "gather": "gather <item> [qty]: collect a raw item from the land",
     "eat": "eat [food]: eat food you carry, or fetch it from a store you may use",
@@ -44,6 +48,8 @@ USAGE = {
     "build": "build <building>: start or continue a building; carry its materials to it",
     "craft": "craft <recipe> [qty]: make a recipe at its workplace, qty times",
     "research": "research <technology>: study a technology at its workplace",
+    "talk": "talk <villager>: walk up to them and talk",
+    "give": "give <villager> <item> [qty]: hand items over",
 }
 
 
@@ -52,6 +58,7 @@ class Step(BaseModel):
 
     action: Action
     target: str | None = None
+    item: str | None = None  # only for `give`: what to hand over
     qty: int | None = Field(default=None, ge=1)
 
 
@@ -71,6 +78,7 @@ class Catalog:
 
     targets: Mapping[str, tuple[str, ...]]
     unavailable: Mapping[str, str] = field(default_factory=dict)
+    items: tuple[str, ...] = ()  # every item id in the packs, for `give`
 
     def lines(self) -> list[str]:
         out = []
@@ -88,7 +96,16 @@ class Catalog:
         return out
 
 
-def catalog_for(view: View, villager: Villager) -> Catalog:
+def talkable(other: Villager) -> bool:
+    """Whether `other` can be talked to: an awake adult with a model.
+
+    LLM-minded means a model is set; the catalog cannot see which models have a planner."""
+    return other.adult and other.model is not None and not sleeping(other)
+
+
+def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catalog:
+    """The catalog for `villager` now; `started_today` dialogues count against
+    `dialogues_per_day`, past which `talk` is unavailable."""
     state, ctx = view.state, view.ctx
     registry = ctx.registry
     radius = view.config.perception_radius
@@ -116,6 +133,12 @@ def catalog_for(view: View, villager: Villager) -> Catalog:
                 and rules.compatible(view, villager, other)
             )
         )
+    in_sight = [
+        other
+        for _, other in sorted(state.villagers.items())
+        if other.id != villager.id and villager.pos.manhattan(other.pos) <= radius
+    ]
+    partners_to_talk = tuple(o.id for o in in_sight if talkable(o))
     researchable = sorted(
         tech.id
         for tech in registry.technologies.values()
@@ -137,6 +160,8 @@ def catalog_for(view: View, villager: Villager) -> Catalog:
         "build": tuple(sorted(k for k in registry.buildings if ctx.available(state, villager, k))),
         "craft": tuple(sorted(r for r in registry.recipes if ctx.available(state, villager, r))),
         "research": tuple(researchable),
+        "talk": partners_to_talk,
+        "give": tuple(o.id for o in in_sight),
     }
     unavailable = {}
     hunger, eat_at = view.level(villager, "eat"), view.config.act_at["eat"]
@@ -144,7 +169,14 @@ def catalog_for(view: View, villager: Villager) -> Catalog:
         unavailable["eat"] = (
             f"you are not hungry enough (eating works from {eat_at:.0f}, you are at {hunger:.0f})"
         )
-    return Catalog(targets, unavailable)
+    limit = view.config.dialogues_per_day
+    if started_today >= limit:
+        unavailable["talk"] = talk_limit(limit, started_today)
+    return Catalog(targets, unavailable, tuple(sorted(registry.items)))
+
+
+def talk_limit(limit: int, started: int) -> str:
+    return f"you may start {limit} dialogue(s) a day and have started {started} today"
 
 
 def _listing(valid: tuple[str, ...]) -> str:
@@ -157,7 +189,10 @@ def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
         return f"steps: at most {max_steps} steps, got {len(plan.steps)}"
     for i, step in enumerate(plan.steps):
         where = f"steps[{i}].target"
-        if step.action in catalog.unavailable:
+        if step.item is not None and step.action not in HAS_ITEM:
+            return f"steps[{i}].item: {step.action} takes no item (only give does)"
+        # hunger rises while earlier steps run, so `eat` is only checked as the first step
+        if step.action in catalog.unavailable and (step.action != "eat" or i == 0):
             reason = catalog.unavailable[step.action]
             return f"steps[{i}].action: {step.action} is not possible now: {reason}"
         valid = catalog.targets.get(step.action, ())
@@ -172,7 +207,47 @@ def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
                 f"{where}: {step.target!r} is not a valid target for {step.action}; "
                 f"valid: {_listing(valid)}"
             )
+        if step.action in HAS_ITEM and step.item not in catalog.items:
+            return f"steps[{i}].item: {step.action} needs an item id; got {step.item!r}"
     return None
+
+
+def normalised(plan: Plan) -> Plan:
+    """`plan` with a stray `item` handled: only `give` has one. Elsewhere a model that put the
+    resource in `item` meant it as the target, so it fills a missing target and is then dropped."""
+    steps = tuple(
+        s
+        if s.action in HAS_ITEM or s.item is None
+        else s.model_copy(
+            update={
+                "target": s.item if s.target is None and s.action not in NO_TARGET else s.target,
+                "item": None,
+            }
+        )
+        for s in plan.steps
+    )
+    return plan.model_copy(update={"steps": steps})
+
+
+def resolved(plan: Plan, catalog: Catalog, names: Mapping[str, str]) -> Plan:
+    """`plan` with each target that is not valid as written mapped to the one valid target it
+    clearly meant: the same id in another case, or a villager's display name (`names` maps
+    villager ids to names) whose id is valid. An ambiguous or unknown target stays as written."""
+
+    def fix(step: Step) -> Step:
+        valid = catalog.targets.get(step.action, ())
+        if step.action in NO_TARGET or step.target is None or step.target in valid:
+            return step
+        wanted = step.target.casefold()
+        exact = [v for v in valid if v.casefold() == wanted]
+        if len(exact) == 1:
+            return step.model_copy(update={"target": exact[0]})
+        bearers = [vid for vid, name in names.items() if name.casefold() == wanted]
+        if len(bearers) == 1 and bearers[0] in valid:  # a shared name is ambiguous
+            return step.model_copy(update={"target": bearers[0]})
+        return step
+
+    return plan.model_copy(update={"steps": tuple(fix(s) for s in plan.steps)})
 
 
 def without_ignored_targets(plan: Plan) -> Plan:

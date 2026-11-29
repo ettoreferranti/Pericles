@@ -80,3 +80,20 @@ def test_golden_run_exercises_plans_retries_and_steps(recorded: tuple[str, Path]
         i for i, e in enumerate(events) if e.kind == "plan_invalid" and e.data["actor"] == "cora"
     )
     assert any(e.kind == "plan_made" and e.data["actor"] == "cora" for e in events[invalid:])
+
+
+@pytest.mark.req("REQ-SOC-001")
+@pytest.mark.req("REQ-SOC-002")
+def test_golden_run_covers_a_trade_and_a_promise(recorded: tuple[str, Path]) -> None:
+    """SOC-001 AC4 / SOC-002 AC1: the pinned run holds a dialogue that ended in a trade the
+    engine executed, and one that ended in a promise it recorded."""
+    _, out = recorded
+    run = RunDirectory.open(out)
+    events = list(run.event_log.events())
+    run.close()
+    kinds = [e.kind for e in events]
+    assert kinds.count("trade_executed") >= 1
+    assert kinds.count("promise_made") >= 1
+    assert kinds.count("dialogue_turn") >= 6
+    ended = [o for e in events if e.kind == "dialogue_ended" for o in e.data["outcomes"]]
+    assert {"trade", "promise"} <= set(ended)

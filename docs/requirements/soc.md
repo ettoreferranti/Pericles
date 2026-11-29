@@ -1,20 +1,20 @@
 # SOC: Society, Communication and Law
 
 ### REQ-SOC-001: Dialogue
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: An adult can start a dialogue with villagers within `dialogue_radius`. The target may decline.
 - AC2: A dialogue has at most `max_dialogue_turns` turns. Every turn is validated against the dialogue-turn schema.
 - AC3: A dialogue ends with a list of structured outcomes, each from `{trade, promise, teach, couple, report, refuse_help}`. An empty list means no outcome. The engine executes or records each outcome as its own event, in list order.
 - AC4: The full transcript is logged as events.
 
 ### REQ-SOC-002: Promises
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: A promise records promisor, promisee, terms and due tick.
 - AC2: At the due tick, the engine evaluates fulfilment from events and emits `promise_kept` or `promise_broken`.
 - AC3: Both parties' memories receive the outcome.
 
 ### REQ-SOC-003: Knowledge transfer
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: A villager can teach a known recipe, building or tech to another in dialogue. After `teach_duration`, the learner knows it.
 - AC2: A villager cannot teach something they do not know (rejected).
 - AC3: A villager's starting knowledge is configurable per villager or group (full manual by default).
@@ -65,7 +65,7 @@ Must · M2 · Implemented
 - AC2: Opinions are updated by reflection outputs and by built-in event rules (e.g. promise broken → trust decrease).
 
 ### REQ-SOC-011: Witnessing
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: When an action completes, every adult within `witness_radius` (and awake) receives a memory of the plain fact (actor, action, target, items), without a "violation" label.
 - AC2: An actor knows who could see them (the villagers within radius are part of their perception), so they can choose to act unseen.
 - AC3: Witnessing is deterministic given the state (no randomness beyond the seeded RNG).
