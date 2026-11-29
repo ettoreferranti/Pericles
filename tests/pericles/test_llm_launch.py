@@ -334,6 +334,27 @@ def test_launch_passes_the_enum_limit_to_the_plan_minds_and_dialogues(tmp_path: 
     assert [m.max_enum_values for m in controller.minds.values()] == [7]  # type: ignore[attr-defined]
 
 
+@pytest.mark.req("REQ-LLM-010")
+def test_launch_passes_roles_to_the_gateway(tmp_path: Path) -> None:
+    """AC1: llm.roles reaches the gateway, so a plan call is served by the role's model."""
+    path = experiment_file(
+        tmp_path,
+        GOOD,
+        models={
+            "m": {"backend": "f", "name": "fake-m"},
+            "p": {"backend": "f", "name": "fake-p"},
+        },
+        roles={"plan": "p"},
+    )
+    session = start(load_experiment(path), tmp_path / "out")
+    assert session.gateway.roles == {"plan": "p"}
+    advance(session, days=1)
+    rows = calls_of(session.gateway)
+    session.close()
+    assert {r.model for r in rows if r.kind == "plan"} == {"p"}
+    assert {r.model for r in rows if r.kind == "reflection"} == {"m"}
+
+
 @pytest.mark.req("REQ-AGT-010")
 def test_template_version_is_in_meta_json(tmp_path: Path) -> None:
     """AC2: the template version is recorded in meta.json and each LLM call."""

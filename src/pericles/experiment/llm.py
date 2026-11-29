@@ -97,4 +97,5 @@ def open_gateway(
         policy_of(config),
         CallLog(run_dir.path / CALLS_FILE),
         embedder=config.embedder,
+        roles=config.roles,
     )

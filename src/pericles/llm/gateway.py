@@ -8,7 +8,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, TypeVar
 
 from pericles.core.canonical import canonical_json
@@ -127,6 +127,7 @@ class Gateway:
         calls: CallLog | None = None,
         *,
         embedder: EmbedderSpec | None = None,
+        roles: Mapping[str, str] | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -138,6 +139,7 @@ class Gateway:
         if policy.mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}, got {policy.mode!r}")
         self.models = dict(models)
+        self.roles = dict(roles or {})
         self.backends = dict(backends)
         self.cache = cache
         self.policy = policy
@@ -157,6 +159,7 @@ class Gateway:
         return self.complete_all([request])[0]
 
     def complete_all(self, requests: Sequence[Request]) -> list[Result]:
+        requests = [self._routed(r) for r in requests]
         specs = [self._spec(r) for r in requests]
         calls = [self._call(r, s) for r, s in zip(requests, specs, strict=True)]
         keys = [
@@ -286,6 +289,12 @@ class Gateway:
         self.cache.close()
         if self.calls is not None:
             self.calls.close()
+
+    def _routed(self, request: Request) -> Request:
+        """The request with its model replaced by its kind's role, if `roles` has one
+        (REQ-LLM-010); everything downstream sees the role's model. Embeddings use embed_all."""
+        model = self.roles.get(request.kind, request.model)
+        return request if model == request.model else replace(request, model=model)
 
     def _spec(self, request: Request) -> ModelSpec:
         if request.model not in self.models:

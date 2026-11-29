@@ -53,6 +53,7 @@ def gateway(
     mode: str = "record",
     policy: FailurePolicy = WAIT,
     models: dict[str, ModelSpec] | None = None,
+    roles: dict[str, str] | None = None,
     slept: list[float] | None = None,
 ) -> Gateway:
     models = models or {"m": ModelSpec("f", "fake-m", SAMPLING)}
@@ -64,6 +65,7 @@ def gateway(
         cache,
         policy,
         CallLog(tmp_path / f"calls-{mode}.sqlite"),
+        roles=roles,
         clock=lambda: float(next(counter)),
         sleep=(slept if slept is not None else []).append,
     )
@@ -516,4 +518,43 @@ def test_gateway_sends_request_schema_over_output_schema(tmp_path: Path) -> None
     g.complete(replace(plain, schema=own))
     g.complete(replace(plain, villager="bo"))
     assert backend.schemas == [own, Choice.model_json_schema()]
+    g.close()
+
+
+@pytest.mark.req("REQ-LLM-010")
+def test_roles_route_a_kind_to_its_model(tmp_path: Path) -> None:
+    """AC1/AC2: a kind with a role reaches the role's model, which the call log records and
+    the cache key uses; a kind without one keeps the request's model."""
+    backend = FakeBackend([FakeRule(('{"pick": 1}',))])
+    models = {"a": ModelSpec("f", "fake-a", SAMPLING), "b": ModelSpec("f", "fake-b", SAMPLING)}
+    g = gateway({"f": backend}, tmp_path, models=models, roles={"plan": "b"})
+    planned = g.complete(request(model="a"))
+    talked = g.complete(replace(request("bob", "a"), kind="dialogue"))
+    assert [c.model for c in backend.calls] == ["fake-b", "fake-a"]
+    assert planned.request.model == "b" and talked.request.model == "a"
+    assert g.calls is not None
+    assert [(r.kind, r.model, r.backend_model) for r in g.calls.records()] == [
+        ("plan", "b", "fake-b"),
+        ("dialogue", "a", "fake-a"),
+    ]
+    g.close()
+    again = gateway(
+        {"f": FakeBackend()}, tmp_path, mode="replay", models=models, roles={"plan": "b"}
+    )
+    assert again.complete(request(model="a")).cached  # the cache key used b's spec
+    again.close()
+    other = gateway({"f": FakeBackend()}, tmp_path, mode="replay", models=models)
+    with pytest.raises(CacheMiss):
+        other.complete(request(model="a"))
+    other.close()
+
+
+@pytest.mark.req("REQ-LLM-010")
+def test_roles_never_route_embeddings(tmp_path: Path) -> None:
+    """AC1: roles name generation kinds only; an embed-kind request keeps its model."""
+    backend = FakeBackend([FakeRule(('{"pick": 1}',))])
+    models = {"a": ModelSpec("f", "fake-a", SAMPLING), "b": ModelSpec("f", "fake-b", SAMPLING)}
+    g = gateway({"f": backend}, tmp_path, models=models, roles={"plan": "b"})
+    g.complete(replace(request(model="a"), kind="embed"))
+    assert backend.calls[0].model == "fake-a"
     g.close()

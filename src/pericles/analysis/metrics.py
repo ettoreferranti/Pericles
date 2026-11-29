@@ -105,15 +105,20 @@ def daily_survival(
 
 
 def llm_usage(rows: Sequence[Row], calls: Iterable[Call], per_day: int) -> list[Row]:
-    """Two rows per day in `rows`: `llm_calls` (every logged call but embeddings, retries,
-    invalid outputs and cache hits included) and `llm_calls_per_adult` (0 with no adults)."""
+    """Per day in `rows`: `llm_calls` (every logged call but embeddings, retries, invalid
+    outputs and cache hits included), `llm_calls_per_adult` (0 with no adults), and
+    `llm_calls.<kind>` for each kind seen (0 on days without such calls)."""
     adults = {r.day: r.value for r in rows if r.metric == "adults"}
-    counts = Counter(c.tick // per_day for c in calls if c.kind != EMBED)
+    generated = [c for c in calls if c.kind != EMBED]
+    counts = Counter(c.tick // per_day for c in generated)
+    by_kind = Counter((c.kind, c.tick // per_day) for c in generated)
+    kinds = sorted({c.kind for c in generated})
     out: list[Row] = []
     for day in sorted(adults):
         n = float(counts[day])
         out.append(Row(day, LLM_CALLS, n))
         out.append(Row(day, LLM_PER_ADULT, n / adults[day] if adults[day] else 0.0))
+        out.extend(Row(day, f"{LLM_CALLS}.{kind}", float(by_kind[kind, day])) for kind in kinds)
     return out
 
 
