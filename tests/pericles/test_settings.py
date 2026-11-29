@@ -301,3 +301,40 @@ def test_default_settings_list_every_llm_parameter() -> None:
     section = default_settings_mapping()["llm"]
     assert set(section) == {f.name for f in dataclasses.fields(LLMConfig)}
     assert default_llm_config() == LLMConfig()
+
+
+@pytest.mark.req("REQ-AGT-012")
+@pytest.mark.req("REQ-LLM-010")
+def test_default_settings_carry_routine_roles_and_enum_limit(tmp_path: Path) -> None:
+    """REQ-AGT-012 AC1, REQ-LLM-010 AC1: the packaged file spells out the new settings."""
+    raw = default_settings_mapping()
+    assert raw["agents"]["routine"] == {
+        "enabled": True,
+        "needs": ["eat", "sleep"],
+        "repeatable": ["gather", "craft"],
+        "max_in_row": 4,
+    }
+    assert raw["llm"]["roles"] == {}
+    assert raw["llm"]["max_enum_values"] == 64
+    assert default_agent_config().routine.max_in_row == 4
+    assert default_llm_config().max_enum_values == 64
+    path = tmp_path / "s.yaml"
+    path.write_text(
+        "agents:\n  routine: {max_in_row: 2, needs: [eat]}\n"
+        "llm:\n  backends: {t: {kind: fake}}\n  models: {m: {backend: t, name: x}}\n"
+        "  roles: {plan: m}\n  max_enum_values: 8\n"
+    )
+    assert load_agent_settings(path).routine.max_in_row == 2
+    assert load_agent_settings(path).routine.needs == ("eat",)
+    llm = load_llm_settings(path)
+    assert (dict(llm.roles), llm.max_enum_values) == ({"plan": "m"}, 8)
+    assert llm_config_from_mapping(llm_config_to_mapping(llm)) == llm
+    path.write_text("agents:\n  routine: {max_in_row: 0}\n")
+    with pytest.raises(SettingsError, match=r"agents.*routine\.max_in_row"):
+        load_agent_settings(path)
+    path.write_text("agents:\n  routine: {bogus: 1}\n")
+    with pytest.raises(SettingsError, match=r"agents\.routine\.bogus: unknown setting"):
+        load_agent_settings(path)
+    path.write_text("llm:\n  roles: {plan: nope}\n")
+    with pytest.raises(SettingsError, match=r"roles\.plan: unknown model"):
+        load_llm_settings(path)

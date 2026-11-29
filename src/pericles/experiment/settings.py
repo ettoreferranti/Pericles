@@ -10,7 +10,7 @@ from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 
-from pericles.agents.config import AgentConfig
+from pericles.agents.config import AgentConfig, RoutineConfig
 from pericles.core.calendar import Calendar, Season
 from pericles.core.config import EngineConfig
 from pericles.core.content.loader import ContentError, read_yaml
@@ -106,7 +106,14 @@ def engine_config_from_mapping(data: object, where: str = "engine") -> EngineCon
 
 def agent_config_from_mapping(data: object, where: str = "agents") -> AgentConfig:
     agents = as_mapping(data, where)
-    values = values_for(AgentConfig, agents, where, nested=set())
+    values = values_for(AgentConfig, agents, where, nested={"routine"})
+    if "routine" in agents:
+        at = f"{where}.routine"
+        routine = values_for(RoutineConfig, as_mapping(agents["routine"], at), at, set())
+        try:
+            values["routine"] = RoutineConfig(**routine)
+        except ValueError as error:
+            raise SettingsError(f"{where}: {error}") from None
     try:
         return AgentConfig(**values)
     except ValueError as error:
@@ -133,7 +140,7 @@ def load_agent_settings(path: Path) -> AgentConfig:
     return agent_config_from_mapping(_read(path).get("agents", {}))
 
 
-LLM_NESTED = {"backends", "models", "assign", "embedder"}
+LLM_NESTED = {"backends", "models", "assign", "embedder", "roles"}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -202,10 +209,17 @@ def llm_config_from_mapping(data: object, where: str = "llm") -> LLMConfig:
         if isinstance(ratio, bool) or not isinstance(ratio, int | float):
             raise SettingsError(f"{where}.assign.{key}: expected a number")
         assign[key] = float(ratio)
+    roles: dict[str, str] = {}
+    raw_roles = as_mapping(llm.get("roles", {}), f"{where}.roles")
+    for key in sorted(raw_roles):
+        model = raw_roles[key]
+        if not isinstance(model, str):
+            raise SettingsError(f"{where}.roles.{key}: expected a model key")
+        roles[key] = model
     embedder = _embedder(llm.get("embedder"), f"{where}.embedder")
     try:
         return dataclasses.replace(
-            base, backends=backends, models=models, assign=assign, embedder=embedder
+            base, backends=backends, models=models, assign=assign, embedder=embedder, roles=roles
         )
     except ValueError as error:
         raise SettingsError(f"{where}: {error}") from None
@@ -224,6 +238,7 @@ def llm_config_to_mapping(config: LLMConfig) -> dict[str, Any]:
         for k, m in sorted(config.models.items())
     }
     out["assign"] = dict(sorted(config.assign.items()))
+    out["roles"] = dict(sorted(config.roles.items()))
     out["embedder"] = None if config.embedder is None else dataclasses.asdict(config.embedder)
     return out
 

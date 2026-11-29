@@ -12,6 +12,7 @@ from pericles.llm.gateway import MODES
 from pericles.llm.types import ModelSpec, Sampling
 
 BACKEND_KINDS = ("ollama", "mlx", "fake")
+ROLE_KINDS = ("plan", "dialogue", "reflection")  # the call kinds `roles` may name (ADR-0021 §3)
 
 
 @dataclass(frozen=True)
@@ -62,9 +63,11 @@ class LLMConfig:
     assign: Mapping[str, float] = field(default_factory=dict)
     embedder: EmbedderSpec | None = None
     budget_per_adult_day: float = 20.0  # LLM calls per adult per day (REQ-NFR-004)
+    roles: Mapping[str, str] = field(default_factory=dict)  # call kind -> model key (ADR-0021 §3)
+    max_enum_values: int = 64  # above this many values a schema field stays a plain string
 
     def __post_init__(self) -> None:
-        for name in ("backends", "models", "assign"):
+        for name in ("backends", "models", "assign", "roles"):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
         errors = self._errors()
         if errors:
@@ -120,4 +123,11 @@ class LLMConfig:
                 errors.append("embedder.name: must not be empty")
         if not (math.isfinite(self.budget_per_adult_day) and self.budget_per_adult_day > 0):
             errors.append("budget_per_adult_day must be positive")
+        for key in sorted(self.roles):
+            if key not in ROLE_KINDS:
+                errors.append(f"roles.{key}: unknown call kind")
+            elif self.roles[key] not in self.models:
+                errors.append(f"roles.{key}: unknown model")
+        if self.max_enum_values < 1:
+            errors.append("max_enum_values must be at least 1")
         return errors

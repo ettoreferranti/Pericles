@@ -183,3 +183,23 @@ def test_embedder_and_budget() -> None:
         config(budget_per_adult_day=0)
     with pytest.raises(ValueError, match="budget_per_adult_day must be positive"):
         config(budget_per_adult_day=math.nan)
+
+
+@pytest.mark.req("REQ-LLM-010")
+def test_roles_and_enum_limit_validation() -> None:
+    """AC1: roles map a call kind to a known model; the enum limit is positive."""
+    from pericles.llm.config import ROLE_KINDS
+
+    assert ROLE_KINDS == ("plan", "dialogue", "reflection")
+    assert LLMConfig().roles == {}
+    assert LLMConfig().max_enum_values == 64
+    made = config(roles={"plan": "qwen"})
+    assert made.roles["plan"] == "qwen"
+    with pytest.raises(TypeError):
+        made.roles["dialogue"] = "qwen"  # type: ignore[index]
+    with pytest.raises(ValueError, match=r"roles\.chat: unknown call kind"):
+        config(roles={"chat": "qwen"})
+    with pytest.raises(ValueError, match=r"roles\.plan: unknown model"):
+        config(roles={"plan": "nope"})
+    with pytest.raises(ValueError, match="max_enum_values must be at least 1"):
+        config(max_enum_values=0)

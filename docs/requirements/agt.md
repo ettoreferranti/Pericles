@@ -65,6 +65,6 @@ Must · M3 · Accepted
 
 ### REQ-AGT-012: Routine decisions
 Must · M3 · Accepted
-- AC1: When `agents.routine.enabled` is true, an adult's plan request is answered by the scripted behaviour without an LLM call when it is a pressing need with its relief at hand, a standing job within `routine.repeat_hours` of the LLM plan that chose it, or a step that failed for a mechanical reason. Each such decision emits `plan_routine`.
+- AC1: When `agents.routine.enabled` is true, an adult's plan request is answered by a rule-made plan, without an LLM call, when it is a pressing need with its relief at hand, a standing job, or a step that failed for a mechanical reason. A standing job is bounded by the periodic re-plan (`replan_hours`) and by `routine.max_in_row` routine plans in a row, not by a separate `repeat_hours`. Routine decisions are rule-made plans, not scripted-mind decisions. Each such decision emits `plan_routine`.
 - AC2: A decision involving another villager (talk, give, court), and every `periodic` or `dialogue` trigger, always goes to the LLM.
 - AC3: With `agents.routine.enabled` false, the villager's decisions and LLM calls equal those of a run without the routine tier.

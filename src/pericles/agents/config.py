@@ -20,6 +20,24 @@ STEERING = (
     "break the law",
     "rules are meant to be broken",
 )
+# The plan actions (`pericles.agents.plan.Action`); plan.py imports this module, so the names are
+# repeated here and a test asserts they match.
+PLAN_ACTIONS = (
+    "gather",
+    "eat",
+    "sleep",
+    "rest",
+    "go_home",
+    "move_in",
+    "court",
+    "store",
+    "take",
+    "build",
+    "craft",
+    "research",
+    "talk",
+    "give",
+)
 MINUTES_PER_HOUR = 60  # a unit, not a parameter
 HOURS_PER_DAY = 24  # a unit, not a parameter
 MAX_IMPORTANCE = 10  # the scale of memory importance (spec §5.2)
@@ -89,6 +107,16 @@ def _opinion_rules() -> dict[str, float]:
 
 
 @dataclass(frozen=True)
+class RoutineConfig:
+    """The routine tier: rule-made plans that skip the LLM (ADR-0021 §1)."""
+
+    enabled: bool = True
+    needs: tuple[str, ...] = ("eat", "sleep")  # subset of RELIEFS
+    repeatable: tuple[str, ...] = ("gather", "craft")  # plan actions a standing job may repeat
+    max_in_row: int = 4  # routine plans before an LLM ask is forced
+
+
+@dataclass(frozen=True)
 class AgentConfig:
     # Need levels at which a villager acts, and at which it drops its work (ADR-0016 §2-§3)
     act_at: dict[str, float] = field(default_factory=_act_at)
@@ -154,6 +182,8 @@ class AgentConfig:
     dialogue_template: str = "dialogue.v2"
     witness_radius: int = 6
     witness_importance: dict[str, int] = field(default_factory=_witness_importance)
+    # Hybrid minds (ADR-0021)
+    routine: RoutineConfig = field(default_factory=RoutineConfig)
 
     def __post_init__(self) -> None:
         problems = _problems(self)
@@ -286,5 +316,11 @@ def _problems(c: AgentConfig) -> list[str]:
             all(1 <= v <= MAX_IMPORTANCE for v in c.witness_importance.values()),
             f"witness_importance values must be in 1..{MAX_IMPORTANCE}",
         ),
+        (set(c.routine.needs) <= set(RELIEFS), f"routine.needs must be among {RELIEFS}"),
+        (
+            set(c.routine.repeatable) <= set(PLAN_ACTIONS),
+            f"routine.repeatable must be among {PLAN_ACTIONS}",
+        ),
+        (c.routine.max_in_row >= 1, "routine.max_in_row must be at least 1"),
     ]
     return [message for ok, message in checks if not ok]
