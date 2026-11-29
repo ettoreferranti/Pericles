@@ -531,6 +531,33 @@ def test_invalid_action_target_counts_as_invalid(registry: Registry, make_world:
     assert "'castle' is not a valid target for build" in dict(notes)["plan_invalid"]["error"]
 
 
+@pytest.mark.req("REQ-AGT-003")
+def test_a_stray_item_is_adopted_without_a_plan_invalid_event(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: `item` on a non-give step is normalised away, not rejected and retried."""
+    stray = json.dumps(
+        {
+            "goal": "food",
+            "steps": [
+                {"action": "gather", "target": None, "item": "berries", "qty": 2},
+                {"action": "store", "target": None, "item": "berries"},
+            ],
+            "reason": "r",
+        }
+    )
+    controller, engine, state, backend = setup(registry, make_world, [stray])
+    state, notes = step(controller, engine, state)
+    assert len(backend.calls) == 1
+    assert "plan_invalid" not in dict(notes)
+    made = dict(notes)["plan_made"]
+    assert made["retries"] == 0
+    assert [(s["action"], s["target"], s["item"]) for s in made["steps"]] == [
+        ("gather", "berries", None),
+        ("store", "berries", None),
+    ]
+
+
 @pytest.mark.req("REQ-AGT-005")
 def test_after_retries_the_scripted_mind_takes_over(
     registry: Registry, make_world: MakeWorld

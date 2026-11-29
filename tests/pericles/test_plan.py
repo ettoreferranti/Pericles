@@ -10,6 +10,7 @@ from pericles.agents.plan import (
     Step,
     catalog_for,
     check_plan,
+    normalised,
     without_ignored_targets,
 )
 from pericles.agents.view import NodeIndex, View
@@ -225,3 +226,36 @@ def test_eat_is_not_offered_below_the_eating_level(
     can_eat = catalog_for(view, hungry)
     assert any(line.startswith("- eat") for line in can_eat.lines())
     assert check_plan(eat, can_eat, 6) is None
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_a_stray_item_on_a_non_give_step_is_moved_to_the_target_or_dropped() -> None:
+    """AC2: the model's stray `item` is not invalid output: it fills a missing target or goes."""
+    catalog = Catalog(
+        {a: () for a in ACTIONS} | {"gather": ("berries",), "store": ("berries",), "give": ("bo",)},
+        items=("berries",),
+    )
+    raw = Plan(
+        goal="g",
+        steps=(
+            Step(action="gather", item="berries"),
+            Step(action="gather", target="berries", item="berries"),
+            Step(action="store", item="berries"),
+            Step(action="sleep", item="berries"),
+            Step(action="give", target="bo", item="berries", qty=1),
+        ),
+        reason="r",
+    )
+    assert check_plan(raw, catalog, 6) is not None
+    clean = normalised(raw)
+    assert [(s.action, s.target, s.item) for s in clean.steps] == [
+        ("gather", "berries", None),
+        ("gather", "berries", None),
+        ("store", "berries", None),
+        ("sleep", None, None),
+        ("give", "bo", "berries"),
+    ]
+    assert check_plan(without_ignored_targets(clean), catalog, 6) is None
+    missing = normalised(Plan(goal="g", steps=(Step(action="give", target="bo"),), reason="r"))
+    assert check_plan(missing, catalog, 6) == "steps[0].item: give needs an item id; got None"
+    assert (clean.goal, clean.reason) == ("g", "r")

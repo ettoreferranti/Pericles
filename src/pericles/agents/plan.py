@@ -211,6 +211,23 @@ def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
     return None
 
 
+def normalised(plan: Plan) -> Plan:
+    """`plan` with a stray `item` handled: only `give` has one. Elsewhere a model that put the
+    resource in `item` meant it as the target, so it fills a missing target and is then dropped."""
+    steps = tuple(
+        s
+        if s.action in HAS_ITEM or s.item is None
+        else s.model_copy(
+            update={
+                "target": s.item if s.target is None and s.action not in NO_TARGET else s.target,
+                "item": None,
+            }
+        )
+        for s in plan.steps
+    )
+    return plan.model_copy(update={"steps": steps})
+
+
 def without_ignored_targets(plan: Plan) -> Plan:
     """`plan` with the targets of `NO_TARGET` steps dropped: `sleep house b0` means sleep."""
     steps = tuple(

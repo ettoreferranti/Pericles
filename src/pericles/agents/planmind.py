@@ -16,6 +16,7 @@ from pericles.agents.plan import (
     Plan,
     catalog_for,
     check_plan,
+    normalised,
     talk_limit,
     without_ignored_targets,
 )
@@ -459,6 +460,8 @@ class PlanMind:
                     continue
                 error = result.error
                 plan = cast(Plan | None, result.value)
+                if plan is not None:
+                    plan = normalised(plan)
                 if error is None and plan is not None:
                     error = check_plan(plan, catalogs[vid], self.config.max_plan_steps)
                 if error is None and plan is not None:
