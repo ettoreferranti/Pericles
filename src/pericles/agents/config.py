@@ -151,7 +151,7 @@ class AgentConfig:
     max_dialogue_turns: int = 6
     dialogue_turn_minutes: int = 5
     dialogues_per_day: int = 2
-    dialogue_template: str = "dialogue.v1"
+    dialogue_template: str = "dialogue.v2"
     witness_radius: int = 6
     witness_importance: dict[str, int] = field(default_factory=_witness_importance)
 
@@ -243,10 +243,10 @@ def _problems(c: AgentConfig) -> list[str]:
             f"triggers must be distinct names from {TRIGGERS} and include idle",
         ),
         (
-            bool(c.plan_template and c.reflection_template and c.dialogue_template)
-            and all(c.steering_phrases),
+            bool(c.plan_template and c.reflection_template) and all(c.steering_phrases),
             "plan_template and steering phrases must be non-empty",
         ),
+        (bool(c.dialogue_template), "dialogue_template must be non-empty"),
         (c.memory_top_k >= 1, "memory_top_k must be at least 1"),
         (c.memory_max >= 1, "memory_max must be at least 1"),
         (

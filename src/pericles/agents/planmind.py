@@ -151,7 +151,7 @@ class PlanMind:
         self.reflect_template = load_template(config.reflection_template, REFLECT_PARTS)
         self.records: dict[str, Record] = {}
         self._events: list[tuple[str, dict[str, Any]]] = []
-        self._talks: dict[str, str] = {}  # initiator -> partner, this tick's talk steps
+        self._talks: dict[str, tuple[str, str]] = {}  # initiator -> (partner, plan goal), this tick
 
     # -- Planner -----------------------------------------------------------------------
 
@@ -218,9 +218,11 @@ class PlanMind:
 
     # -- Dialogue ----------------------------------------------------------------------
 
-    def take_talks(self) -> list[tuple[str, str]]:
-        """This tick's `(initiator, partner)` talk requests, by initiator."""
-        out, self._talks = sorted(self._talks.items()), {}
+    def take_talks(self) -> list[tuple[str, str, str]]:
+        """This tick's `(initiator, partner, goal)` talk requests, by initiator; the goal is
+        that of the plan holding the talk step."""
+        out = [(vid, partner, goal) for vid, (partner, goal) in sorted(self._talks.items())]
+        self._talks = {}
         return out
 
     def talk_failed(self, view: View, vid: str, reason: str) -> None:
@@ -367,7 +369,8 @@ class PlanMind:
                 continue
             record.decision = outcome.decision
             if outcome.talk is not None:
-                self._talks[villager.id] = outcome.talk
+                assert record.plan is not None  # the loop runs only while there is a plan
+                self._talks[villager.id] = (outcome.talk, record.plan.goal)
             return
 
     def _stalled(self, view: View, record: Record) -> bool:

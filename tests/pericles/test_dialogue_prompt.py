@@ -271,3 +271,41 @@ def test_talk_targets_filter_sleepers_children_and_distance(
     else:
         other.pos = Coord(5 + radius + 1, 5)
     assert ("b" in catalog_for(view, world.villagers["a"]).targets["talk"]) is listed
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_dialogue_prompt_shows_goals_and_the_initiators_reason(
+    world: WorldState, view_of: Callable[..., View]
+) -> None:
+    """AC1: the speaker's goals appear; the initiator also sees why they came to talk."""
+    view = view_of(world)
+    recall = Recall(goals=("build a house", "learn smelting"))
+    talk = talk_with(("a", say("Hello.")))
+    talk.reason = "trade wood for berries"
+    text = build(view, talk, recall)
+    assert "## Your goals\n- build a house\n- learn smelting" in text
+    assert "## Why you came to talk\ntrade wood for berries" in text
+    assert text.index("## Your goals") < text.index("## Why you came to talk")
+    assert text.index("## Why you came to talk") < text.index("## Said so far")
+    template = load_template(view.config.dialogue_template, ("system", "user", "retry"))
+    _, other = dialogue_messages(view, view.state.villagers["b"], talk, Recall(), template)
+    assert "Why you came to talk" not in other.content
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_dialogue_prompt_lists_the_item_ids_and_guides_leaving_and_accepting(
+    world: WorldState, view_of: Callable[..., View]
+) -> None:
+    """AC1: the valid item ids are listed; v2 tells villagers to leave when done and that a
+    proposal binds only on `accept`; v1 is left as it was."""
+    view = view_of(world)
+    text = build(view, talk_with(), Recall())
+    items = sorted(view.ctx.registry.items)
+    assert "## Items you may name in terms\n" + "\n".join(f"- {i}" for i in items) in text
+    system = (PROMPTS / "dialogue.v2.system.txt").read_text(encoding="utf-8")
+    assert "partner true is only for proposing" in system
+    user = (PROMPTS / "dialogue.v2.user.txt").read_text(encoding="utf-8")
+    assert "binds only when you answer accept" in user
+    assert "Leave once" in system
+    v1 = (PROMPTS / "dialogue.v1.system.txt").read_text(encoding="utf-8")
+    assert "Leave once" not in v1 and '"partner": true or false' in v1

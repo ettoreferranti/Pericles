@@ -10,6 +10,7 @@ from pericles.core.exchange import rates
 from pericles.core.geometry import Coord
 from pericles.core.intents import (
     Converse,
+    CoupleOutcome,
     GiftOutcome,
     Give,
     Intent,
@@ -374,3 +375,25 @@ def test_converse_runs_before_the_partners_own_intent(
         rejected = [r for r in of(events, "intent_rejected") if r["intent"] == "converse"]
         assert not rejected and not of(events, "trade_failed")
         assert state.villagers["a"].inventory.count("wood") == 0
+
+
+@pytest.mark.req("REQ-SOC-003")
+@pytest.mark.parametrize(
+    ("a_sex", "b_sex"), [("female", "female"), ("male", "male"), (None, "male")]
+)
+def test_a_couple_by_agreement_needs_a_compatible_pair(
+    econ: Registry, make_world: MakeWorld, a_sex: str | None, b_sex: str
+) -> None:
+    """ADR-0015 section 6 holds for a couple formed in dialogue: exactly one has the bearing
+    sex, or the pairing fails as `couple_failed` and nobody is partnered."""
+    state = make_world(
+        ROWS,
+        [
+            Villager("a", "Ada", Coord(0, 0), sex=a_sex),
+            Villager("b", "Bo", Coord(1, 0), sex=b_sex),
+        ],
+    )
+    events = step(econ, state, talk(CoupleOutcome()))
+    assert of(events, "couple_failed") == [{"dialogue": "deal?", "reason": "incompatible"}]
+    assert of(events, "couple_formed") == []
+    assert (state.villagers["a"].partner, state.villagers["b"].partner) == (None, None)

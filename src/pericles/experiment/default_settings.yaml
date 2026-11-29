@@ -138,7 +138,7 @@ agents:
   max_dialogue_turns: 6                 # turns of one dialogue, at least 2
   dialogue_turn_minutes: 5              # minutes each turn charges the initiator
   dialogues_per_day: 2                  # dialogues a villager may start per day
-  dialogue_template: dialogue.v1
+  dialogue_template: dialogue.v2
   witness_radius: 6                     # Manhattan distance within which an awake adult witnesses
   witness_importance:                   # 1..10, by witnessed event kind
     item_taken: 3

@@ -106,6 +106,14 @@ def _gift(
     )
 
 
+def _couple_problem(ctx: Context, a: Villager, b: Villager) -> str | None:
+    """Why `a` and `b` cannot pair: exactly one of them must have the bearing sex (ADR-0015 §6)."""
+    if a.sex is None or b.sex is None:
+        return "incompatible"
+    bearing = ctx.config.bearing_sex
+    return None if (a.sex == bearing) != (b.sex == bearing) else "incompatible"
+
+
 def converse(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> None:
     assert isinstance(intent, Converse)
     actor = state.villagers[intent.actor]
@@ -122,7 +130,9 @@ def converse(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -
         elif isinstance(outcome, TeachOutcome):
             _teach(ctx, state, intent, actor, partner, outcome, sink)
         elif isinstance(outcome, CoupleOutcome):
-            reason = lifecycle.form_couple(state, actor, partner, sink)
+            reason = _couple_problem(ctx, actor, partner) or lifecycle.form_couple(
+                state, actor, partner, sink
+            )
             if reason is not None:
                 sink.emit("couple_failed", dialogue=intent.dialogue, reason=reason)
     return None

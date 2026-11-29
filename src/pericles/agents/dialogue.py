@@ -24,6 +24,7 @@ from pericles.agents.prompt import (
     Section,
     Template,
     _bundle,
+    _goals,
     _memories,
     _name,
     _needs,
@@ -33,6 +34,7 @@ from pericles.agents.prompt import (
     load_template,
     render,
 )
+from pericles.agents.rules import compatible
 from pericles.agents.social import Social
 from pericles.agents.view import View
 from pericles.core.context import knows
@@ -112,6 +114,7 @@ class Talk:
     outcomes: list[Outcome] = field(default_factory=list)
     notes: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     ended: str | None = None
+    reason: str = ""  # the initiator's plan goal: why they started this talk
 
 
 def _pairs(items: dict[str, int]) -> Bundle:
@@ -137,6 +140,8 @@ def _terms_problem(view: View, terms: Terms, intent: str) -> str | None:
                 return f"terms.{side}: unknown item '{item}'"
     if any(qty < 1 for qty in (*terms.give.values(), *terms.get.values())):
         return "terms: quantities must be at least 1"
+    if terms.partner and (terms.give or terms.get):
+        return "terms: a partner offer cannot also trade or give"
     if intent == "promise" and not terms.give:
         return "terms.give: a promise needs items"
     if intent == "offer" and terms.get and not terms.give and not terms.partner:
@@ -145,6 +150,23 @@ def _terms_problem(view: View, terms: Terms, intent: str) -> str | None:
         limit = view.ctx.config.max_promise_days
         if terms.due_days is None or not 1 <= terms.due_days <= limit:
             return f"terms.due_days: must be 1..{limit}"
+    return None
+
+
+def _couple_problem(talk: Talk, speaker: str, view: View) -> str | None:
+    """Why the pair cannot become partners: the rules of courting (ADR-0015 §6, ADR-0020)."""
+    first = view.state.villagers[speaker]
+    second = view.state.villagers[_listener(talk, speaker)]
+    if not view.config.couples:
+        return "terms.partner: couples are off"
+    if not (first.adult and second.adult):
+        return "terms.partner: both must be adults"
+    if first.partner is not None:
+        return "terms.partner: speaker already has a partner"
+    if second.partner is not None:
+        return "terms.partner: listener already has a partner"
+    if not compatible(view, first, second):
+        return "terms.partner: that pairing is not possible"
     return None
 
 
@@ -160,6 +182,10 @@ def check_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> str | None:
         return f"about: {intent} needs about"
     if terms is not None:
         problem = _terms_problem(view, terms, intent)
+        if problem is not None:
+            return problem
+    if intent == "offer" and terms is not None and terms.partner:
+        problem = _couple_problem(talk, speaker, view)
         if problem is not None:
             return problem
     about = turn.about
@@ -261,6 +287,11 @@ def _partner(view: View, talk: Talk, speaker: Villager, recall: Recall) -> list[
     return [Section(title, tuple(lines), ALWAYS), about]
 
 
+def _item_ids(view: View) -> Section:
+    lines = tuple(f"- {item}" for item in sorted(view.ctx.registry.items))
+    return Section("Items you may name in terms", lines, ALWAYS)
+
+
 def _on_the_table(view: View, talk: Talk) -> Section:
     if talk.open is None:
         return Section("On the table", ("nothing",), ALWAYS)
@@ -283,6 +314,13 @@ def _on_the_table(view: View, talk: Talk) -> Section:
     return Section("On the table", (words,), ALWAYS)
 
 
+def _reason(talk: Talk, speaker: Villager) -> list[Section]:
+    """Why the initiator started the talk: their own plan goal, shown to them alone."""
+    if speaker.id != talk.initiator or not talk.reason:
+        return []
+    return [Section("Why you came to talk", (_one_line(talk.reason),), ALWAYS)]
+
+
 def dialogue_messages(
     view: View, speaker: Villager, talk: Talk, recall: Recall, template: Template
 ) -> tuple[Message, Message]:
@@ -291,7 +329,7 @@ def dialogue_messages(
     other = _name(view, _listener(talk, speaker.id))
     system = template.system.substitute(name=speaker.name, partner=other, max_say=MAX_SAY)
     turn = len(talk.turns) + 1
-    numbers = {"turn": turn, "max_turns": config.max_dialogue_turns}
+    numbers = {"turn": turn, "max_turns": config.max_dialogue_turns, "partner": other}
     frame = template.user.substitute(sections="", **numbers)
     fixed = len(system) + 1 + len(frame)
     teachable = tuple(f"- {ident}" for ident in sorted(speaker.knowledge))
@@ -300,9 +338,12 @@ def dialogue_messages(
         _you(view, speaker),
         _traits(view, speaker),
         _needs(view, speaker),
+        *([_goals(recall.goals)] if recall.goals else []),
         _carrying(speaker),
+        _item_ids(view),
         Section("What you could teach", teachable, TEACHABLE),
         *_partner(view, talk, speaker, recall),
+        *_reason(talk, speaker),
         Section("Said so far", said, SAID, trim_front=True),
         _on_the_table(view, talk),
     ]
@@ -349,10 +390,10 @@ class Dialogues:
         out, self._events = self._events, []
         return out
 
-    def run(self, view: View, requests: Sequence[tuple[str, str]]) -> list[Converse]:
-        """Run a dialogue for each `(initiator, partner)`; the `Converse` of each that agreed
-        something, in request order."""
-        runs = [_Run(Talk(f"{view.tick}-{i}", i, p)) for i, p in requests]
+    def run(self, view: View, requests: Sequence[tuple[str, str, str]]) -> list[Converse]:
+        """Run a dialogue for each `(initiator, partner, goal)`, the goal being why the
+        initiator came to talk; the `Converse` of each that agreed something, in request order."""
+        runs = [_Run(Talk(f"{view.tick}-{i}", i, p, reason=g)) for i, p, g in requests]
         recalls = self._recalls(view, [r.talk for r in runs])
         live = list(runs)
         while live:

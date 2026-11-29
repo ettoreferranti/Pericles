@@ -417,7 +417,7 @@ def test_dialogue_rounds_batch_speakers_across_dialogues(
         ["a", "c"],
     ]
     first = sim.batches[0][0]
-    assert first.kind == "dialogue" and first.model == "m" and first.template == "dialogue.v1"
+    assert first.kind == "dialogue" and first.model == "m" and first.template == "dialogue.v2"
 
 
 @pytest.mark.req("REQ-SOC-003")
@@ -613,8 +613,33 @@ def test_a_turn_with_neither_value_nor_error_is_retried(
         return [Result(r, "", None, None, None, 0, 0, 0.0, False) for r in requests]
 
     dialogues = Dialogues(complete, AgentConfig(max_retries=1), 7, Social(), None)
-    assert dialogues.run(view_of(state), [("ada", "bo")]) == []
+    assert dialogues.run(view_of(state), [("ada", "bo", "")]) == []
     assert [r.attempt for r in seen] == [0, 1]
     assert "no valid output" in seen[1].messages[-1].content
     invalid = [d for k, d in dialogues.take_events() if k == "dialogue_turn_invalid"]
     assert [d["error"] for d in invalid] == ["no valid output", "no valid output"]
+
+
+@pytest.mark.req("REQ-SOC-001")
+def test_the_initiators_plan_goal_reaches_only_the_initiators_dialogue_prompt(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: the goal of the plan holding the talk step is shown to the initiator as why they
+    started the conversation; the partner's prompt does not carry it."""
+    goal = json.dumps(
+        {
+            "goal": "swap wood for berries",
+            "steps": [{"action": "talk", "target": "bo"}],
+            "reason": "r",
+        }
+    )
+    rules = [plans("ada", goal, REST), said("ada", 1, LEAVE)]
+    sim = Sim(registry, make_world, pair(), rules)
+    sim.step()
+    (ada_call, *_) = [r for r in sim.dialogue_calls() if r.villager == "ada"]
+    assert "## Why you came to talk\nswap wood for berries" in ada_call.messages[1].content
+    sim = Sim(registry, make_world, pair(), [*rules, said("bo", 2, CHAT), said("ada", 3, LEAVE)])
+    sim.step()
+    for call in sim.dialogue_calls():
+        shown = "swap wood for berries" in call.messages[1].content
+        assert shown == (call.villager == "ada")

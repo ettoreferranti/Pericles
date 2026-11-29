@@ -331,3 +331,74 @@ def test_teach_check_by_a_stranger_does_not_raise(view: View) -> None:
     """AC3: a speaker who is not a living villager knows nothing."""
     problem = check_turn(talk(), "zz", say("teach", about="metallurgy"), view)
     assert problem == "about: you do not know 'metallurgy'"
+
+
+def match(make_world: MakeWorld, view_of: Callable[..., View], **kw: Any) -> tuple[View, Talk]:
+    """A view of a female `a` and a male `b`, an adult pair, with `kw` changed on `b`."""
+    state = make_world(
+        ROWS,
+        [
+            Villager("a", "Ada", Coord(0, 0), sex="female"),
+            Villager("b", "Bo", Coord(1, 0), sex="male", **kw),
+        ],
+    )
+    return view_of(state), talk()
+
+
+def partner_offer(**kw: Any) -> Turn:
+    return Turn(say="x", intent="offer", terms=Terms(partner=True, **kw))
+
+
+@pytest.mark.req("REQ-SOC-003")
+def test_a_partner_only_offer_between_a_free_compatible_pair_is_valid(
+    make_world: MakeWorld, view_of: Callable[..., View]
+) -> None:
+    """ADR-0020 / ADR-0015 section 6: partner-only offer, both adult and free, one of each sex."""
+    view, t = match(make_world, view_of)
+    assert check_turn(t, "a", partner_offer(), view) is None
+    assert check_turn(t, "b", partner_offer(), view) is None
+
+
+@pytest.mark.req("REQ-ECO-002")
+@pytest.mark.parametrize(
+    "extra", [{"give": {"wood": 1}}, {"get": {"berries": 1}}], ids=["give", "get"]
+)
+def test_a_partner_offer_cannot_also_trade_or_give(
+    make_world: MakeWorld, view_of: Callable[..., View], extra: dict[str, Any]
+) -> None:
+    """AC1: goods in a partner offer would be dropped on agreement, so the turn is invalid."""
+    view, t = match(make_world, view_of)
+    problem = check_turn(t, "a", partner_offer(**extra), view)
+    assert problem == "terms: a partner offer cannot also trade or give"
+
+
+@pytest.mark.req("REQ-SOC-003")
+@pytest.mark.parametrize("who", ["speaker", "listener"])
+def test_a_partner_offer_needs_both_free(
+    make_world: MakeWorld, view_of: Callable[..., View], who: str
+) -> None:
+    """Either party already having a partner makes the offer invalid, naming the one."""
+    view, t = match(make_world, view_of)
+    taken = {"speaker": "a", "listener": "b"}[who]
+    view.state.villagers[taken].partner = "c"
+    problem = check_turn(t, "a", partner_offer(), view)
+    assert problem == f"terms.partner: {who} already has a partner"
+
+
+@pytest.mark.req("REQ-SOC-003")
+def test_a_partner_offer_needs_adults_a_compatible_pair_and_the_couples_setting(
+    make_world: MakeWorld, view_of: Callable[..., View]
+) -> None:
+    """The couples setting, adulthood and the ADR-0015 section 6 pairing hold for dialogue."""
+    view, t = match(make_world, view_of)
+    off = AgentConfig(couples=False)
+    off_view = view_of(view.state, config=off)
+    assert check_turn(t, "a", partner_offer(), off_view) == "terms.partner: couples are off"
+
+    view.state.villagers["b"].adult = False
+    assert check_turn(t, "a", partner_offer(), view) == "terms.partner: both must be adults"
+    view.state.villagers["b"].adult = True
+
+    view.state.villagers["b"].sex = "female"
+    problem = check_turn(t, "a", partner_offer(), view)
+    assert problem == "terms.partner: that pairing is not possible"

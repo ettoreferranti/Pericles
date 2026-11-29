@@ -67,7 +67,7 @@ class Reflector(Protocol):
 class Talker(Protocol):
     """A planner whose villagers can ask to talk (REQ-SOC-001)."""
 
-    def take_talks(self) -> list[tuple[str, str]]: ...
+    def take_talks(self) -> list[tuple[str, str, str]]: ...
 
     def talk_failed(self, view: View, vid: str, reason: str) -> None: ...
 
@@ -160,9 +160,9 @@ class Controller:
             if group:
                 planner.prepare(view, group)
         talks = {
-            vid: (planner, partner)
+            vid: (planner, partner, goal)
             for _, planner in self._talkers()
-            for vid, partner in planner.take_talks()
+            for vid, partner, goal in planner.take_talks()
         }
         intents: list[Intent] = []
         for villager in due:
@@ -183,14 +183,14 @@ class Controller:
         intents.extend(self._converse(view, talks))
         return intents
 
-    def _converse(self, view: View, talks: Mapping[str, tuple[Talker, str]]) -> list[Intent]:
+    def _converse(self, view: View, talks: Mapping[str, tuple[Talker, str, str]]) -> list[Intent]:
         """Pair the talk requests in initiator order, run the dialogues, and hand back the
         agreements (ADR-0020 §5)."""
         villagers = view.state.villagers
         paired: dict[str, str] = {}  # each villager in a dialogue -> the other party
-        pairs: list[tuple[str, str]] = []
+        pairs: list[tuple[str, str, str]] = []
         for vid in sorted(talks):
-            planner, partner = talks[vid]
+            planner, partner, goal = talks[vid]
             other = villagers.get(partner)
             if vid in paired:
                 with_whom = villagers[paired[vid]].name
@@ -201,7 +201,7 @@ class Controller:
                 name = other.name if other is not None else partner
                 planner.talk_failed(view, vid, f"{name} cannot talk now")
             else:
-                pairs.append((vid, partner))
+                pairs.append((vid, partner, goal))
                 paired.update({vid: partner, partner: vid})
         if not pairs or self.dialogues is None:
             return []
