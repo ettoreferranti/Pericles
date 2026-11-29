@@ -44,3 +44,8 @@ Must · M2 · Implemented
 Must · M2 · Implemented
 - AC1: A backend error mid-run, in wait mode, pauses the run and retries with exponential backoff. After `max_backend_failures` the run stops cleanly and can be resumed.
 - AC2: In live mode, the affected villagers use fallback behaviour, and the event is flagged.
+
+### REQ-LLM-010: Model roles
+Should · M3 · Accepted
+- AC1: `llm.roles` maps a call kind (plan, dialogue, reflection) to a model key, overriding the villager's assigned model for that kind. Without an entry, the assigned model is used.
+- AC2: The call log records the role-chosen model, and the metrics report LLM calls per role.

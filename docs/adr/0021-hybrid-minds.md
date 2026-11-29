@@ -1,0 +1,53 @@
+# ADR-0021: Hybrid minds — routine decisions, per-call schemas and model roles
+
+- **Status:** Accepted
+- **Date:** 2026-11-29
+- **Spec:** [Hybrid minds](../superpowers/specs/2026-11-29-hybrid-minds-design.md)
+- **Builds on:** ADR-0017 (LLM gateway), ADR-0018 (plan minds), ADR-0020 (dialogue and exchange)
+
+## Context
+
+The M3a live runs went over the LLM budget (REQ-NFR-004: 20 calls per adult per day) on two models: llama3.1:8b made 22.8 and mistral-small3.2:24b made about the same per tick.
+
+In the llama comparison run:
+- 198 of 261 plans were asked for only because the previous plan had ended, and 84 because a step failed.
+- The most common goals were relieving hunger or fatigue and repeating the same work.
+- The remaining 71 rejected plans were well-formed JSON with wrong values, such as unknown ids, display names and the string `'null'`. The backend already constrains output to the schema.
+
+The budget problem is about where LLM calls go, not about which model answers them. Tuning prompts to one model is a risk the user wants to avoid.
+
+## Decision
+
+1. **Routine tier.**
+   - Before an adult's plan request is sent, a pure function `routine(view, villager, triggers)` may answer it with the scripted mind (REQ-AGT-008) instead. It answers in three cases:
+     - **Pressing need with an obvious relief:** the need is past `act_at` and its relief is at hand, such as food carried or fetchable, or sleep.
+     - **Standing job:** the last LLM plan ended on a repeatable work step (gather, craft or build) that is still possible. The villager repeats it until `routine.repeat_hours` have passed since that LLM plan.
+     - **Mechanical step failure:** a depleted node or a full carry. The scripted mind picks the nearest equivalent target, and the LLM is asked only if that fails too.
+   - The LLM is always asked:
+     - on `periodic` and `dialogue` triggers;
+     - when idle with no standing job;
+     - for any choice involving another villager (talk, give, court).
+   - Routine decisions emit `plan_routine` with the triggers and the chosen action, so metrics can split routine from LLM plans.
+   - Settings live under `agents.routine` (`enabled`, `repeat_hours`, `needs`). `enabled` defaults to **true**, and setting it to false is the ablation switch for pure-LLM runs.
+   - The tier is deterministic: it reads only state and config.
+2. **Per-call output schemas.**
+   - The plan schema sent to the backend is built for each call from the villager's `Catalog`. `action`, `target` and `item` become JSON-schema `enum`s of the values valid now.
+   - Dialogue turns do the same for `about`, the items in `terms`, and the partner ids.
+   - Above `llm.max_enum_values` values, a field falls back to a plain string.
+   - `check_plan` and `check_turn` remain the authority for rules that span steps. The template text is unchanged: the schema is not part of the template (ADR-0018 §8 amendment).
+   - The cache key already covers the schema.
+3. **Model roles.**
+   - `llm.roles` maps a call kind (`plan`, `dialogue`, `reflection`) to a model key, overriding a villager's assigned model for that kind.
+   - With no entry, the villager's model is used, as today. The default is no roles.
+   - The call log records the model actually used (REQ-LLM-006 AC2), and metrics report calls per role.
+4. **Live checks on two models.**
+   - A milestone's live check runs the LLM village on llama3.1:8b and on mistral-small3.2:24b, and reports calls per adult per day, invalid shares and outcome counts for each.
+   - A prompt or routing change is accepted only if neither model gets clearly worse.
+
+## Consequences
+
+- Fewer LLM calls on the decisions that need none. Social and work choices stay with the LLM.
+- Per-call enums make most invalid plans impossible for any model, so retries fall.
+- Villagers on routine look more scripted. `repeat_hours` bounds a standing job, and `routine.enabled: false` keeps the pure-LLM case available for research.
+- The golden replay (NFR-001) is re-pinned once, because routine decisions replace some scripted LLM replies.
+- Live checks take longer: the 24B model is about 3× slower per plan call.

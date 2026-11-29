@@ -24,5 +24,6 @@ Format: Michael Nygard. New ADRs get the next number. Superseded ADRs stay, with
 | [0018](0018-plan-minds.md) | Plan minds | Accepted |
 | [0019](0019-memory-reflection-opinions.md) | Memory, reflection and opinions | Accepted |
 | [0020](0020-dialogue-and-exchange.md) | Dialogue, exchange, promises, teaching and witnessing | Accepted |
+| [0021](0021-hybrid-minds.md) | Hybrid minds: routine decisions, per-call schemas and model roles | Accepted |
 
 Template: copy any ADR and keep the sections Context / Decision / Consequences.
