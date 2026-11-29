@@ -678,8 +678,9 @@ def test_turn_schema_restricts_terms_items_and_about() -> None:
 def test_dialogue_requests_carry_the_speakers_schema(
     registry: Registry, make_world: MakeWorld, view_of: Callable[..., View]
 ) -> None:
-    """AC3: about is the speaker's knowledge plus the other living villagers, sorted; the
-    items are every item in the registry; the limit comes from the constructor."""
+    """AC3: about is the speaker's knowledge plus the living villagers outside the talk
+    (check_turn rejects both talkers), sorted; the items are every item in the registry; the
+    limit comes from the constructor."""
     people = [*pair(), Villager("cy", "Cy", Coord(4, 2), model="m")]
     people[0].knowledge.add("smelting")
     state = make_world(ROWS, people)
@@ -694,7 +695,7 @@ def test_dialogue_requests_carry_the_speakers_schema(
     dialogues.run(view_of(state), [("ada", "bo", "")])
     schema = seen[0].schema
     assert schema is not None
-    assert schema["properties"]["about"]["anyOf"][0]["enum"] == ["bo", "cy", "fire", "smelting"]
+    assert schema["properties"]["about"]["anyOf"][0]["enum"] == ["cy", "fire", "smelting"]
     give = schema["$defs"]["Terms"]["properties"]["give"]["properties"]
     assert sorted(give) == sorted(registry.items)
     seen.clear()

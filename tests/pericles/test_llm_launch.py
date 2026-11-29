@@ -323,6 +323,17 @@ def test_villagers_with_a_model_plan_through_the_gateway(tmp_path: Path) -> None
     assert all(r.valid for r in rows)
 
 
+@pytest.mark.req("REQ-AGT-003")
+def test_launch_passes_the_enum_limit_to_the_plan_minds_and_dialogues(tmp_path: Path) -> None:
+    """AC3: llm.max_enum_values reaches every plan mind and the dialogue runner."""
+    path = experiment_file(tmp_path, GOOD, max_enum_values=7)
+    session = start(load_experiment(path), tmp_path / "out")
+    controller = session.controller
+    session.close()
+    assert controller.dialogues is not None and controller.dialogues.max_enum_values == 7
+    assert [m.max_enum_values for m in controller.minds.values()] == [7]  # type: ignore[attr-defined]
+
+
 @pytest.mark.req("REQ-AGT-010")
 def test_template_version_is_in_meta_json(tmp_path: Path) -> None:
     """AC2: the template version is recorded in meta.json and each LLM call."""

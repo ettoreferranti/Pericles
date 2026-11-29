@@ -1,5 +1,6 @@
 import json
 from collections.abc import Callable, Sequence
+from typing import Any
 
 import pytest
 
@@ -1235,22 +1236,25 @@ def test_plan_requests_carry_the_catalog_schema(registry: Registry, make_world: 
 
     agents = AgentConfig(routine=OFF, max_retries=0)
     engine = Engine(registry, default_config())
-    limit = 64 if len(registry.items) <= 64 else len(registry.items)
-    controller = scripted_controller(
-        engine.context, agents, plan_minds(["m"], complete, agents, 7, Social(), None, limit)
-    )
     people = [
         Villager("ada", "Ada", Coord(2, 2), model="m"),
         Villager("bo", "Bo", Coord(3, 2), model="m"),
     ]
-    state = make_world(ROWS, people, nodes=[Node("n0", "berry_bush", Coord(4, 2), 50)])
-    controller.intents(state)
-    request = next(r for r in seen if r.villager == "ada")
-    assert request.schema is not None
-    props = request.schema["$defs"]["Step"]["properties"]
+
+    def props_at(limit: int) -> dict[str, Any]:
+        seen.clear()
+        minds = plan_minds(["m"], complete, agents, 7, Social(), None, limit)
+        controller = scripted_controller(engine.context, agents, minds)
+        nodes = [Node("n0", "berry_bush", Coord(4, 2), 50)]
+        controller.intents(make_world(ROWS, people, nodes=nodes))
+        request = next(r for r in seen if r.villager == "ada")
+        assert request.schema is not None
+        props: dict[str, Any] = request.schema["$defs"]["Step"]["properties"]
+        return props
+
+    props = props_at(1000)
     targets = props["target"]["anyOf"][0]["enum"]
     assert "bo" in targets and "berries" in targets and targets == sorted(targets)
     assert props["item"]["anyOf"][0]["enum"] == sorted(registry.items)
-    seen.clear()
-    tight = plan_minds(["m"], complete, agents, 7, Social(), None, 1)["m"]
-    assert tight.max_enum_values == 1
+    original = Plan.model_json_schema()["$defs"]["Step"]["properties"]
+    assert props_at(1)["item"] == original["item"]  # over the limit: the original schema

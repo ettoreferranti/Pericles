@@ -471,13 +471,13 @@ class Dialogues:
             (seed_for(self.seed, vid, view.tick) + index) % SEED_SPACE,
             output=Turn,
             template=self.template.version,
-            schema=self._schema(view, speaker),
+            schema=self._schema(view, speaker, talk),
         )
 
-    def _schema(self, view: View, speaker: Villager) -> dict[str, Any]:
+    def _schema(self, view: View, speaker: Villager, talk: Talk) -> dict[str, Any]:
         state = view.state
         about = {*speaker.knowledge, *state.village_knowledge}
-        about |= {other for other in state.villagers if other != speaker.id}
+        about |= {other for other in state.villagers if other not in (talk.initiator, talk.partner)}
         return turn_schema(sorted(view.ctx.registry.items), sorted(about), self.max_enum_values)
 
     def _settle(self, view: View, run: _Run, result: Result) -> None:
