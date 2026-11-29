@@ -455,6 +455,9 @@ def test_resume_restores_social_state_and_replays_identically(tmp_path: Path) ->
     advance(again, days=2)
     backend = cast(FakeBackend, again.gateway.backends["f"])
     social = again.controller.social
+    dialogues = again.controller.dialogues
+    assert dialogues is not None and dialogues.social is social
+    assert all(cast(Any, mind).social is social for mind in again.controller.minds.values())
     digest = again.run_dir.event_log.digest()
     events = list(again.run_dir.event_log.events())
     again.close()
