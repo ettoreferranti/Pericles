@@ -79,4 +79,8 @@ pytest_add_cli_args_test_selection = ["tests/pericles"]
 # tests load experiments/baseline.yaml relative to the repo root
 also_copy = ["experiments"]
 # runs only where MLX is installed; covered by the slow MLX contract test
-do_not_mutate = ["src/pericles/llm/mlx_runtime.py"]
+do_not_mutate = [
+    "src/pericles/llm/mlx_runtime.py",
+    # string templates mutate poorly; tested by parsing its output (ADR-0022)
+    "src/pericles/analysis/chronicle/render.py",
+]
