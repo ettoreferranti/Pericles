@@ -1,6 +1,6 @@
 # Run chronicle — design
 
-Status: ready for review (2026-11-30)
+Status: approved by the user (2026-11-30)
 
 ## Intent
 
