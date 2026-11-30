@@ -29,6 +29,7 @@ from pericles.llm.types import ModelSpec, Request, Result, Sampling
 MakeWorld = Callable[..., WorldState]
 Notes = list[tuple[str, dict]]  # type: ignore[type-arg]
 OFF = RoutineConfig(enabled=False)
+STANDING = RoutineConfig(repeatable=("gather", "craft"))  # standing job on (off by default)
 ROWS = ["." * 16] * 16
 REST = json.dumps({"goal": "rest", "steps": [{"action": "rest", "qty": 1}], "reason": "tired"})
 BERRIES = json.dumps(
@@ -1186,6 +1187,7 @@ def test_standing_job_then_periodic_asks_llm(registry: Registry, make_world: Mak
         [JOB, JOB],
         triggers=("idle", "step_completed", "periodic"),
         replan_hours=6.0,
+        routine=STANDING,
     )
     for _ in range(40):
         state, notes = step(controller, engine, state)
@@ -1211,7 +1213,11 @@ def test_idle_past_replan_hours_asks_the_llm_not_a_standing_job(
 ) -> None:
     """AC2: an idle villager whose LLM plan is replan_hours old is asked, with no plan_routine."""
     controller, engine, state, backend = setup(
-        registry, make_world, [JOB, JOB], triggers=("idle", "step_completed", "periodic")
+        registry,
+        make_world,
+        [JOB, JOB],
+        triggers=("idle", "step_completed", "periodic"),
+        routine=STANDING,
     )
     for _ in range(40):
         state, notes = step(controller, engine, state)
@@ -1238,7 +1244,7 @@ def test_max_in_row_forces_an_llm_plan(registry: Registry, make_world: MakeWorld
         [JOB, JOB],
         triggers=("idle", "step_completed"),
         replan_hours=1000.0,
-        routine=RoutineConfig(max_in_row=2),
+        routine=RoutineConfig(repeatable=("gather", "craft"), max_in_row=2),
     )
     seen: list[str] = []
     for _ in range(200):

@@ -163,4 +163,4 @@ def test_run_summary_ends_with_the_budget_line(
     assert main(["run", str(path), "--out", str(tmp_path / "out"), "--days", "2"]) == 0
     last = capsys.readouterr().out.strip().splitlines()[-1]
     assert last.startswith("LLM calls per adult per day: ")
-    assert last.endswith("(budget 20)") or last.endswith("over budget")
+    assert last.endswith("(budget 30)") or last.endswith("over budget")

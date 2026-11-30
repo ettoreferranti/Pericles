@@ -62,7 +62,7 @@ class LLMConfig:
     models: Mapping[str, ModelSpec] = field(default_factory=dict)
     assign: Mapping[str, float] = field(default_factory=dict)
     embedder: EmbedderSpec | None = None
-    budget_per_adult_day: float = 20.0  # LLM calls per adult per day (REQ-NFR-004)
+    budget_per_adult_day: float = 30.0  # LLM calls per adult per day (REQ-NFR-004)
     roles: Mapping[str, str] = field(default_factory=dict)  # call kind -> model key (ADR-0021 §3)
     max_enum_values: int = 64  # above this many values a schema field stays a plain string
 

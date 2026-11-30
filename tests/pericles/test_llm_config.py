@@ -162,7 +162,7 @@ def test_embedder_and_budget() -> None:
     from pericles.experiment.settings import SettingsError, llm_config_from_mapping
 
     assert LLMConfig().embedder is None
-    assert LLMConfig().budget_per_adult_day == 20.0
+    assert LLMConfig().budget_per_adult_day == 30.0
     raw = {
         "backends": {"local": {"kind": "ollama", "url": "http://localhost:11434"}},
         "embedder": {"backend": "local", "name": "nomic-embed-text"},

@@ -239,7 +239,7 @@ def test_routine_defaults_and_validation() -> None:
 
     assert PLAN_ACTIONS == ACTIONS
     r = AgentConfig().routine
-    assert r == RoutineConfig(True, ("eat", "sleep"), ("gather", "craft"), 4)
+    assert r == RoutineConfig(True, ("eat", "sleep"), (), 4)  # standing job off (Amendment 2)
     assert set(r.needs) <= set(RELIEFS)
     assert set(r.repeatable) <= set(ACTIONS)
 

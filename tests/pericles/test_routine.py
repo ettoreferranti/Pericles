@@ -18,6 +18,10 @@ MakeWorld = Callable[..., WorldState]
 ROWS = ["." * 12] * 12
 
 
+# The standing-job rule is off by default (ADR-0021 Amendment 2); its tests switch it on.
+STANDING = AgentConfig(routine=RoutineConfig(repeatable=("gather", "craft")))
+
+
 def view_of(registry: Registry, state: WorldState, config: AgentConfig | None = None) -> View:
     config = config or AgentConfig()
     ctx = Context.build(registry, default_config())
@@ -100,7 +104,7 @@ def test_full_carry_failure_gives_store(registry: Registry, make_world: MakeWorl
 @pytest.mark.req("REQ-AGT-012")
 def test_standing_job_repeats_work_then_store(registry: Registry, make_world: MakeWorld) -> None:
     """AC1: an idle villager repeats its last LLM work step and stores the output."""
-    view, ada = setup(registry, make_world)
+    view, ada = setup(registry, make_world, config=STANDING)
     got = ask(view, ada, ("idle",), last=gather_wood())
     assert got is not None and got.rule == "standing_job"
     assert got.plan.steps == (
@@ -119,7 +123,7 @@ def test_standing_job_repeats_work_then_store(registry: Registry, make_world: Ma
     multi["saw_planks"] = multi["saw_planks"].model_copy(
         update={"outputs": {"plank": 3, "wood": 1}}
     )
-    view2 = view_of(replace(registry, recipes=multi), view.state)
+    view2 = view_of(replace(registry, recipes=multi), view.state, STANDING)
     got = ask(view2, ada, ("idle",), last=craft)
     assert got is not None and got.plan.steps[1] == Step(action="store")
 
@@ -127,7 +131,7 @@ def test_standing_job_repeats_work_then_store(registry: Registry, make_world: Ma
 @pytest.mark.req("REQ-AGT-012")
 def test_standing_job_needs_a_still_valid_target(registry: Registry, make_world: MakeWorld) -> None:
     """AC1: a target that has left the catalog, or an unavailable action, hands off to the LLM."""
-    view, ada = setup(registry, make_world)
+    view, ada = setup(registry, make_world, config=STANDING)
     gone = Catalog({"gather": ("stone",)}, {}, ())
     assert ask(view, ada, ("idle",), gone, gather_wood()) is None
     blocked = catalog({"gather": "no"})
@@ -166,3 +170,14 @@ def test_routine_disabled_always_none(registry: Registry, make_world: MakeWorld)
     view, ada = setup(registry, make_world, {"hunger": 60.0}, off)
     assert ask(view, ada, ("need",)) is None
     assert ask(view, ada, ("idle",), last=gather_wood()) is None
+
+
+@pytest.mark.req("REQ-AGT-012")
+def test_the_standing_job_is_off_by_default(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: with the default `routine.repeatable` (none), an idle villager's request goes to
+    the LLM, while a pressing need is still answered by rule."""
+    view, ada = setup(registry, make_world)
+    assert ask(view, ada, ("idle",), last=gather_wood()) is None
+    view, ada = setup(registry, make_world, {"hunger": 60.0})
+    got = ask(view, ada, ("need",))
+    assert got is not None and got.rule == "need"

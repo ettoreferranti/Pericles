@@ -50,6 +50,21 @@ The budget problem is about where LLM calls go, not about which model answers th
 - Routine decisions are rule-made plans (a `Plan` built from state and config), not scripted-mind decisions.
 - Settings under `agents.routine` are `enabled`, `needs`, `repeatable` and `max_in_row`.
 
+### Amendment 2 (M3b-0 live check, 2026-11-30): standing job off by default, budget 30
+
+- **The standing job is off by default.** `agents.routine.repeatable` defaults to `[]`, so no standing job is made; setting it to `[gather, craft]` turns the rule back on for cheaper runs. Needs and full-carry routines stay on.
+- **The budget (`llm.budget_per_adult_day`, REQ-NFR-004) is 30**, up from 20. The 20 was set in M2, before dialogue existed.
+- Why: on mistral-small3.2:24b the standing job cut trading. "I finished, what now?" is when a model decides to go and talk; answering it with "keep working" halved the plans with a `talk` step and with them the trades. Four mistral runs on the same code (`runs/m3b0-mistral-2`, `-noroutine`, `-nostanding`, plus the M3a baseline) isolated it:
+
+  | mistral | talk plans | dialogues | offers / accepts | trades (failed) | plan / dialogue calls | calls per adult-day |
+  |---|---|---|---|---|---|---|
+  | M3a baseline (`m3a-cmp-mistral`) | – | 21 | 23 / 10 | 7 (2) | 600 / 138 | 31.5 |
+  | full routine (`m3b0-mistral-2`) | 21 | 18 | 13 / 2 | 1 (1) | 345 / 116 | 20.0 |
+  | standing job off (`m3b0-mistral-nostanding`) | 35 | 29 | 22 / 9 | 4 (2) | 441 / 199 | 27.4 |
+  | routine off (`m3b0-mistral-noroutine`) | 38 | 32 | 36 / 12 | 8 (2) | 385 / 220 | 26.0 |
+
+  Most of what the routine tier saved was dialogue calls, not plan calls: a trading village costs about 26-27 calls per adult per day on mistral. The social side is the point of the simulation, so it gets the budget. A separate run with the pre-M3b-0 free dialogue schema (`m3b0-mistral-freeturns`: 0 trades, 37 invalid turns, 21.0) showed the per-call turn enums are not the cause and do help, so they stay.
+
 ## Consequences
 
 - Fewer LLM calls on the decisions that need none. Social and work choices stay with the LLM.

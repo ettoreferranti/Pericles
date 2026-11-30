@@ -30,7 +30,7 @@ M2c gives villagers memory, a daily reflection, opinions of one another and an L
    - **Ids:** the reflection prompt lists the villagers it knows of (named in its recent memories, held an opinion of, family, in sight) as `Name (id)`, sorted by id, and its recent memories are trimmed oldest first.
 8. **Opinion rules are config-driven.** `agents.opinion_rules` maps an event kind to a trust change. For a rule the villagers named by the event adjust their opinion of each other, except `couple_proposal_expired`, where only the proposer adjusts. Defaults: `couple_formed` +0.3, `couple_proposal_expired` -0.1. Promise rules arrive with M3 as new entries.
 9. **Prompt.** `plan.v3` adds three sections: `Your goals` (never trimmed), `What you remember` (trimming rank 3, lowest score trimmed first) and `What you think of others` (rank 4). Ranks become recipes 1, nearby 2, memories 3, opinions 4, stores 5, family 6, belongings 7. `plan.v3` is the default; `plan.v2` stays loadable.
-10. **Budget.** `llm_calls_per_adult` is the count of `calls` rows whose kind is not `embed`, cached or not, per adult per day. Cache hits count so a replay reports the same number as the run it replays. `llm.budget_per_adult_day` (default 20) is what the end-of-run line compares against (REQ-NFR-004).
+10. **Budget.** `llm_calls_per_adult` is the count of `calls` rows whose kind is not `embed`, cached or not, per adult per day. Cache hits count so a replay reports the same number as the run it replays. `llm.budget_per_adult_day` (default 20; 30 since ADR-0021 Amendment 2) is what the end-of-run line compares against (REQ-NFR-004).
 
 ## Consequences
 

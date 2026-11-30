@@ -14,7 +14,7 @@ Should · M1 · Implemented
 
 ### REQ-NFR-004: LLM budget
 Should · M2 · Implemented
-- AC1: With default parameters, the average number of LLM calls per adult per in-game day is ≤ a configured budget (default 20), and this is reported by the metrics.
+- AC1: With default parameters, the average number of LLM calls per adult per in-game day is ≤ a configured budget (default 30; it was 20 before dialogue, see ADR-0021 Amendment 2), and this is reported by the metrics.
 
 ### REQ-NFR-005: Code quality gates
 Must · M0 · Implemented

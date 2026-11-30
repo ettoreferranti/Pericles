@@ -311,7 +311,7 @@ def test_default_settings_carry_routine_roles_and_enum_limit(tmp_path: Path) -> 
     assert raw["agents"]["routine"] == {
         "enabled": True,
         "needs": ["eat", "sleep"],
-        "repeatable": ["gather", "craft"],
+        "repeatable": [],
         "max_in_row": 4,
     }
     assert raw["llm"]["roles"] == {}

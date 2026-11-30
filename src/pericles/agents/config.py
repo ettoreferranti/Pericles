@@ -112,7 +112,8 @@ class RoutineConfig:
 
     enabled: bool = True
     needs: tuple[str, ...] = ("eat", "sleep")  # subset of RELIEFS
-    repeatable: tuple[str, ...] = ("gather", "craft")  # plan actions a standing job may repeat
+    # plan actions a standing job may repeat; none by default (ADR-0021 Amendment 2)
+    repeatable: tuple[str, ...] = ()
     max_in_row: int = 4  # routine plans before an LLM ask is forced
 
 

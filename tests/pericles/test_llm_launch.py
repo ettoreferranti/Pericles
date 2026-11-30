@@ -667,6 +667,9 @@ def test_resume_mid_standing_job_replays_identically(tmp_path: Path) -> None:
         }
     )
     path = experiment_file(tmp_path, [{"kind": "plan", "replies": [job]}, *THOUGHTS], **EMBEDDER)
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data.setdefault("agents", {})["routine"] = {"repeatable": ["gather", "craft"]}
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
     whole = start(load_experiment(path), tmp_path / "whole")
     advance(whole, days=2)
     expected = whole.run_dir.event_log.digest()
