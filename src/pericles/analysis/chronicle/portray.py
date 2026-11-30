@@ -149,7 +149,6 @@ def portray(record: RunRecord, days: Sequence[Day]) -> list[VillagerPage]:
             for vid in line.who:
                 profile.setdefault(vid, {})
 
-    all_lines = [line for story_day in days for line in story_day.lines]
     partners = _mapping(last_social.get("partners"))
     pages = []
     for vid in sorted(profile):
