@@ -201,3 +201,31 @@ def test_malformed_positions_are_ignored(tmp_path: Path) -> None:
     (m,) = maps(rec, day(0))
     assert m.trails == {"ada": ((0, 0),)}
     assert m.buildings == () and m.nodes == ()
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_a_villager_who_died_leaves_the_map(tmp_path: Path) -> None:
+    """AC2: the trail of the death day ends where they died; later days have no ghost."""
+    rec = record(
+        tmp_path,
+        [moved(1, "ada", [2, 0]), (2, "died", {"villager": "ada", "cause": "old_age"})],
+        {0: snap(0, {"ada": [0, 0], "bram": [5, 5]})},
+    )
+    first, second = maps(rec, day(0), day(1))
+    assert first.trails["ada"] == ((0, 0), (2, 0))
+    assert first.ends["ada"] == (2, 0)
+    assert "ada" not in second.trails and "ada" not in second.ends
+    assert "bram" in second.trails
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_a_villager_absent_from_a_later_snapshot_does_not_appear(tmp_path: Path) -> None:
+    """AC2: a start-of-day snapshot replaces the villager set rather than adding to it."""
+    rec = record(
+        tmp_path,
+        [],
+        {0: snap(0, {"ada": [0, 0], "bram": [1, 1]}), TPD: snap(TPD, {"bram": [1, 1]})},
+    )
+    second = maps(rec, day(0), day(1))[1]
+    assert set(second.trails) == {"bram"}
+    assert set(second.ends) == {"bram"}

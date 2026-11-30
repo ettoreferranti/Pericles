@@ -21,6 +21,7 @@ Point = tuple[int, int]
 
 MOVED_KIND = "moved"
 BORN_KIND = "born"
+DIED_KIND = "died"
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,10 @@ class _Replay:
             actor, to = data.get("actor"), _point(data.get("to"))
             if isinstance(actor, str) and to is not None:
                 self._place(actor, to)
+        elif event.kind == DIED_KIND:
+            villager = data.get("villager")
+            if isinstance(villager, str):
+                self.pos.pop(villager, None)
         elif event.kind == BORN_KIND:
             child, mother = data.get("child"), data.get("mother")
             if isinstance(child, str) and isinstance(mother, str) and mother in self.pos:
@@ -153,7 +158,7 @@ def day_maps(record: RunRecord, days: Sequence[Day]) -> list[DayMap]:
         snapshot = record.snapshots[ticks[at]] if at >= 0 else None
         if at >= 0 and ticks[at] > applied_snapshot:
             applied_snapshot = ticks[at]
-            replay.pos.update(_snapshot_positions(record.snapshots[ticks[at]]))
+            replay.pos = _snapshot_positions(record.snapshots[ticks[at]])
         replay.start_day()
 
         pending = deque(sorted(day.lines, key=lambda line: line.tick))
@@ -168,7 +173,7 @@ def day_maps(record: RunRecord, days: Sequence[Day]) -> list[DayMap]:
             DayMap(
                 day=day.index,
                 trails={vid: tuple(route) for vid, route in sorted(replay.routes.items())},
-                ends=dict(sorted(replay.pos.items())),
+                ends={vid: route[-1] for vid, route in sorted(replay.routes.items())},
                 buildings=_located(snapshot, "buildings", "origin"),
                 nodes=_located(snapshot, "nodes", "pos"),
                 markers=tuple(markers),
