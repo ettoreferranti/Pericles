@@ -17,6 +17,7 @@ from pericles.agents.plan import (
     catalog_for,
     check_plan,
     normalised,
+    plan_schema,
     resolved,
     talk_limit,
     without_ignored_targets,
@@ -39,16 +40,19 @@ from pericles.agents.reflection import (
     living_updates,
     reflection_messages,
 )
+from pericles.agents.routine import routine
 from pericles.agents.scripted import ScriptedMind
 from pericles.agents.social import Social
 from pericles.agents.view import Decision, View
 from pericles.core.events import Event
 from pericles.core.state import Villager, WorldState
+from pericles.llm.config import LLMConfig
 from pericles.llm.types import Message, Request, Result
 
 Complete = Callable[[Sequence[Request]], list[Result]]
 IDLE, STEP_COMPLETED, STEP_FAILED, NEED, PERIODIC, DIALOGUE = TRIGGERS
 KIND = "plan"
+REFLECTION_NOTES = ("reflected", "reflection_invalid")  # the notes a reflection call makes
 STALLED = "the plan made no progress"
 SEED_BYTES = 4  # request seeds are unsigned 32-bit integers
 SEED_SPACE = 1 << (8 * SEED_BYTES)  # 8 bits a byte
@@ -67,6 +71,10 @@ def _optional_int(value: Any) -> int | None:
     return None if value is None else int(value)
 
 
+def _dump(plan: Plan) -> dict[str, Any]:
+    return plan.model_dump(mode="json")
+
+
 @dataclass
 class Record:
     """One villager's plan state; everything but `decision` is saved (ADR-0018 §7).
@@ -75,6 +83,8 @@ class Record:
     on its next run unless it turns out done (research someone else finished, say).
     `dialogues_today` counts the dialogues started on day `dialogue_day` (REQ-SOC-001 AC3);
     `dialogue_at` is when a dialogue that agreed or noted something fires `dialogue`.
+    `last_llm_plan` is the plan the LLM last made (what a standing job repeats) and
+    `routine_in_row` counts the routine plans since (REQ-AGT-012).
     """
 
     plan: Plan | None = None
@@ -90,11 +100,13 @@ class Record:
     dialogues_today: int = 0
     dialogue_day: int = 0
     dialogue_at: int | None = None
+    last_llm_plan: Plan | None = None
+    routine_in_row: int = 0
     decision: Decision | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "plan": None if self.plan is None else self.plan.model_dump(mode="json"),
+            "plan": None if self.plan is None else _dump(self.plan),
             "index": self.index,
             "progress": self.progress.to_dict(),
             "planned_tick": self.planned_tick,
@@ -107,11 +119,13 @@ class Record:
             "dialogues_today": self.dialogues_today,
             "dialogue_day": self.dialogue_day,
             "dialogue_at": self.dialogue_at,
+            "last_llm_plan": None if self.last_llm_plan is None else _dump(self.last_llm_plan),
+            "routine_in_row": self.routine_in_row,
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Record:
-        plan = data["plan"]
+        plan, last = data["plan"], data.get("last_llm_plan")
         return cls(
             plan=None if plan is None else Plan.model_validate(plan),
             index=int(data["index"]),
@@ -126,6 +140,8 @@ class Record:
             dialogues_today=int(data.get("dialogues_today", 0)),  # absent before M3a
             dialogue_day=int(data.get("dialogue_day", 0)),
             dialogue_at=_optional_int(data.get("dialogue_at")),
+            last_llm_plan=None if last is None else Plan.model_validate(last),
+            routine_in_row=int(data.get("routine_in_row", 0)),  # absent before M3b
         )
 
 
@@ -140,7 +156,11 @@ class PlanMind:
         template: Template,
         social: Social,
         embed: Embed | None,
+        max_enum_values: int = LLMConfig.max_enum_values,
+        roles: Mapping[str, str] | None = None,
     ) -> None:
+        self.max_enum_values = max_enum_values
+        self.roles = dict(roles or {})  # call kind -> the model key serving it (REQ-LLM-010)
         self.model = model
         self.complete = complete
         self.fallback = fallback
@@ -176,8 +196,11 @@ class PlanMind:
                 # tick or two (ADR-0018 §5). `pending` keeps step_failed for the next ask.
                 self._fall_back(view, villager.id, record, STALLED, flagged=False)
                 continue
-            if fired:
-                asks[villager.id] = fired
+            if not fired:
+                continue
+            if self._routine(view, villager, record, fired):
+                continue
+            asks[villager.id] = fired
         if asks:
             self._plan(view, asks)
 
@@ -307,7 +330,9 @@ class PlanMind:
     # -- Steps -------------------------------------------------------------------------
 
     def _note(self, kind: str, **data: Any) -> None:
-        self._events.append((kind, {"model": self.model, **data}))
+        call_kind = REFLECT_KIND if kind in REFLECTION_NOTES else KIND
+        model = self.roles.get(call_kind, self.model)
+        self._events.append((kind, {"model": model, **data}))
 
     def _start(self, tick: int, villager: Villager, record: Record) -> None:
         assert record.plan is not None
@@ -400,6 +425,43 @@ class PlanMind:
 
     # -- Planning ----------------------------------------------------------------------
 
+    def _routine(
+        self, view: View, villager: Villager, record: Record, fired: tuple[str, ...]
+    ) -> bool:
+        """Adopt a rule-made plan for an obvious decision; False sends the ask to the LLM.
+
+        `planned_tick` stays: the periodic re-plan counts from the last LLM plan. A routine
+        plan that ends at once leaves `pending` as `_run` set it; the chain of routine plans
+        is bounded by `routine_in_row` (`max_in_row`) and by the periodic re-plan.
+        """
+        if not view.config.routine.enabled:
+            return False
+        replan = ticks_for_hours(view.ctx.config.calendar.tick_minutes, self.config.replan_hours)
+        if record.last_llm_plan is not None and view.tick - record.planned_tick >= replan:
+            return False  # the periodic re-plan is due: the LLM decides, not a standing job
+        catalog = catalog_for(view, villager, self._started_today(view, record))
+        found = routine(
+            view, villager, fired, catalog, record.last_llm_plan, record.failure,
+            record.routine_in_row,
+        )  # fmt: skip
+        if found is None:
+            return False
+        plan = found.plan
+        self._note(
+            "plan_routine",
+            actor=villager.id,
+            triggers=list(fired),
+            rule=found.rule,
+            goal=plan.goal,
+            steps=[s.model_dump(mode="json") for s in plan.steps],
+        )
+        record.plan, record.index = plan, 0
+        record.pending, record.failure, record.decision = [], None, None
+        record.routine_in_row += 1
+        self._start(view.tick, villager, record)
+        self._run(view, villager, record)
+        return True
+
     def _situations(self, view: View, asks: Mapping[str, tuple[str, ...]]) -> dict[str, Situation]:
         """Each asking villager's situation and recall; one embed call covers every query
         and every memory still without a vector."""
@@ -451,6 +513,7 @@ class PlanMind:
                     seed_for(self.seed, vid, view.tick),
                     output=Plan,
                     template=self.template.version,
+                    schema=plan_schema(catalogs[vid], self.max_enum_values),
                 )
             )
         adopted: dict[str, tuple[Plan, int]] = {}
@@ -477,7 +540,7 @@ class PlanMind:
                     (
                         "plan_invalid",
                         {
-                            "model": self.model,
+                            "model": request.model,
                             "actor": vid,
                             "attempt": request.attempt,
                             "error": error,
@@ -506,6 +569,7 @@ class PlanMind:
                     template=self.template.version,
                 )
                 record.plan, record.index, record.planned_tick = plan, 0, view.tick
+                record.last_llm_plan, record.routine_in_row = plan, 0
                 record.pending, record.failure, record.decision = [], None, None
                 self._start(view.tick, villager, record)
                 self._run(view, villager, record)
@@ -547,10 +611,23 @@ def plan_minds(
     seed: int,
     social: Social,
     embed: Embed | None,
+    max_enum_values: int = LLMConfig.max_enum_values,
+    roles: Mapping[str, str] | None = None,
 ) -> dict[str, PlanMind]:
     """One plan mind per model key, sharing the gateway, the social state and the fallback."""
     template = load_template(config.plan_template)
     return {
-        key: PlanMind(key, complete, ScriptedMind(), config, seed, template, social, embed)
+        key: PlanMind(
+            key,
+            complete,
+            ScriptedMind(),
+            config,
+            seed,
+            template,
+            social,
+            embed,
+            max_enum_values,
+            roles,
+        )
         for key in sorted(models)
     }

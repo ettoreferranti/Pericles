@@ -5,9 +5,9 @@ from typing import Any
 
 import pytest
 
-from pericles.agents.config import AgentConfig
+from pericles.agents.config import AgentConfig, RoutineConfig
 from pericles.agents.controller import Controller
-from pericles.agents.dialogue import DIALOGUE_KIND, Dialogues
+from pericles.agents.dialogue import DIALOGUE_KIND, Dialogues, Turn, turn_schema
 from pericles.agents.executor import Outcome, Progress, advance
 from pericles.agents.plan import Plan, Step
 from pericles.agents.planmind import PlanMind, Record, plan_minds
@@ -217,7 +217,7 @@ def test_every_turn_and_the_outcome_are_logged_as_events(
         said("ada", 3, turn("I won't help you", "refuse_help")),
         said("bo", 4, LEAVE),
     ]
-    sim = Sim(registry, make_world, pair({"wood": 2}, {"berries": 6}), rules)
+    sim = Sim(registry, make_world, pair({"wood": 4}, {"berries": 12}), rules)
     sim.step()
     talk = [(k, d) for k, d in sim.notes if k in (*DIALOGUE_NOTES, "help_refused")]
     assert [k for k, _ in talk] == [
@@ -566,7 +566,9 @@ def test_the_agreed_trade_lands_whatever_the_partner_does_that_tick(
     for seed in range(8):
         villagers = pair({"wood": 2}, {"berries": 6})
         villagers[1].needs = {"hunger": 60.0}
-        sim = Sim(registry, make_world, villagers, rules, seed=seed)
+        sim = Sim(
+            registry, make_world, villagers, rules, seed=seed, routine=RoutineConfig(enabled=False)
+        )
         sim.step()
         assert [d["steps"][0]["action"] for d in sim.noted("plan_made") if d["actor"] == "bo"] == [
             own
@@ -643,3 +645,62 @@ def test_the_initiators_plan_goal_reaches_only_the_initiators_dialogue_prompt(
     for call in sim.dialogue_calls():
         shown = "swap wood for berries" in call.messages[1].content
         assert shown == (call.villager == "ada")
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_turn_schema_restricts_terms_items_and_about() -> None:
+    """AC3: a dialogue call's schema limits trade items to the item ids and about to the ids
+    the speaker may name; above the limit the original schema stays."""
+    original = Turn.model_json_schema()
+    schema = turn_schema(["berries", "wood"], ["ada", "smelting"], 64)
+    for side in ("give", "get"):
+        assert schema["$defs"]["Terms"]["properties"][side] == {
+            "type": "object",
+            "properties": {
+                "berries": {"type": "integer", "minimum": 1},
+                "wood": {"type": "integer", "minimum": 1},
+            },
+            "additionalProperties": False,
+        }
+    assert schema["properties"]["about"] == {
+        "anyOf": [{"enum": ["ada", "smelting"]}, {"type": "null"}]
+    }
+    assert Turn.model_json_schema() == original  # the model's own schema is untouched
+    big = turn_schema(["berries", "wood"], ["ada", "smelting"], 1)
+    assert big["$defs"]["Terms"] == original["$defs"]["Terms"]
+    assert big["properties"]["about"] == original["properties"]["about"]
+    none = turn_schema([], [], 64)
+    assert none["$defs"]["Terms"]["properties"]["give"]["properties"] == {}
+    assert none["properties"]["about"] == {"type": "null"}
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_dialogue_requests_carry_the_speakers_schema(
+    registry: Registry, make_world: MakeWorld, view_of: Callable[..., View]
+) -> None:
+    """AC3: about is the speaker's knowledge plus the living villagers outside the talk
+    (check_turn rejects both talkers), sorted; the items are every item in the registry; the
+    limit comes from the constructor."""
+    people = [*pair(), Villager("cy", "Cy", Coord(4, 2), model="m")]
+    people[0].knowledge.add("smelting")
+    state = make_world(ROWS, people)
+    state.village_knowledge.add("fire")
+    seen: list[Request] = []
+
+    def complete(requests: Sequence[Request]) -> list[Result]:
+        seen.extend(requests)
+        return [Result(r, "", None, None, None, 0, 0, 0.0, False) for r in requests]
+
+    dialogues = Dialogues(complete, AgentConfig(max_retries=0), 7, Social(), None)
+    dialogues.run(view_of(state), [("ada", "bo", "")])
+    schema = seen[0].schema
+    assert schema is not None
+    assert schema["properties"]["about"]["anyOf"][0]["enum"] == ["cy", "fire", "smelting"]
+    give = schema["$defs"]["Terms"]["properties"]["give"]["properties"]
+    assert sorted(give) == sorted(registry.items)
+    seen.clear()
+    Dialogues(complete, AgentConfig(max_retries=0), 7, Social(), None, 2).run(
+        view_of(state), [("ada", "bo", "")]
+    )
+    assert seen[0].schema is not None
+    assert seen[0].schema["properties"]["about"] == Turn.model_json_schema()["properties"]["about"]

@@ -101,6 +101,9 @@ def advance(view: View, villager: Villager, step: Step, progress: Progress) -> O
     return HANDLERS[step.action](view, villager, step, progress)
 
 
+FULL_CARRY = "no room to carry more"  # a gather step failed for a full load (REQ-AGT-012)
+
+
 def _gather(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
     item = str(step.target)
     if step.qty is not None and villager.inventory.count(item) - p.base >= step.qty:
@@ -112,7 +115,7 @@ def _gather(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
     if not ranked:
         return fail(f"no way to gather {item} now")
     if not any(rules.fits_output(view, villager, a) for a in ranked):
-        return DONE if step.qty is None else fail(f"no room to carry more {item}")
+        return DONE if step.qty is None else fail(f"{FULL_CARRY} {item}")
     decision = rules.first_reachable(view, villager, ranked)
     return act(decision) if decision is not None else fail(f"no {item} source within reach")
 
@@ -129,6 +132,13 @@ def _fetch(view: View, villager: Villager, foods: Sequence[str]) -> Decision | N
                 return Decision(move, target=building.id)
             return Decision(Take(villager.id, building.id, food, qty), target=building.id)
     return None
+
+
+def food_at_hand(view: View, villager: Villager) -> bool:
+    """Whether an untargeted `eat` step could act now: food carried or in a store `_fetch` uses."""
+    if any(villager.inventory.count(food) for food in view.foods):
+        return True
+    return _fetch(view, villager, view.foods) is not None
 
 
 def _eat(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:

@@ -10,6 +10,7 @@ Must · M3 · Implemented
 - AC1: A trade is an atomic exchange of two item bundles between two villagers who both accepted the same terms.
 - AC2: The trade fails, with nothing transferred, if either party lacks the goods at execution time.
 - AC3: Every executed trade emits an event with the implied exchange rates.
+- AC4: In dialogue, an offer is an invalid turn if its speaker does not hold the goods they give or if an item is on both sides, and an accept is an invalid turn if its speaker does not hold the goods the open offer asks of them. Each party is checked only against their own inventory. A promise gives later, so it is not checked.
 
 ### REQ-ECO-003: Coins and Mint
 Must · M3 · Implemented

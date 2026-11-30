@@ -73,6 +73,20 @@ def test_llm_calls_per_adult_per_day_excludes_embeddings_and_counts_retries() ->
     assert rows_of(rows, "llm_calls_per_adult") == {0: 2.0, 1: 0.25, 2: 0.0}
 
 
+@pytest.mark.req("REQ-LLM-010")
+def test_metrics_report_calls_per_kind() -> None:
+    """AC2: llm_calls.<kind> rows give each day's calls of that kind, 0 on days without;
+    embeddings are not a kind."""
+    base = [Row(0, "adults", 2.0), Row(1, "adults", 4.0)]
+    calls = [call(0), call(1), call(2, "reflection"), call(3, "embed"), call(11, "dialogue")]
+    rows = llm_usage(base, calls, PER_DAY)
+    assert rows_of(rows, "llm_calls.plan") == {0: 2.0, 1: 0.0}
+    assert rows_of(rows, "llm_calls.reflection") == {0: 1.0, 1: 0.0}
+    assert rows_of(rows, "llm_calls.dialogue") == {0: 0.0, 1: 1.0}
+    assert not rows_of(rows, "llm_calls.embed")
+    assert rows_of(rows, "llm_calls") == {0: 3.0, 1: 1.0}
+
+
 def test_cached_calls_count_so_replays_report_the_same() -> None:
     """AC1: a replayed call is logged with cached=True and counts like a live one."""
     base = [Row(0, "adults", 2.0)]
@@ -149,4 +163,4 @@ def test_run_summary_ends_with_the_budget_line(
     assert main(["run", str(path), "--out", str(tmp_path / "out"), "--days", "2"]) == 0
     last = capsys.readouterr().out.strip().splitlines()[-1]
     assert last.startswith("LLM calls per adult per day: ")
-    assert last.endswith("(budget 20)") or last.endswith("over budget")
+    assert last.endswith("(budget 30)") or last.endswith("over budget")

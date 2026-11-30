@@ -1,0 +1,47 @@
+# Second live-check model (ADR-0021 §4): the LLM village with mistral-small3.2:24b.
+# An LLM village: six adults planned by a local Ollama model, two scripted (ADR-0018).
+# Needs `ollama serve`, `ollama pull mistral-small3.2:24b` and `ollama pull nomic-embed-text`.
+# Replay a recorded run with llm: {cache: replay, cache_from: ../runs/<name>}
+# (paths resolve against this file).
+seed: 1
+packs: [base]
+map:
+  width: 64
+  height: 64
+  bands:
+    - {terrain: water, share: 0.12}
+    - {terrain: fertile_soil, share: 0.18}
+    - {terrain: grass, share: 0.35}
+    - {terrain: forest, share: 0.25}
+    - {terrain: rock, share: 0.10}
+  veins:
+    - {terrain: iron_vein, share: 0.02, host: rock}
+    - {terrain: gold_vein, share: 0.005, host: rock}
+  start_terrain: grass
+  start_radius: 6
+population:
+  - {id: ada, name: Ada, sex: female, age_days: 210, model: mistral, knowledge: [mint_coins], skills: {foraging: 20.0}, inventory: {berries: 4}}
+  - {id: bram, name: Bram, sex: male, age_days: 260, model: mistral, skills: {woodcutting: 25.0}, inventory: {berries: 4}}
+  - {id: cora, name: Cora, sex: female, age_days: 180, model: mistral, skills: {masonry: 20.0}, inventory: {berries: 4}}
+  - {id: dov, name: Dov, sex: male, age_days: 300, model: mistral, skills: {woodcutting: 15.0, masonry: 10.0}, inventory: {berries: 4}}
+  - {id: elin, name: Elin, sex: female, age_days: 150, model: mistral, skills: {fishing: 20.0}, inventory: {berries: 4}}
+  - {id: fenn, name: Fenn, sex: male, age_days: 140, model: mistral, skills: {hunting: 20.0}, inventory: {berries: 4}}
+  - {id: greta, name: Greta, sex: female, age_days: 380, traits: [fearful], skills: {foraging: 30.0}, inventory: {berries: 4}}
+  - {id: hugo, name: Hugo, sex: male, age_days: 220, traits: [], skills: {masonry: 25.0}, inventory: {berries: 4}}
+# Minting is not in the common manual: only Ada knows it (she must teach it), and a Mint stands
+# at the start.
+knowledge:
+  restricted: [mint_coins]
+buildings:
+  - {kind: mint, ownership: communal}
+agents:
+  drawn_traits: 2
+llm:
+  backends:
+    local: {kind: ollama}
+  models:
+    mistral: {backend: local, name: "mistral-small3.2:24b"}
+  embedder: {backend: local, name: nomic-embed-text}
+run:
+  days: 3
+  snapshot_every_days: 1

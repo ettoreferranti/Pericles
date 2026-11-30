@@ -7,7 +7,8 @@ machine that turns agreed proposals into outcomes; only `apply_turn` creates out
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import copy
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, cast
 
@@ -15,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pericles.agents.config import AgentConfig, ticks_for_hours
 from pericles.agents.memories import Embed, recall
+from pericles.agents.plan import nullable_enum
 from pericles.agents.planmind import SEED_SPACE, Complete, seed_for
 from pericles.agents.prompt import (
     ALWAYS,
@@ -49,6 +51,7 @@ from pericles.core.intents import (
     TradeOutcome,
 )
 from pericles.core.state import Villager
+from pericles.llm.config import LLMConfig
 from pericles.llm.types import Message, Request, Result
 
 Intent = Literal[
@@ -102,6 +105,23 @@ class Turn(BaseModel):
     about: str | None = None
 
 
+def turn_schema(items: Sequence[str], about: Sequence[str], limit: int) -> dict[str, Any]:
+    """`Turn`'s JSON schema with the trade items and `about` limited to the given ids
+    (ADR-0021 §2); `check_turn` stays the authority on ownership and knowledge."""
+    schema = copy.deepcopy(Turn.model_json_schema())
+    terms = schema["$defs"]["Terms"]["properties"]
+    for side in ("give", "get"):
+        if len(items) <= limit:
+            terms[side] = {
+                "type": "object",
+                "properties": {item: {"type": "integer", "minimum": 1} for item in items},
+                "additionalProperties": False,
+            }
+    props = schema["properties"]
+    props["about"] = nullable_enum(sorted(about), limit, props["about"])
+    return schema
+
+
 @dataclass
 class Talk:
     """One dialogue: the turns taken, the proposal still open, and what was agreed."""
@@ -140,6 +160,9 @@ def _terms_problem(view: View, terms: Terms, intent: str) -> str | None:
                 return f"terms.{side}: unknown item '{item}'"
     if any(qty < 1 for qty in (*terms.give.values(), *terms.get.values())):
         return "terms: quantities must be at least 1"
+    both = sorted(terms.give.keys() & terms.get.keys())
+    if both:
+        return f"terms: {both[0]} is on both sides"
     if terms.partner and (terms.give or terms.get):
         return "terms: a partner offer cannot also trade or give"
     if intent == "promise" and not terms.give:
@@ -170,11 +193,28 @@ def _couple_problem(talk: Talk, speaker: str, view: View) -> str | None:
     return None
 
 
+def _lacking(view: View, vid: str, bundle: Mapping[str, int]) -> str | None:
+    """What `vid` lacks of `bundle` now, or None. Only the villager's own goods are checked,
+    so a turn never tells a speaker what the other party holds (ADR-0020 Amendment 3)."""
+    inventory = view.state.villagers[vid].inventory
+    for item in sorted(bundle):
+        held = inventory.count(item)
+        if held < bundle[item]:
+            return f"you have {held} {item}, not {bundle[item]}"
+    return None
+
+
 def check_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> str | None:
     """The first problem with `turn`, or None when the engine can apply it."""
     intent = turn.intent
-    if intent == "accept" and (talk.open is None or talk.open[0] == speaker):
-        return "accept: nothing to accept"
+    if intent == "accept":
+        if talk.open is None or talk.open[0] == speaker:
+            return "accept: nothing to accept"
+        proposal = talk.open[1]
+        if proposal.intent == "offer" and proposal.terms is not None:
+            lacking = _lacking(view, speaker, proposal.terms.get)
+            if lacking is not None:
+                return f"accept: {lacking}"
     terms = turn.terms
     if intent in NEEDS_TERMS and terms is None:
         return f"terms: {intent} needs terms"
@@ -184,6 +224,10 @@ def check_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> str | None:
         problem = _terms_problem(view, terms, intent)
         if problem is not None:
             return problem
+    if intent == "offer" and terms is not None:
+        lacking = _lacking(view, speaker, terms.give)
+        if lacking is not None:
+            return f"terms.give: {lacking}"
     if intent == "offer" and terms is not None and terms.partner:
         problem = _couple_problem(talk, speaker, view)
         if problem is not None:
@@ -376,9 +420,11 @@ class Dialogues:
         seed: int,
         social: Social,
         embed: Embed | None,
+        max_enum_values: int = LLMConfig.max_enum_values,
     ) -> None:
         self.complete = complete
         self.config = config
+        self.max_enum_values = max_enum_values
         self.seed = seed
         self.social = social
         self.embed = embed
@@ -449,7 +495,14 @@ class Dialogues:
             (seed_for(self.seed, vid, view.tick) + index) % SEED_SPACE,
             output=Turn,
             template=self.template.version,
+            schema=self._schema(view, speaker, talk),
         )
+
+    def _schema(self, view: View, speaker: Villager, talk: Talk) -> dict[str, Any]:
+        state = view.state
+        about = {*speaker.knowledge, *state.village_knowledge}
+        about |= {other for other in state.villagers if other not in (talk.initiator, talk.partner)}
+        return turn_schema(sorted(view.ctx.registry.items), sorted(about), self.max_enum_values)
 
     def _settle(self, view: View, run: _Run, result: Result) -> None:
         talk, request = run.talk, result.request

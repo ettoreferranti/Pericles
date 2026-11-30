@@ -229,3 +229,27 @@ def test_bad_dialogue_settings_fail(overrides: dict[str, object], message: str) 
     """REQ-SOC-001 AC1, REQ-SOC-011 AC1: nonsensical dialogue settings fail by name."""
     with pytest.raises(ValueError, match=message):
         dataclasses.replace(AgentConfig(), **overrides)  # type: ignore[arg-type]
+
+
+@pytest.mark.req("REQ-AGT-012")
+def test_routine_defaults_and_validation() -> None:
+    """AC1: routine defaults; its needs, repeatable actions and run length are checked."""
+    from pericles.agents.config import PLAN_ACTIONS, RoutineConfig
+    from pericles.agents.plan import ACTIONS
+
+    assert PLAN_ACTIONS == ACTIONS
+    r = AgentConfig().routine
+    assert r == RoutineConfig(True, ("eat", "sleep"), (), 4)  # standing job off (Amendment 2)
+    assert set(r.needs) <= set(RELIEFS)
+    assert set(r.repeatable) <= set(ACTIONS)
+
+    def bad(**changes: object) -> AgentConfig:
+        return AgentConfig(routine=dataclasses.replace(r, **changes))  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match=r"routine\.needs"):
+        bad(needs=("eat", "dance"))
+    with pytest.raises(ValueError, match=r"routine\.repeatable"):
+        bad(repeatable=("gather", "fly"))
+    with pytest.raises(ValueError, match=r"routine\.max_in_row must be at least 1"):
+        bad(max_in_row=0)
+    assert bad(needs=(), repeatable=()).routine.needs == ()

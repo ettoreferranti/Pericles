@@ -323,6 +323,56 @@ def test_villagers_with_a_model_plan_through_the_gateway(tmp_path: Path) -> None
     assert all(r.valid for r in rows)
 
 
+@pytest.mark.req("REQ-AGT-003")
+def test_launch_passes_the_enum_limit_to_the_plan_minds_and_dialogues(tmp_path: Path) -> None:
+    """AC3: llm.max_enum_values reaches every plan mind and the dialogue runner."""
+    path = experiment_file(tmp_path, GOOD, max_enum_values=7)
+    session = start(load_experiment(path), tmp_path / "out")
+    controller = session.controller
+    session.close()
+    assert controller.dialogues is not None and controller.dialogues.max_enum_values == 7
+    assert [m.max_enum_values for m in controller.minds.values()] == [7]  # type: ignore[attr-defined]
+
+
+@pytest.mark.req("REQ-LLM-010")
+def test_launch_passes_roles_to_the_gateway(tmp_path: Path) -> None:
+    """AC1: llm.roles reaches the gateway, so a plan call is served by the role's model."""
+    path = experiment_file(
+        tmp_path,
+        GOOD,
+        models={
+            "m": {"backend": "f", "name": "fake-m"},
+            "p": {"backend": "f", "name": "fake-p"},
+        },
+        roles={"plan": "p"},
+    )
+    session = start(load_experiment(path), tmp_path / "out")
+    assert session.gateway.roles == {"plan": "p"}
+    advance(session, days=1)
+    rows = calls_of(session.gateway)
+    session.close()
+    assert {r.model for r in rows if r.kind == "plan"} == {"p"}
+    assert {r.model for r in rows if r.kind == "reflection"} == {"m"}
+
+
+@pytest.mark.req("REQ-LLM-010")
+def test_meta_records_roles_only_when_set(tmp_path: Path) -> None:
+    """AC2: meta.json lists llm_roles when roles are set, and has no such key otherwise."""
+    models = {"m": {"backend": "f", "name": "fake-m"}, "p": {"backend": "f", "name": "fake-p"}}
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    roled = start(
+        load_experiment(experiment_file(tmp_path / "a", GOOD, models=models, roles={"plan": "p"})),
+        tmp_path / "a" / "out",
+    )
+    plain = start(load_experiment(experiment_file(tmp_path / "b", GOOD)), tmp_path / "b" / "out")
+    metas = [json.loads((s.run_dir.path / "meta.json").read_text()) for s in (roled, plain)]
+    roled.close()
+    plain.close()
+    assert metas[0]["llm_roles"] == {"plan": "p"}
+    assert "llm_roles" not in metas[1]
+
+
 @pytest.mark.req("REQ-AGT-010")
 def test_template_version_is_in_meta_json(tmp_path: Path) -> None:
     """AC2: the template version is recorded in meta.json and each LLM call."""
@@ -601,4 +651,43 @@ def test_resume_judges_open_promises_identically(tmp_path: Path) -> None:
     digest = again.run_dir.event_log.digest()
     again.close()
     assert [(e.kind, e.tick) for e in resumed] == [(e.kind, e.tick) for e in judged]
+    assert digest == expected
+
+
+@pytest.mark.req("REQ-AGT-012")
+@pytest.mark.req("REQ-NFR-001")
+def test_resume_mid_standing_job_replays_identically(tmp_path: Path) -> None:
+    """AGT-012 AC1 / NFR-001 AC1: a snapshot taken while a standing job runs carries the last
+    LLM plan and the routine count, and the resumed run equals an uninterrupted one."""
+    job = json.dumps(
+        {
+            "goal": "food",
+            "steps": [{"action": "gather", "target": "berries", "qty": 1}],
+            "reason": "stock up",
+        }
+    )
+    path = experiment_file(tmp_path, [{"kind": "plan", "replies": [job]}, *THOUGHTS], **EMBEDDER)
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data.setdefault("agents", {})["routine"] = {"repeatable": ["gather", "craft"]}
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    whole = start(load_experiment(path), tmp_path / "whole")
+    advance(whole, days=2)
+    expected = whole.run_dir.event_log.digest()
+    routines = [e for e in whole.run_dir.event_log.events() if e.kind == "plan_routine"]
+    whole.close()
+    assert "standing_job" in {e.data["rule"] for e in routines}
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["llm"].update({"cache": "replay", "cache_from": "whole"})
+    replay = tmp_path / "replay.yaml"
+    replay.write_text(yaml.safe_dump(data), encoding="utf-8")
+    first = start(load_experiment(replay), tmp_path / "b")
+    advance(first, days=1)
+    first.close()
+    again = reopen(tmp_path / "b")
+    records = cast(Any, again.controller).minds["m"].records
+    assert any(r.last_llm_plan is not None and r.routine_in_row > 0 for r in records.values())
+    advance(again, days=2)
+    digest = again.run_dir.event_log.digest()
+    again.close()
     assert digest == expected

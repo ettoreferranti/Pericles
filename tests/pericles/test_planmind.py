@@ -1,9 +1,10 @@
 import json
 from collections.abc import Callable, Sequence
+from typing import Any
 
 import pytest
 
-from pericles.agents.config import TRIGGERS, AgentConfig, ticks_for_hours
+from pericles.agents.config import TRIGGERS, AgentConfig, RoutineConfig, ticks_for_hours
 from pericles.agents.controller import Controller, Planner
 from pericles.agents.executor import Progress, begin
 from pericles.agents.plan import Plan, Step
@@ -27,6 +28,8 @@ from pericles.llm.types import ModelSpec, Request, Result, Sampling
 
 MakeWorld = Callable[..., WorldState]
 Notes = list[tuple[str, dict]]  # type: ignore[type-arg]
+OFF = RoutineConfig(enabled=False)
+STANDING = RoutineConfig(repeatable=("gather", "craft"))  # standing job on (off by default)
 ROWS = ["." * 16] * 16
 REST = json.dumps({"goal": "rest", "steps": [{"action": "rest", "qty": 1}], "reason": "tired"})
 BERRIES = json.dumps(
@@ -51,6 +54,13 @@ SNAP = json.dumps(
             {"action": "rest", "qty": 5},
         ],
         "reason": "hungry",
+    }
+)
+JOB = json.dumps(
+    {
+        "goal": "food",
+        "steps": [{"action": "gather", "target": "berries", "qty": 1}],
+        "reason": "stock up",
     }
 )
 IRON = json.dumps(
@@ -151,7 +161,7 @@ def test_no_call_on_ticks_without_a_trigger(registry: Registry, make_world: Make
 def test_need_crossing_act_at_triggers_a_replan(registry: Registry, make_world: MakeWorld) -> None:
     """AC1/AC3: a need rising to act_at fires `need` once."""
     controller, engine, state, backend = setup(
-        registry, make_world, [REST], triggers=("idle", "need")
+        registry, make_world, [REST], triggers=("idle", "need"), routine=OFF
     )
     state, _ = step(controller, engine, state)
     state.villagers["ada"].needs["hunger"] = AgentConfig().act_at["eat"]  # exactly at act_at
@@ -240,7 +250,7 @@ def test_a_need_turning_urgent_interrupts_a_long_rest(
     villager rested through critical hunger and starved)."""
     ada = Villager("ada", "Ada", Coord(2, 2), model="m", needs={"hunger": 80.0})
     controller, engine, state, _backend = setup(
-        registry, make_world, [LONG_REST, REST], villagers=[ada]
+        registry, make_world, [LONG_REST, REST], villagers=[ada], routine=OFF
     )
     per_hour = 60 // default_config().calendar.tick_minutes
     made: list[tuple[int, list[str]]] = []
@@ -520,6 +530,65 @@ def test_invalid_output_is_retried_with_the_error(
     assert dict(notes)["plan_made"]["retries"] == 1
 
 
+def routed_setup(
+    registry: Registry, make_world: MakeWorld, replies: Sequence[str]
+) -> tuple[Controller, Engine, WorldState, FakeBackend]:
+    """`setup` with a second model `b` and `llm.roles: {plan: b, reflection: b}`."""
+    roles = {"plan": "b", "reflection": "b"}
+    backend = FakeBackend([FakeRule(tuple(replies), kind="plan")])
+    gateway = Gateway(
+        {
+            "m": ModelSpec("f", "fake-model", Sampling(0.7, 0.9, 256)),
+            "b": ModelSpec("f", "fake-b", Sampling(0.7, 0.9, 256)),
+        },
+        {"f": backend},
+        ResponseCache(None, "off"),
+        FailurePolicy("wait", 0.0, 2.0, 0.0, 2),
+        roles=roles,
+        sleep=lambda s: None,
+    )
+    agents = AgentConfig()
+    engine = Engine(registry, default_config())
+    minds = plan_minds(["m"], gateway.complete_all, agents, 7, Social(), None, roles=roles)
+    controller = scripted_controller(engine.context, agents, minds)
+    state = make_world(
+        ROWS,
+        [Villager("ada", "Ada", Coord(2, 2), model="m")],
+        nodes=[Node("n0", "berry_bush", Coord(4, 2), 50)],
+    )
+    return controller, engine, state, backend
+
+
+@pytest.mark.req("REQ-LLM-010")
+def test_plan_events_and_a_retry_record_the_role_routed_model(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: under `roles: {plan: b}` the retry is served by b, and plan_invalid and plan_made
+    name b, the model that served the call, not the villager's own."""
+    controller, engine, state, backend = routed_setup(registry, make_world, ["not json", GATHER])
+    state, notes = step(controller, engine, state)
+    assert [c.model for c in backend.calls] == ["fake-b", "fake-b"]
+    assert dict(notes)["plan_invalid"]["model"] == "b"
+    assert dict(notes)["plan_made"]["model"] == "b"
+
+
+@pytest.mark.req("REQ-LLM-010")
+def test_reflection_notes_record_the_reflection_role_model(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: a reflection note names the reflection role's model."""
+    controller, _engine, _state, _backend = routed_setup(registry, make_world, [GATHER])
+    mind = mind_of(controller)
+    mind._note("reflected", actor="ada")
+    mind._note("mind_fallback", actor="ada")
+    assert [d["model"] for _, d in mind._events] == ["b", "b"]
+    mind.roles = {"reflection": "r"}
+    mind._events.clear()
+    mind._note("reflection_invalid", actor="ada")
+    mind._note("plan_made", actor="ada")
+    assert [d["model"] for _, d in mind._events] == ["r", "m"]
+
+
 @pytest.mark.req("REQ-AGT-005")
 def test_invalid_action_target_counts_as_invalid(registry: Registry, make_world: MakeWorld) -> None:
     """AC1: a target outside the catalog is invalid output, retried with the error."""
@@ -665,6 +734,8 @@ def test_record_round_trips_through_its_dict() -> None:
         above=["eat"],
         fallback_until=9,
         rejected="intent_rejected: busy",
+        last_llm_plan=Plan(goal="wood", steps=(Step(action="gather", target="wood"),), reason="r"),
+        routine_in_row=2,
     )
     assert json.loads(json.dumps(record.to_dict())) == record.to_dict()  # JSON-shaped
     assert Record.from_dict(record.to_dict()) == record
@@ -699,7 +770,7 @@ def test_events_carry_their_full_payloads(registry: Registry, make_world: MakeWo
     """ADR-0018 §6: plan_made and plan_step name the actor, step, target, goal and reason."""
     ada = Villager("ada", "Ada", Coord(2, 2), model="m", needs={"hunger": 60.0})
     controller, engine, state, _backend = setup(
-        registry, make_world, [BERRIES], villagers=[ada], triggers=("idle",)
+        registry, make_world, [BERRIES], villagers=[ada], triggers=("idle",), routine=OFF
     )
     notes: Notes = []
     for _ in range(120):
@@ -1083,3 +1154,172 @@ def test_a_name_in_the_wrong_case_is_adopted_without_a_plan_invalid_event(
         ("gather", "berries"),
         ("talk", "v2"),
     ]
+
+
+def hungry_ada(state: WorldState) -> None:
+    state.villagers["ada"].needs["hunger"] = AgentConfig().act_at["eat"] + 1
+
+
+@pytest.mark.req("REQ-AGT-012")
+def test_routine_answers_without_an_llm_call(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: a hungry idle villager with food gets a rule-made eat plan and no request."""
+    ada = Villager("ada", "Ada", Coord(2, 2), model="m", inventory=Inventory({"berries": 2}))
+    controller, engine, state, backend = setup(registry, make_world, [REST], villagers=[ada])
+    hungry_ada(state)
+    state, notes = step(controller, engine, state)
+    assert backend.calls == [] and "plan_made" not in kinds(notes)
+    routine = dict(notes)["plan_routine"]
+    assert routine["actor"] == "ada" and routine["rule"] == "need"
+    assert routine["goal"] == "relieve eat" and routine["steps"][0]["action"] == "eat"
+    assert "idle" in routine["triggers"] and routine["model"] == "m"
+    record = mind_of(controller).records["ada"]
+    assert record.routine_in_row == 1 and record.last_llm_plan is None
+    assert record.planned_tick == 0 and record.plan is not None
+
+
+@pytest.mark.req("REQ-AGT-012")
+def test_standing_job_then_periodic_asks_llm(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1/AC2: after an LLM gather plan completes the next plan is routine; once replan_hours
+    have passed since the LLM plan (not since the routine one), the LLM is asked (periodic)."""
+    controller, engine, state, backend = setup(
+        registry,
+        make_world,
+        [JOB, JOB],
+        triggers=("idle", "step_completed", "periodic"),
+        replan_hours=6.0,
+        routine=STANDING,
+    )
+    for _ in range(40):
+        state, notes = step(controller, engine, state)
+        if "plan_routine" in kinds(notes):
+            break
+    assert dict(notes)["plan_routine"]["rule"] == "standing_job"
+    assert dict(notes)["plan_routine"]["goal"] == "food"
+    record = mind_of(controller).records["ada"]
+    assert len(backend.calls) == 1 and record.planned_tick == 0 and record.plan is not None
+    assert record.last_llm_plan is not None and record.routine_in_row == 1
+    replan = ticks_for_hours(default_config().calendar.tick_minutes, 6.0)
+    state.tick = replan  # 6 hours since the LLM plan; the routine plan is younger
+    state.villagers["ada"].path, state.villagers["ada"].activity = [], None
+    controller.memory["ada"].idle_until = 0
+    state, notes = step(controller, engine, state)
+    assert dict(notes)["plan_made"]["triggers"] == ["periodic"] and len(backend.calls) == 2
+    assert record.routine_in_row == 0
+
+
+@pytest.mark.req("REQ-AGT-012")
+def test_idle_past_replan_hours_asks_the_llm_not_a_standing_job(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: an idle villager whose LLM plan is replan_hours old is asked, with no plan_routine."""
+    controller, engine, state, backend = setup(
+        registry,
+        make_world,
+        [JOB, JOB],
+        triggers=("idle", "step_completed", "periodic"),
+        routine=STANDING,
+    )
+    for _ in range(40):
+        state, notes = step(controller, engine, state)
+        if "plan_routine" in kinds(notes):
+            break
+    assert len(backend.calls) == 1
+    record = mind_of(controller).records["ada"]
+    record.plan, record.pending = None, []  # the routine plan ended; idle fires next
+    state.tick = ticks_for_hours(default_config().calendar.tick_minutes, 6.0)
+    state.villagers["ada"].path, state.villagers["ada"].activity = [], None
+    controller.memory["ada"].idle_until = 0
+    state, notes = step(controller, engine, state)
+    assert "plan_routine" not in kinds(notes) and len(backend.calls) == 2
+    assert dict(notes)["plan_made"]["triggers"] == ["idle"]
+
+
+@pytest.mark.req("REQ-AGT-012")
+def test_max_in_row_forces_an_llm_plan(registry: Registry, make_world: MakeWorld) -> None:
+    """AC2: with max_in_row=2 and no periodic re-plan, two routine plans are followed by an
+    LLM plan."""
+    controller, engine, state, backend = setup(
+        registry,
+        make_world,
+        [JOB, JOB],
+        triggers=("idle", "step_completed"),
+        replan_hours=1000.0,
+        routine=RoutineConfig(repeatable=("gather", "craft"), max_in_row=2),
+    )
+    seen: list[str] = []
+    for _ in range(200):
+        state, notes = step(controller, engine, state)
+        seen += [k for k in kinds(notes) if k in ("plan_made", "plan_routine")]
+        if seen.count("plan_made") == 2:
+            break
+    assert seen == ["plan_made", "plan_routine", "plan_routine", "plan_made"]
+    assert len(backend.calls) == 2
+    assert mind_of(controller).records["ada"].routine_in_row == 0
+
+
+@pytest.mark.req("REQ-AGT-012")
+def test_routine_off_matches_pre_routine_run(
+    registry: Registry, make_world: MakeWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC3: with routine disabled `routine()` is never consulted, and the requests and plan
+    events equal those of a run where the function is not even reachable."""
+
+    def run(patched: bool) -> tuple[list[tuple[int, str]], Notes]:
+        controller, engine, state, backend = setup(
+            registry,
+            make_world,
+            [GATHER, REST],
+            routine=OFF,
+            triggers=TRIGGERS,
+        )
+        hungry_ada(state)
+        plans: Notes = []
+        for _ in range(40):
+            state, notes = step(controller, engine, state)
+            plans += [(k, d) for k, d in notes if k.startswith("plan")]
+        return [(c.seed, c.villager) for c in backend.calls], plans
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise AssertionError("routine consulted while disabled")
+
+    with monkeypatch.context() as m:
+        m.setattr("pericles.agents.planmind.routine", boom)
+        guarded = run(True)
+    baseline = run(False)
+    assert guarded == baseline
+    assert guarded[0] and not any(k == "plan_routine" for k, _ in guarded[1])
+
+
+@pytest.mark.req("REQ-AGT-003")
+def test_plan_requests_carry_the_catalog_schema(registry: Registry, make_world: MakeWorld) -> None:
+    """AC3: the plan request's schema limits target and item to this villager's catalog."""
+    seen: list[Request] = []
+
+    def complete(requests: Sequence[Request]) -> list[Result]:
+        seen.extend(requests)
+        return [Result(r, REST, None, "stop", None, 0, 0, 0.0, False) for r in requests]
+
+    agents = AgentConfig(routine=OFF, max_retries=0)
+    engine = Engine(registry, default_config())
+    people = [
+        Villager("ada", "Ada", Coord(2, 2), model="m"),
+        Villager("bo", "Bo", Coord(3, 2), model="m"),
+    ]
+
+    def props_at(limit: int) -> dict[str, Any]:
+        seen.clear()
+        minds = plan_minds(["m"], complete, agents, 7, Social(), None, limit)
+        controller = scripted_controller(engine.context, agents, minds)
+        nodes = [Node("n0", "berry_bush", Coord(4, 2), 50)]
+        controller.intents(make_world(ROWS, people, nodes=nodes))
+        request = next(r for r in seen if r.villager == "ada")
+        assert request.schema is not None
+        props: dict[str, Any] = request.schema["$defs"]["Step"]["properties"]
+        return props
+
+    props = props_at(1000)
+    targets = props["target"]["anyOf"][0]["enum"]
+    assert "bo" in targets and "berries" in targets and targets == sorted(targets)
+    assert props["item"]["anyOf"][0]["enum"] == sorted(registry.items)
+    original = Plan.model_json_schema()["$defs"]["Step"]["properties"]
+    assert props_at(1)["item"] == original["item"]  # over the limit: the original schema

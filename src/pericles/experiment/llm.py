@@ -75,11 +75,14 @@ def _check_cache(path: Path) -> None:
 
 
 def run_meta(config: LLMConfig) -> dict[str, Any]:
-    return {
+    meta: dict[str, Any] = {
         "llm_mode": config.mode,
         "cache_mode": config.cache,
         "reproducible": config.mode != "live",
     }
+    if config.roles:
+        meta["llm_roles"] = dict(config.roles)
+    return meta
 
 
 def open_gateway(
@@ -97,4 +100,5 @@ def open_gateway(
         policy_of(config),
         CallLog(run_dir.path / CALLS_FILE),
         embedder=config.embedder,
+        roles=config.roles,
     )

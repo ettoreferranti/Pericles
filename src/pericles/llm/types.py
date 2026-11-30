@@ -80,6 +80,7 @@ class Request:
     output: type[BaseModel] | None = None
     attempt: int = 0
     template: str | None = None
+    schema: Mapping[str, Any] | None = None  # sent instead of the output model's own schema
 
 
 @dataclass(frozen=True)

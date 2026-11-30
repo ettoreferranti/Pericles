@@ -145,6 +145,11 @@ agents:
     item_deposited: 2
     work_done: 2
     delivered: 2
+  routine:                              # rule-made plans that skip the LLM (ADR-0021 §1)
+    enabled: true                       # false: every plan is asked of the LLM
+    needs: [eat, sleep]                 # needs the routine tier answers once past act_at
+    repeatable: []                      # plan actions a standing job may repeat; [] = off (ADR-0021 Amendment 2)
+    max_in_row: 4                       # routine plans in a row before an LLM ask is forced
 
 # LLM gateway (ADR-0017 §9). An experiment adds backends, models and assign.
 llm:
@@ -165,4 +170,6 @@ llm:
   models: {}
   assign: {}
   embedder: null              # {backend: <key of backends>, name: nomic-embed-text}; null: no relevance
-  budget_per_adult_day: 20.0  # LLM calls per adult per day the run is checked against
+  budget_per_adult_day: 30.0  # LLM calls per adult per day the run is checked against
+  roles: {}                   # call kind (plan, dialogue, reflection) -> model key; empty: villager's model
+  max_enum_values: 64         # above this many values a plan schema field is a plain string (ADR-0021 §2)
