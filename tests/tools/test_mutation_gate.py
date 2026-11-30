@@ -31,7 +31,12 @@ RESULTS = """
 
 def test_thresholds_match_the_requirement() -> None:
     """AC2: core ≥ 80%, agents and llm ≥ 70%."""
-    assert THRESHOLDS == {"pericles.core": 0.80, "pericles.agents": 0.70, "pericles.llm": 0.70}
+    assert THRESHOLDS == {
+        "pericles.core": 0.80,
+        "pericles.agents": 0.70,
+        "pericles.llm": 0.70,
+        "pericles.analysis": 0.70,
+    }
 
 
 def test_parse_results_and_package_of() -> None:

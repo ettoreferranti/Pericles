@@ -20,6 +20,10 @@ uv run pytest -m long                                      # baseline village te
 uv run pytest -m perf                                      # perf test (target machine)
 ```
 
+### Chronicle
+
+`uv run pericles chronicle runs/baseline` reads a finished (or interrupted) run and writes `chronicle.html` beside it, or to the file given with `--out`. The page is self-contained and opens offline: for each day it tells what happened as story lines, shows a map with every villager's trail, and summarises routines; dialogues show their full transcripts, and each villager has a page with needs, goals, opinions and memories. It only reads the run and works on any run, including those from earlier milestones. The same run always gives identical bytes.
+
 ### Language models
 
 Villagers with a `model:` are planned by that model (ADR-0018). When a trigger fires (idle, step done or failed, a need reaching its level, or every `replan_hours`), the villager asks for a short plan of village jobs, which plain code then carries out. Invalid plans are retried with the error, then the scripted mind takes over for `fallback_hours`. Plans, retries and fallbacks appear in `events.sqlite`. `experiments/llm-village.yaml` is a ready example: `uv run pericles run experiments/llm-village.yaml --out runs/llm`.

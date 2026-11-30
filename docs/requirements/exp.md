@@ -46,7 +46,7 @@ Should · M4 · Accepted
 - AC2: An interrupted sweep resumes and skips the completed cells.
 
 ### REQ-EXP-009: Run chronicle
-Should · M4 · Accepted
+Should · M4 · Implemented
 - AC1: `pericles chronicle <run>` writes one self-contained HTML file that opens offline; the same run gives identical bytes.
 - AC2: each day shows its story lines in time order, a map with every villager's trail for the day, and a routine summary per villager; routine event kinds never appear as story lines.
 - AC3: dialogues show the full transcript with intents, terms and outcome; failed trades and invalid turns are shown as such, never as things that happened.

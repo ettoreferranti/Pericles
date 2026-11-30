@@ -15,6 +15,7 @@ THRESHOLDS: dict[str, float] = {
     "pericles.core": 0.80,
     "pericles.agents": 0.70,
     "pericles.llm": 0.70,
+    "pericles.analysis": 0.70,
 }
 KILLED = frozenset({"killed", "timeout", "segfault"})
 SURVIVED = frozenset({"survived", "no tests", "suspicious"})
