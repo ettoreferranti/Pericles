@@ -117,6 +117,13 @@ class _Replay:
             if isinstance(child, str) and isinstance(mother, str) and mother in self.pos:
                 self._place(child, self.pos[mother])
 
+    def where(self, vid: str) -> Point | None:
+        """Current position; a villager who died today is still located at their death."""
+        if vid in self.pos:
+            return self.pos[vid]
+        route = self.routes.get(vid)
+        return route[-1] if route else None
+
     def _place(self, vid: str, point: Point) -> None:
         self.pos[vid] = point
         if self.recording:
@@ -133,7 +140,7 @@ def _flush(
     """Place a marker for each pending line earlier than tick `before` (all when None)."""
     while pending and (before is None or pending[0].tick < before):
         line = pending.popleft()
-        where = replay.pos.get(line.who[0]) if line.who else None
+        where = replay.where(line.who[0]) if line.who else None
         if where is not None:
             markers.append(Marker(where, line.tick, line.text))
 
