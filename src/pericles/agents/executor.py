@@ -134,6 +134,13 @@ def _fetch(view: View, villager: Villager, foods: Sequence[str]) -> Decision | N
     return None
 
 
+def food_at_hand(view: View, villager: Villager) -> bool:
+    """Whether an untargeted `eat` step could act now: food carried or in a store `_fetch` uses."""
+    if any(villager.inventory.count(food) for food in view.foods):
+        return True
+    return _fetch(view, villager, view.foods) is not None
+
+
 def _eat(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
     if p.issued:
         return DONE

@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from pericles.agents.config import PLAN_ACTIONS, RELIEFS
-from pericles.agents.executor import FULL_CARRY
+from pericles.agents.executor import EAT, FULL_CARRY, food_at_hand
 from pericles.agents.plan import Catalog, Plan, Step
 from pericles.agents.view import View
 from pericles.core.state import Villager
@@ -62,6 +62,8 @@ def _need_plan(view: View, villager: Villager, catalog: Catalog) -> Plan | None:
     need = max(due, key=lambda n: due[n])
     if need in catalog.unavailable:
         return None
+    if need == EAT and not food_at_hand(view, villager):
+        return None  # nothing to eat: the LLM decides where to find food
     return Plan(goal=f"relieve {need}", steps=(Step(action=need),), reason=REASON)
 
 

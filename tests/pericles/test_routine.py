@@ -8,14 +8,17 @@ from pericles.agents.executor import FULL_CARRY
 from pericles.agents.plan import Catalog, Plan, Step
 from pericles.agents.routine import Routine, routine
 from pericles.agents.view import NodeIndex, View
+from pericles.core.buildings import Building
 from pericles.core.content.registry import Registry
 from pericles.core.context import Context
 from pericles.core.geometry import Coord
+from pericles.core.inventory import Inventory
 from pericles.core.state import Villager, WorldState
 from pericles.experiment.defaults import default_config
 
 MakeWorld = Callable[..., WorldState]
 ROWS = ["." * 12] * 12
+FOOD = {"berries": 3}
 
 
 # The standing-job rule is off by default (ADR-0021 Amendment 2); its tests switch it on.
@@ -33,8 +36,16 @@ def setup(
     make_world: MakeWorld,
     needs: dict[str, float] | None = None,
     config: AgentConfig | None = None,
+    carried: dict[str, int] | None = None,
 ) -> tuple[View, Villager]:
-    villager = Villager("ada", "Ada", Coord(1, 1), sex="female", needs=needs or {})
+    villager = Villager(
+        "ada",
+        "Ada",
+        Coord(1, 1),
+        sex="female",
+        needs=needs or {},
+        inventory=Inventory(carried or {}),
+    )
     return view_of(registry, make_world(ROWS, [villager]), config), villager
 
 
@@ -62,7 +73,7 @@ def ask(
 def test_need_with_relief_gives_one_step_plan(registry: Registry, make_world: MakeWorld) -> None:
     """AC1: a need past act_at with an available relief gets a one-step plan; the larger excess
     wins."""
-    view, ada = setup(registry, make_world, {"hunger": 60.0})
+    view, ada = setup(registry, make_world, {"hunger": 60.0}, carried=FOOD)
     got = ask(view, ada, ("need",))
     assert got is not None and got.rule == "need"
     assert got.plan.steps == (Step(action="eat"),)
@@ -71,7 +82,7 @@ def test_need_with_relief_gives_one_step_plan(registry: Registry, make_world: Ma
     # idle with a need past act_at counts too
     assert ask(view, ada, ("idle",)) is not None
     # sleep has the larger excess (90 - 75 = 15 against 60 - 50 = 10)
-    view, ada = setup(registry, make_world, {"hunger": 60.0, "fatigue": 90.0})
+    view, ada = setup(registry, make_world, {"hunger": 60.0, "fatigue": 90.0}, carried=FOOD)
     got = ask(view, ada, ("need",))
     assert got is not None and got.plan.steps == (Step(action="sleep"),)
     # idle with no need past act_at is not a need decision
@@ -82,8 +93,29 @@ def test_need_with_relief_gives_one_step_plan(registry: Registry, make_world: Ma
 @pytest.mark.req("REQ-AGT-012")
 def test_need_relief_unavailable_goes_to_llm(registry: Registry, make_world: MakeWorld) -> None:
     """AC1: when the relief is not possible now the decision goes to the LLM."""
-    view, ada = setup(registry, make_world, {"hunger": 60.0})
+    view, ada = setup(registry, make_world, {"hunger": 60.0}, carried=FOOD)
     assert ask(view, ada, ("need",), catalog({"eat": "no"})) is None
+
+
+@pytest.mark.req("REQ-AGT-012")
+def test_eat_routine_needs_food_at_hand(
+    registry: Registry, make_world: MakeWorld, store: Callable[..., Building]
+) -> None:
+    """AC1: a routine eat plan is made only when food is carried or in a usable store; with
+    none the request goes to the LLM."""
+    hungry = {"hunger": 60.0}
+    view, ada = setup(registry, make_world, hungry)
+    assert ask(view, ada, ("need",)) is None
+    view, ada = setup(registry, make_world, hungry, carried=FOOD)
+    got = ask(view, ada, ("need",))
+    assert got is not None and got.plan.steps == (Step(action="eat"),)
+    villager = Villager("ada", "Ada", Coord(1, 1), sex="female", needs=hungry)
+    state = make_world(ROWS, [villager])
+    state.buildings["s1"] = store("s1", Coord(2, 2), {"berries": 10})
+    got = ask(view_of(registry, state), villager, ("need",))
+    assert got is not None and got.plan.steps == (Step(action="eat"),)
+    state.buildings["s1"] = store("s1", Coord(2, 2), {"wood": 10})
+    assert ask(view_of(registry, state), villager, ("need",)) is None
 
 
 @pytest.mark.req("REQ-AGT-012")
@@ -146,7 +178,7 @@ def test_social_and_periodic_go_to_the_llm(registry: Registry, make_world: MakeW
     for action in ("talk", "give", "court"):
         social = Plan(goal="g", steps=(Step(action=action, target="bob", item="wood"),), reason="r")
         assert ask(view, ada, ("idle",), last=social) is None
-    view, ada = setup(registry, make_world, {"hunger": 60.0})
+    view, ada = setup(registry, make_world, {"hunger": 60.0}, carried=FOOD)
     assert ask(view, ada, ("periodic",)) is None
     assert ask(view, ada, ("periodic", "need")) is None
     assert ask(view, ada, ("dialogue",)) is None
@@ -156,7 +188,7 @@ def test_social_and_periodic_go_to_the_llm(registry: Registry, make_world: MakeW
 @pytest.mark.req("REQ-AGT-012")
 def test_max_in_row_forces_an_llm_ask(registry: Registry, make_world: MakeWorld) -> None:
     """AC1: after max_in_row routine plans the next decision goes to the LLM."""
-    view, ada = setup(registry, make_world, {"hunger": 60.0})
+    view, ada = setup(registry, make_world, {"hunger": 60.0}, carried=FOOD)
     limit = view.config.routine.max_in_row
     assert ask(view, ada, ("need",), in_row=limit - 1) is not None
     assert ask(view, ada, ("need",), in_row=limit) is None
@@ -178,6 +210,6 @@ def test_the_standing_job_is_off_by_default(registry: Registry, make_world: Make
     the LLM, while a pressing need is still answered by rule."""
     view, ada = setup(registry, make_world)
     assert ask(view, ada, ("idle",), last=gather_wood()) is None
-    view, ada = setup(registry, make_world, {"hunger": 60.0})
+    view, ada = setup(registry, make_world, {"hunger": 60.0}, carried=FOOD)
     got = ask(view, ada, ("need",))
     assert got is not None and got.rule == "need"
