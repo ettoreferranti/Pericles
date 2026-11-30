@@ -1,4 +1,4 @@
-"""`pericles run` and `pericles resume` (REQ-EXP-003; ADR-0016)."""
+"""`pericles run`, `pericles resume` and `pericles chronicle` (REQ-EXP-003, REQ-EXP-009)."""
 
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "chronicle":
         try:
             print(write_chronicle(args.run_dir, args.out))
-        except ChronicleError as error:
+        except (ChronicleError, OSError) as error:  # OSError: e.g. --out in a missing directory
             print(f"pericles: {error}", file=sys.stderr)
             return EXIT_ERROR
         return 0

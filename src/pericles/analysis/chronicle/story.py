@@ -41,7 +41,11 @@ NOTE_KINDS = frozenset({"dialogue_declined", "help_refused", "reported", "accuse
 FAMILY_KINDS = frozenset(
     {"couple_formed", "conceived", "born", "died", "pregnancy_lost", "came_of_age"}
 )
-BUILDING_KINDS = frozenset({"site_placed", "building_completed"})
+SITE_KIND = "site_placed"
+BUILDING_KINDS = frozenset({SITE_KIND, "building_completed"})
+BUILDING = "building"  # a building whose kind is not recorded
+VILLAGE = "The village"  # who finishes a building (completions name no builder)
+PLURAL_SUFFIX = "s"  # "14 palisades"
 LEARNING_KINDS = frozenset({"lesson_started", "taught", "lesson_void", "technology_learned"})
 PROMISE_KINDS = frozenset({"promise_made", "promise_kept", "promise_broken", "promise_void"})
 MIND_KINDS = frozenset({"reflected"})
@@ -611,14 +615,6 @@ def _single(
     if kind == "came_of_age":
         vid = _text(data, "villager")
         return "family", _who(vid), f"{n(vid)} came of age.", ()
-    if kind == "site_placed":
-        actor, what = _text(data, "actor"), _text(data, "kind") or "building"
-        return "building", _who(actor), f"{n(actor)} started building a {what}.", ()
-    if kind == "building_completed":
-        what = _text(data, "kind") or "building"
-        used = _bundle(data.get("destroyed"))
-        details = (f"Used: {_items(used)}",) if used else ()
-        return "building", (), f"The village finished a {what}.", details
     if kind == "lesson_started":
         who = _who(_text(data, "teacher"), _text(data, "learner"))
         return "learning", who, f"{_lesson_started(ctx, data)}.", ()
@@ -696,6 +692,58 @@ def _reflection_lines(ctx: _Ctx, ordered: Sequence[Event]) -> list[tuple[int, St
         line = StoryLine(ctx.calendar.day(tick), tick, "mind", actors, text, tuple(details))
         out.append((group[0][0], line))
     return out
+
+
+# -- buildings ---------------------------------------------------------------------------------
+
+
+def _building_what(event: Event) -> str:
+    return _text(event.data, "kind") or BUILDING
+
+
+def _building_lines(ctx: _Ctx, ordered: Sequence[Event]) -> list[tuple[int, StoryLine]]:
+    """Building starts per (day, builder, kind) and completions per (day, kind), one line each.
+
+    Palisades go up one segment at a time, so a busy day would otherwise repeat the same
+    sentence dozens of times. A single building keeps its own sentence; a group is told with its
+    count, and every start or completion stays in the details with its time and building id.
+    """
+    groups: dict[tuple[str, int, str, str], list[tuple[int, Event]]] = {}
+    for pos, event in enumerate(ordered):
+        if event.kind not in BUILDING_KINDS:
+            continue
+        actor = _text(event.data, "actor") if event.kind == SITE_KIND else ""
+        key = (event.kind, ctx.calendar.day(event.tick), actor, _building_what(event))
+        groups.setdefault(key, []).append((pos, event))
+    out: list[tuple[int, StoryLine]] = []
+    for (kind, day, actor, what), group in groups.items():
+        first_pos, first = group[0]
+        many = f"{len(group)} {what}{PLURAL_SUFFIX}"
+        if kind == SITE_KIND:
+            who = _who(actor)
+            subject, verb = ctx.name(actor), "started"
+            one = f"{subject} started building a {what}."
+        else:
+            who = ()
+            subject, verb = VILLAGE, "finished"
+            one = f"{VILLAGE} finished a {what}."
+        if len(group) == 1:
+            used = _bundle(first.data.get("destroyed"))
+            details: tuple[str, ...] = (f"Used: {_items(used)}",) if used else ()
+            text = one
+        else:
+            text = f"{subject} {verb} {many}."
+            details = tuple(_building_detail(ctx, verb, event) for _, event in group)
+        out.append((first_pos, StoryLine(day, first.tick, "building", who, text, details)))
+    return out
+
+
+def _building_detail(ctx: _Ctx, verb: str, event: Event) -> str:
+    ident = _text(event.data, "building")
+    detail = f"{ctx.calendar.clock(event.tick)} {verb} {_building_what(event)}"
+    detail += f" {ident}" if ident else ""
+    used = _bundle(event.data.get("destroyed"))
+    return f"{detail}, used {_items(used)}" if used else detail
 
 
 # -- gifts outside dialogues -------------------------------------------------------------------
@@ -805,7 +853,7 @@ def _trouble_lines(
             continue
         actor, kind, error = found
         if not actor:
-            continue  # nobody to tell it about: it falls to the routine count instead
+            continue  # nobody to tell it about; `_Routine.add` drops actorless events too
         used.add(pos)
         key = (ctx.calendar.day(event.tick), actor)
         days.setdefault(key, {}).setdefault(kind, Counter())[error] += 1
@@ -912,10 +960,11 @@ def narrate(events: Sequence[Event], calendar: Calendar, name_of: NameOf) -> lis
     trouble, failures = _trouble_lines(ctx, ordered, used)
     lines += trouble
     lines += _reflection_lines(ctx, ordered)
+    lines += _building_lines(ctx, ordered)
     promises = {_text(e.data, "id"): e.data for e in ordered if e.kind == "promise_made"}
     routine = _Routine(ctx)
     for pos, event in enumerate(ordered):
-        if pos in used or pos in failures:
+        if pos in used or pos in failures or event.kind in BUILDING_KINDS:
             continue
         told = _note_line(ctx, event) if event.kind in NOTE_KINDS else _single(ctx, event, promises)
         if told is not None:

@@ -75,3 +75,23 @@ def test_chronicle_of_a_minimal_old_run(tmp_path: Path) -> None:
     del snap["agents"]
     page = write_chronicle(make_run(tmp_path, events, {0: snap}), tmp_path / "o.html")
     assert "windmill" in page.read_text(encoding="utf-8")
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_chronicle_file_is_utf8(tmp_path: Path) -> None:
+    """AC1: the page is written as UTF-8 whatever the platform's default encoding."""
+    people = [{"id": "zoe", "name": "Zoë Ørsted", "pos": [0, 0]}]
+    run = make_run(tmp_path, [], {0: villager_snapshot(0, people)}, config=CONFIG)
+    page = write_chronicle(run).read_bytes()
+    assert "Zoë Ørsted".encode() in page
+    page.decode("utf-8")  # the whole file, not only the name
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_cli_write_error_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """AC5: a file system error writing the page is reported as 'pericles: ...' with exit 2."""
+    run = a_run(tmp_path)
+    out = tmp_path / "missing" / "page.html"
+    assert main(["chronicle", str(run), "--out", str(out)]) == EXIT_ERROR
+    err = capsys.readouterr().err
+    assert err.startswith("pericles: ") and str(out) in err

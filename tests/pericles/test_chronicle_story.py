@@ -863,3 +863,86 @@ def test_promise_void_names_the_parties_of_the_promise() -> None:
     void = all_lines(log.days())[1]
     assert void.who == ("ada", "bram")
     assert void.text == "Ada's promise to Bram no longer holds: Bram died."
+
+
+def site(log: Log, tick: int, actor: str, building: str, what: str) -> None:
+    log.add(
+        tick,
+        "site_placed",
+        actor=actor,
+        building=building,
+        kind=what,
+        origin=[1, 1],
+        ownership={"kind": "communal", "owners": []},
+    )
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_same_kind_buildings_on_a_day_fold_into_one_line_each() -> None:
+    """AC2: a villager's many same-kind starts, and the village's many same-kind completions,
+    on one day are one line each with the count; every event stays in the details with its time.
+    """
+    log = Log()
+    for i in range(14):
+        site(log, 10 + i, "fenn", f"b{i + 1}", "palisade")
+    for i in range(13):
+        log.add(
+            30 + i,
+            "building_completed",
+            building=f"b{i + 1}",
+            kind="palisade",
+            destroyed={"wood": 2},
+        )
+    site(log, 50, "ada", "b99", "house")
+    lines = of_kind(log.days(), "building")
+    assert [(x.tick, x.who, x.text) for x in lines] == [
+        (10, ("fenn",), "Fenn started 14 palisades."),
+        (30, (), "The village finished 13 palisades."),
+        (50, ("ada",), "Ada started building a house."),
+    ]
+    started, finished, _ = lines
+    assert len(started.details) == 14
+    assert started.details[0] == f"{CAL.clock(10)} started palisade b1"
+    assert started.details[-1] == f"{CAL.clock(23)} started palisade b14"
+    assert len(finished.details) == 13
+    assert finished.details[0] == f"{CAL.clock(30)} finished palisade b1, used 2 wood"
+    assert all(x.tags == ("building",) for x in lines)
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_building_folding_keeps_kinds_days_and_builders_apart() -> None:
+    """AC2: buildings of another kind, another day or another builder are separate lines."""
+    log = Log()
+    site(log, 1, "fenn", "b1", "palisade")
+    site(log, 2, "fenn", "b2", "palisade")
+    site(log, 3, "fenn", "b3", "house")
+    site(log, 4, "ada", "b4", "palisade")
+    site(log, CAL.ticks_per_day + 1, "fenn", "b5", "palisade")
+    log.add(5, "building_completed", building="b1", kind="palisade", destroyed={"wood": 2})
+    log.add(6, "building_completed", building="b3", kind="house", destroyed={})
+    log.add(
+        CAL.ticks_per_day + 2, "building_completed", building="b2", kind="palisade", destroyed={}
+    )
+    lines = of_kind(log.days(), "building")
+    assert [(x.day, x.text) for x in lines] == [
+        (0, "Fenn started 2 palisades."),
+        (0, "Fenn started building a house."),
+        (0, "Ada started building a palisade."),
+        (0, "The village finished a palisade."),
+        (0, "The village finished a house."),
+        (1, "Fenn started building a palisade."),
+        (1, "The village finished a palisade."),
+    ]
+    assert lines[3].details == ("Used: 2 wood",)
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_failures_without_an_actor_are_neither_told_nor_counted() -> None:
+    """AC2: a failure naming no villager has nobody to tell it about: no line, no routine."""
+    log = Log()
+    log.add(1, "plan_invalid", error="bad json")
+    log.add(2, "plan_step", status="failed", action="go_home", reason="no home")
+    log.add(3, "moved", actor="ada", to=[1, 1])
+    (day,) = log.days()
+    assert day.lines == ()
+    assert day.routine == {"ada": "Ada walked 1 steps."}

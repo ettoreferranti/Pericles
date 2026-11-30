@@ -422,3 +422,20 @@ def test_trust_rises_use_the_good_colour_token() -> None:
     """REQ-EXP-009 AC4: rising trust uses a themed colour token, defined for light and dark."""
     assert CSS.count("--good:") == 2
     assert ".up{color:var(--good)}" in CSS
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_villager_header_shows_the_life_stage() -> None:
+    """REQ-EXP-009 AC4: the villager header lists the life stage beside the sex."""
+    nodes = parse(render(chronicle(simple_days(1), (page("ada", "Ada", stage="child"),))))
+    (facts,) = with_class(nodes, "facts")
+    assert "female · child" in facts.text()
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_long_unbroken_text_wraps_inside_its_column() -> None:
+    """REQ-EXP-009 AC2: a long token in a line, details, transcript, routine or villager page
+    wraps instead of overflowing the story column."""
+    rule = next(r for r in CSS.split("}") if "overflow-wrap:anywhere" in r)
+    for selector in (".line", ".details", ".transcript", ".routine", ".villager"):
+        assert selector in [s.strip() for s in rule.split("{")[0].split(",")], selector

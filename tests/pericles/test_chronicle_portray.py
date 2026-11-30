@@ -135,3 +135,15 @@ def test_page_without_social_data(tmp_path: Path) -> None:
     assert ada.goals == () and ada.opinions == () and ada.memories == ()
     assert ada.name == "ada" and ada.traits == () and ada.model is None
     assert portray(record(tmp_path / "x", [], {}), []) == []
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_life_stage_from_the_latest_snapshot(tmp_path: Path) -> None:
+    """REQ-EXP-009 AC4: the header's life stage is the latest snapshot's adult flag in words."""
+    day0 = villager_snapshot(0, [person("ada", adult=False), person("bram", adult=True),
+                                 person("cora")])  # fmt: skip
+    day1 = villager_snapshot(TPD, [person("ada", adult=True), person("bram", adult=False)])
+    pages = portray(record(tmp_path, [], {0: day0, TPD: day1}), [])
+    assert page_of(pages, "ada").stage == "adult"
+    assert page_of(pages, "bram").stage == "child"
+    assert page_of(pages, "cora").stage is None  # not recorded: no stage is guessed

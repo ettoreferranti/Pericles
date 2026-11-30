@@ -22,7 +22,7 @@ uv run pytest -m perf                                      # perf test (target m
 
 ### Chronicle
 
-`uv run pericles chronicle runs/baseline` reads a finished (or interrupted) run and writes `chronicle.html` beside it, or to the file given with `--out`. The page is self-contained and opens offline: for each day it tells what happened as story lines, shows a map with every villager's trail, and summarises routines; dialogues show their full transcripts, and each villager has a page with needs, goals, opinions and memories. It only reads the run and works on any run, including those from earlier milestones. The same run always gives identical bytes.
+`uv run pericles chronicle runs/baseline` reads a finished (or interrupted) run and writes `chronicle.html` into the run directory, or to the file given with `--out`. The page is self-contained and opens offline: for each day it tells what happened as story lines, shows a map with every villager's trail, and summarises routines; dialogues show their full transcripts, and each villager has a page with needs, goals, opinions and memories. It only reads the run and works on any run, including those from earlier milestones. The same run always gives identical bytes.
 
 ### Language models
 

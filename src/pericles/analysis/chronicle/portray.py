@@ -17,6 +17,8 @@ from pericles.analysis.chronicle.story import Day, StoryLine
 
 DIED_KIND = "died"
 UNKNOWN_CAUSE = "unknown cause"
+ADULT_FLAG = "adult"  # snapshot villager field; the engine records no elder stage
+ADULT_STAGE, CHILD_STAGE = "adult", "child"
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,7 @@ class VillagerPage:
     opinions: tuple[tuple[int, tuple[Opinion, ...]], ...]
     memories: tuple[Memory, ...]  # last snapshot, newest first
     lines: tuple[StoryLine, ...]
+    stage: str | None = None  # life stage from the latest snapshot; None when not recorded
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -90,6 +93,12 @@ def _memories(raw: Any) -> tuple[Memory, ...]:
                        _text(_mapping(memory).get("source")))
             )  # fmt: skip
     return tuple(sorted(found, key=lambda m: -m.tick))  # stable: ties keep recorded order
+
+
+def _stage(flag: Any) -> str | None:
+    if isinstance(flag, bool):
+        return ADULT_STAGE if flag else CHILD_STAGE
+    return None
 
 
 def _death_day(record: RunRecord, tick: int) -> int:
@@ -160,6 +169,7 @@ def portray(record: RunRecord, days: Sequence[Day]) -> list[VillagerPage]:
                 id=vid,
                 name=_text(facts.get("name")) or record.name_of(vid),
                 sex=_text(facts.get("sex")) or None,
+                stage=_stage(facts.get(ADULT_FLAG)),
                 traits=tuple(t for t in _list(facts.get("traits")) if isinstance(t, str)),
                 model=record.models.get(alias, alias) if isinstance(alias, str) else None,
                 partner=partner if isinstance(partner, str) else None,

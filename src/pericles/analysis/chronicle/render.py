@@ -162,6 +162,7 @@ margin-top:14px}
 .villager ol{padding-left:18px;font-size:15px}
 .villager li time{font-family:var(--sans);font-size:12px;color:var(--muted);margin-right:8px}
 .small{font-family:var(--sans);font-size:12px;color:var(--muted)}
+.line,.details,.transcript,.routine,.villager{overflow-wrap:anywhere}
 footer{max-width:1120px;margin:40px auto;padding:0 20px;color:var(--muted);
 font:13px var(--sans)}
 """
@@ -529,7 +530,7 @@ def _collapsible(title: str, items: Sequence[str]) -> str:
 
 def _villager(page: VillagerPage, record: RunRecord, colour: str) -> str:
     facts = [page.id]
-    facts += [x for x in (page.sex,) if x]
+    facts += [x for x in (page.sex, page.stage) if x]
     if page.traits:
         facts.append(", ".join(page.traits))
     if page.model:
