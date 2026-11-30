@@ -46,6 +46,6 @@ Must · M2 · Implemented
 - AC2: In live mode, the affected villagers use fallback behaviour, and the event is flagged.
 
 ### REQ-LLM-010: Model roles
-Should · M3 · Accepted
+Should · M3 · Implemented
 - AC1: `llm.roles` maps a call kind (plan, dialogue, reflection) to a model key, overriding the villager's assigned model for that kind. Without an entry, the assigned model is used.
 - AC2: The call log records the role-chosen model, and the metrics report LLM calls per role.

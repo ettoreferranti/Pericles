@@ -14,7 +14,7 @@ Must · M2 · Implemented
 - AC4: Prompts are deterministic for a given state (same state → same prompt bytes).
 
 ### REQ-AGT-003: Plan output
-Must · M2 · Accepted
+Must · M2 · Implemented
 - AC1: A plan is `{goal, steps:[{action, target, qty}], reason}`, validated against its schema.
 - AC2: Every step's action exists in the valid-action catalog given in the prompt. Otherwise the output is invalid.
 - AC3: The output schema sent with each plan or dialogue call lists the values valid for that villager now (actions, targets, items, partners) as enums, up to `llm.max_enum_values` per field.
@@ -64,7 +64,7 @@ Must · M3 · Accepted
 - AC2: These sections follow REQ-AGT-002 AC2–AC4: limited to what the villager perceives or knows, inside the token budget in a documented trimming order, and deterministic.
 
 ### REQ-AGT-012: Routine decisions
-Must · M3 · Accepted
-- AC1: When `agents.routine.enabled` is true, an adult's plan request is answered by a rule-made plan, without an LLM call, when it is a pressing need with its relief at hand, a standing job, or a step that failed for a mechanical reason. A standing job is bounded by the periodic re-plan (`replan_hours`) and by `routine.max_in_row` routine plans in a row, not by a separate `repeat_hours`. Routine decisions are rule-made plans, not scripted-mind decisions. Each such decision emits `plan_routine`.
+Must · M3 · Implemented
+- AC1: When `agents.routine.enabled` is true, an adult's plan request is answered by a rule-made plan, without an LLM call, when it is a pressing need with its relief at hand, a standing job, or a step that failed for a mechanical reason. A standing job is bounded by the periodic re-plan (`replan_hours`) and by `routine.max_in_row` routine plans in a row, not by a separate `repeat_hours`. A standing job repeats only actions listed in `routine.repeatable`, which is empty by default, so by default no standing job is made. Routine decisions are rule-made plans, not scripted-mind decisions. Each such decision emits `plan_routine`.
 - AC2: A decision involving another villager (talk, give, court), and every `periodic` or `dialogue` trigger, always goes to the LLM.
 - AC3: With `agents.routine.enabled` false, the villager's decisions and LLM calls equal those of a run without the routine tier.
