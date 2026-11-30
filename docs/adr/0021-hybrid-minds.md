@@ -79,7 +79,7 @@ The §2 bullets above overstate the schemas. What the code sends:
 - Fewer LLM calls on the decisions that need none. Social and work choices stay with the LLM.
 - Per-call enums make most invalid plans impossible for any model, so retries fall. *Not borne out by the M3b-0 live checks: `plan_invalid` rose from 107 to 131 on llama and from 97 to 117 on mistral (confounded by the other changes on the branch). The union target enum does not stop a valid target being used with the wrong action.*
 - Villagers on routine look more scripted. `replan_hours` and `routine.max_in_row` bound a standing job (Amendment 1), and `routine.enabled: false` keeps the pure-LLM case available for research.
-- The golden replay (NFR-001) is re-pinned once, because routine decisions replace some scripted LLM replies.
+- The golden replay (NFR-001) is re-pinned for this ADR: once when routine decisions replaced some scripted LLM replies, and once more in the final review, when the eat routine began to require food at hand (31 routine plans became 15).
 - Live checks take longer: the 24B model is about 3× slower per plan call.
 - Live check (M3b-0, 3 days, 8 villagers at day 3, final defaults: routine on with needs and full carry, standing job off, per-call enums, no roles, budget 30):
   - llama3.1:8b (`runs/m3b0-llama-2`): 22.9 calls per adult per day (M3a baseline `m3a-cmp-llama` 22.8). Calls: 381 plan, 151 dialogue, 18 reflection. 250 plans made and 29 routine (27 need, 2 full carry); 131 `plan_invalid`, 15 `dialogue_turn_invalid`. 24 dialogues (baseline 26), 4 offers, 0 trades (baseline 0), 0 promises and lessons, 27 gifts, 4 couples, 0 deaths.
