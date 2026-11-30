@@ -181,8 +181,10 @@ def test_dialogue_with_a_failed_trade() -> None:
     assert len(talks) == 1
     line = talks[0]
     assert line.who == ("cora", "elin")
-    for word in ("Cora", "Elin", "fish", "failed", "10 berries", "2 wood"):
-        assert word in line.text
+    assert (
+        "Cora agreed to trade 10 berries and 2 wood for Elin's 2 fish, but the trade failed: "
+        "Elin did not have enough fish" in line.text
+    )
     assert "traded" not in line.text
     assert any("Elin" in d and "not have" in d and "fish" in d for d in line.details)
     assert len(line.transcript) == 3
@@ -288,7 +290,7 @@ def test_executed_trade_states_both_bundles() -> None:
     )
     ended(log, 30, "30-ada", 2, "leave", ["trade"])
     line = of_kind(log.days(), "talk")[0]
-    assert "10 berries" in line.text and "2 fish" in line.text
+    assert "Ada traded 10 berries for Dov's 2 fish" in line.text
     assert "traded" in line.text
     assert "failed" not in line.text
 
@@ -333,7 +335,9 @@ def test_other_dialogue_outcomes_fold_into_the_talk_line() -> None:
     lines = all_lines(log.days())
     assert len(lines) == 1
     text = lines[0].text
-    assert "3 wood" in text and "promised" in text and "fishing" in text
+    assert "Ada gave Bram 3 wood" in text
+    assert "Bram promised Ada 1 fish" in text
+    assert "Ada began teaching Bram fishing" in text
     assert "gold" in text and "failed" in text
 
 
@@ -348,7 +352,8 @@ def test_declined_dialogue_reads_as_declined() -> None:
     ended(log, 50, "50-ada", 2, "declined", [])
     lines = all_lines(log.days())
     assert len(lines) == 1
-    assert "declined" in lines[0].text and "Bram" in lines[0].text
+    assert lines[0].text.startswith("Bram declined to talk with Ada")
+    assert any("Bram declined: Not now." in d for d in lines[0].details)
 
 
 @pytest.mark.req("REQ-EXP-009")
@@ -531,16 +536,12 @@ def test_reflection_is_a_mind_line() -> None:
 
 
 @pytest.mark.req("REQ-EXP-009")
-def test_first_plan_of_the_day_is_a_mind_line() -> None:
-    """AC2: only a villager's first plan of each day is told, with its goal and reason."""
+def test_plans_are_not_story_lines() -> None:
+    """AC2: plans are not told on their own; their goals live in talk and gift details."""
     log = Log()
     plan(log, 0, "ada", "gather berries", "I am hungry", [])
-    plan(log, 30, "ada", "build a hut", "I need shelter", [])
     plan(log, 150, "ada", "find fish", "variety", [])
-    minds = of_kind(log.days(), "mind")
-    assert [m.tick for m in minds] == [0, 150]
-    assert "gather berries" in minds[0].text
-    assert any("I am hungry" in d for d in minds[0].details)
+    assert all_lines(log.days()) == []
 
 
 @pytest.mark.req("REQ-EXP-009")
@@ -593,7 +594,9 @@ def test_missing_fields_never_raise() -> None:
     assert len(days) == 1
 
 
+@pytest.mark.req("REQ-EXP-009")
 def test_empty_run_has_no_days() -> None:
+    """AC5: an empty run narrates to no days, without error."""
     assert narrate([], CAL, name_of) == []
 
 
@@ -680,3 +683,183 @@ def test_sentences_have_no_doubled_punctuation_or_bad_plurals() -> None:
     texts = [line.text for line in all_lines(log.days())]
     assert all(".." not in t and ".;" not in t for t in texts)
     assert any("1 fallback to the scripted mind" in t for t in texts)
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_trade_follows_the_event_when_the_partner_made_the_offer() -> None:
+    """AC3: when the partner offers and the initiator accepts, the line follows the engine event."""
+    log = Log()
+    dialogue(log, 30, "30-ada", "ada", "dov")
+    turn(log, 30, "30-ada", 1, "ada", "ask")
+    offer = {"give": {"fish": 2}, "get": {"berries": 10}}  # Dov's view: he gives fish
+    turn(log, 30, "30-ada", 2, "dov", "offer", terms=offer)
+    turn(log, 30, "30-ada", 3, "ada", "accept")
+    # The engine re-orients the agreement so `a` (the initiator) gives `a_gives`.
+    log.add(
+        30,
+        "trade_executed",
+        dialogue="30-ada",
+        a="ada",
+        b="dov",
+        a_gives={"berries": 10},
+        b_gives={"fish": 2},
+        rates={},
+    )
+    ended(log, 30, "30-ada", 3, "leave", ["trade"])
+    line = all_lines(log.days())[0]
+    assert "Ada traded 10 berries for Dov's 2 fish" in line.text
+    assert line.transcript[1].terms == offer
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_simultaneous_reflections_are_one_mind_line() -> None:
+    """AC2: reflections made at the same tick are one line naming who reflected."""
+    log = Log()
+    for vid, goal in (("ada", "find a partner"), ("bram", "build a hut"), ("cora", "fish")):
+        log.add(140, "reflected", actor=vid, goals=[goal], memories=1, opinion_updates=0)
+    minds = of_kind(log.days(), "mind")
+    assert len(minds) == 1
+    line = minds[0]
+    assert line.who == ("ada", "bram", "cora")
+    assert "Ada, Bram and Cora" in line.text
+    assert "Ada wants: find a partner" in line.details
+    assert "Cora wants: fish" in line.details
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_tags_name_every_kind_a_line_matches() -> None:
+    """AC2: a talk line carries its outcome kinds as tags; a death from needs is also trouble."""
+    log = Log()
+    dialogue(log, 10, "10-ada", "ada", "bram")
+    log.add(
+        10,
+        "trade_failed",
+        dialogue="10-ada",
+        a="ada",
+        b="bram",
+        gives={"wood": 1},
+        gets={"fish": 1},
+        reason="missing:bram:fish",
+    )
+    log.add(10, "gift", dialogue="10-ada", giver="bram", receiver="ada", items={"wood": 1})
+    log.add(
+        10,
+        "promise_made",
+        id="p1",
+        promisor="ada",
+        promisee="bram",
+        give={"fish": 1},
+        due_tick=100,
+        dialogue="10-ada",
+    )
+    log.add(
+        10,
+        "lesson_started",
+        teacher="ada",
+        learner="bram",
+        knowledge="fishing",
+        done_tick=20,
+        dialogue="10-ada",
+    )
+    ended(log, 10, "10-ada", 2, "leave", ["trade", "gift", "promise", "teach", "couple"])
+    dialogue(log, 11, "11-cora", "cora", "dov")
+    ended(log, 11, "11-cora", 4, "max_turns", [])
+    log.add(12, "died", villager="dov", cause="starvation", age_days=3)
+    log.add(13, "died", villager="elin", cause="old_age", age_days=70)
+    lines = all_lines(log.days())
+    by_tick = {line.tick: line for line in lines}
+    assert by_tick[10].kind == "talk"
+    assert by_tick[10].tags == ("talk", "trade", "gift", "family", "learning", "promise")
+    assert by_tick[11].tags == ("talk",)
+    assert by_tick[12].tags == ("family", "trouble")
+    assert by_tick[13].tags == ("family",)
+    assert all(line.kind in line.tags for line in lines)
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_notes_fold_into_their_dialogue_by_id_or_pair() -> None:
+    """AC3: a note with the dialogue's id, or the same tick and pair, folds into its line."""
+    log = Log()
+    dialogue(log, 20, "20-ada", "ada", "bram")
+    turn(log, 20, "20-ada", 1, "ada", "accuse", about="cora")
+    log.add(
+        20,
+        "reported",
+        actor="ada",
+        listener="bram",
+        about="cora",
+        say="Cora stole.",
+        accusation=True,
+    )
+    log.add(25, "help_refused", actor="bram", target="ada", reason="busy", dialogue="20-ada")
+    ended(log, 20, "20-ada", 1, "leave", [])
+    lines = all_lines(log.days())
+    assert len(lines) == 1
+    assert "Ada accused Cora" in lines[0].text
+    assert any("Bram refused to help Ada: busy" in d for d in lines[0].details)
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_unmatched_notes_are_their_own_talk_lines() -> None:
+    """AC3: a note with no dialogue to join is told on its own, never dropped."""
+    log = Log()
+    log.add(5, "dialogue_declined", actor="bram", target="ada", reason="Not now.")
+    log.add(6, "help_refused", actor="cora", target="dov", reason="busy")
+    log.add(
+        7,
+        "reported",
+        actor="elin",
+        listener="fenn",
+        about="ada",
+        say="Ada is kind.",
+        accusation=False,
+    )
+    log.add(8, "accused", actor="fenn", listener="elin", about="dov", say="Dov lies.")
+    lines = all_lines(log.days())
+    assert [line.kind for line in lines] == ["talk"] * 4
+    assert lines[0].text.startswith("Bram declined to talk with Ada")
+    assert lines[0].who == ("bram", "ada")
+    assert lines[1].text.startswith("Cora refused to help Dov")
+    assert "Elin told Fenn about Ada" in lines[2].text
+    assert "Fenn accused Dov" in lines[3].text
+    assert any("Dov lies." in d for d in lines[3].details)
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_error_endings_are_not_called_leaving() -> None:
+    """AC3: a dialogue stopped by invalid output says so, not that a speaker left."""
+    log = Log()
+    dialogue(log, 60, "60-bram", "bram", "ada")
+    turn(log, 60, "60-bram", 1, "bram", "ask")
+    log.add(
+        60,
+        "dialogue_ended",
+        dialogue="60-bram",
+        turns=1,
+        reason="leave",
+        error="invalid output after 3 attempts: bad",
+        outcomes=[],
+    )
+    line = all_lines(log.days())[0]
+    assert not any("a speaker left" in d for d in line.details)
+    assert any("stopped by invalid output after 1 turn" in d for d in line.details)
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_promise_void_names_the_parties_of_the_promise() -> None:
+    """AC2: a void promise names its parties from the promise it voids."""
+    log = Log()
+    log.add(
+        8,
+        "promise_made",
+        id="p8-ada-0",
+        promisor="ada",
+        promisee="bram",
+        give={"fish": 2},
+        due_tick=100,
+        dialogue=None,
+    )
+    log.add(9, "promise_void", id="p8-ada-0", reason="died:bram")
+    void = all_lines(log.days())[1]
+    assert void.who == ("ada", "bram")
+    assert void.text == "Ada's promise to Bram no longer holds: Bram died."

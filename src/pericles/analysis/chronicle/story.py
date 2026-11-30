@@ -36,16 +36,30 @@ FOLDED_KINDS = frozenset(
     }
 )
 # Dialogue notes without a dialogue id: matched to a dialogue of the same tick and pair.
-NOTE_KINDS = frozenset({"dialogue_declined", "help_refused", "reported"})
+# Dialogue notes: folded by dialogue id, else by same tick and pair, else told on their own.
+NOTE_KINDS = frozenset({"dialogue_declined", "help_refused", "reported", "accused"})
 FAMILY_KINDS = frozenset(
     {"couple_formed", "conceived", "born", "died", "pregnancy_lost", "came_of_age"}
 )
 BUILDING_KINDS = frozenset({"site_placed", "building_completed"})
 LEARNING_KINDS = frozenset({"lesson_started", "taught", "lesson_void", "technology_learned"})
 PROMISE_KINDS = frozenset({"promise_made", "promise_kept", "promise_broken", "promise_void"})
-MIND_KINDS = frozenset({"reflected", "plan_made"})
+MIND_KINDS = frozenset({"reflected"})
 TRADE_KINDS = frozenset({"trade_executed", "trade_failed"})
 CRITICAL_KIND = "need_critical"
+NATURAL_DEATH_CAUSES = frozenset({"old_age"})  # any other death is also tagged trouble
+# Folded outcome kind -> the tag it adds to its talk line.
+OUTCOME_TAGS: Mapping[str, str] = {
+    "trade_executed": "trade",
+    "trade_failed": "trade",
+    "gift": "gift",
+    "gift_failed": "gift",
+    "promise_made": "promise",
+    "promise_rejected": "promise",
+    "lesson_started": "learning",
+    "lesson_rejected": "learning",
+    "couple_failed": "family",
+}
 
 # Failures counted into one "rough day" line per villager per day.
 TROUBLE_KINDS = frozenset(
@@ -94,6 +108,7 @@ ROUTINE_KINDS = frozenset(
         "delivered",
         STEP_KIND,
         "plan_routine",
+        "plan_made",  # its goal and reason appear in talk and gift details
         "moved_in",
         "couple_proposed",
         "couple_proposal_expired",
@@ -142,6 +157,9 @@ ENDINGS: Mapping[str, str] = {
     "max_turns": "turn limit",
     "declined": "declined",
 }
+ERROR_ENDING = "stopped by invalid output"
+BACKEND_ENDING = "stopped by a backend error"
+BACKEND_PREFIX = "backend:"
 DECLINED = "declined"
 TALK_STEP = "talk"
 GIVE_STEP = "give"
@@ -169,6 +187,12 @@ class StoryLine:
     text: str  # plain text, not escaped
     details: tuple[str, ...]
     transcript: tuple[Turn, ...] = ()
+    tags: tuple[str, ...] = ()  # every kind the line matches; always includes `kind`
+
+    def __post_init__(self) -> None:
+        tags = {*self.tags, self.kind}
+        ordered = tuple(k for k in KINDS if k in tags) + tuple(sorted(tags - set(KINDS)))
+        object.__setattr__(self, "tags", ordered)
 
 
 @dataclass(frozen=True)
@@ -359,8 +383,9 @@ def _dialogue_groups(ordered: Sequence[Event]) -> tuple[dict[str, _Talk], set[in
         elif event.kind in NOTE_KINDS:
             other = _text(event.data, "target") or _text(event.data, "listener")
             key = (event.tick, frozenset((_text(event.data, "actor"), other)))
-            if key in pairs:
-                talks[pairs[key]].events.append((pos, event))
+            found = ident if ident in talks else pairs.get(key)
+            if found is not None:
+                talks[found].events.append((pos, event))
                 used.add(pos)
     for talk in talks.values():
         talk.events.sort(key=lambda item: item[0])
@@ -419,7 +444,30 @@ def _outcome(ctx: _Ctx, event: Event) -> tuple[str | None, str | None]:
         return None, f"{actor} refused to help {target}: {_text(data, 'reason')}"
     about = ctx.name(_text(data, "about"))
     detail = f"{actor} spoke about {about}: {_text(data, 'say')}"
-    return (f"{actor} accused {about}" if data.get("accusation") is True else None), detail
+    return (f"{actor} accused {about}" if _accusation(event) else None), detail
+
+
+def _accusation(event: Event) -> bool:
+    return event.kind == "accused" or event.data.get("accusation") is True
+
+
+def _note_line(ctx: _Ctx, event: Event) -> tuple[str, tuple[str, ...], str, tuple[str, ...]]:
+    """A dialogue note with no dialogue to join, told on its own talk line."""
+    data, n = event.data, ctx.name
+    actor = _text(data, "actor")
+    if event.kind in ("dialogue_declined", "help_refused"):
+        target = _text(data, "target")
+        verb = "declined to talk with" if event.kind == "dialogue_declined" else "refused to help"
+        reason = _text(data, "reason")
+        details = (f"{n(actor)} said: {reason}",) if reason else ()
+        return "talk", _who(actor, target), f"{n(actor)} {verb} {n(target)}.", details
+    listener, about = _text(data, "listener"), _text(data, "about")
+    if _accusation(event):
+        text = f"{n(actor)} accused {n(about)} to {n(listener)}."
+    else:
+        text = f"{n(actor)} told {n(listener)} about {n(about)}."
+    say = _text(data, "say")
+    return "talk", _who(actor, listener, about), text, (f"{n(actor)} said: {say}",) if say else ()
 
 
 def _talk_line(ctx: _Ctx, talk: _Talk, plans: _Plans) -> tuple[int, StoryLine]:
@@ -432,6 +480,7 @@ def _talk_line(ctx: _Ctx, talk: _Talk, plans: _Plans) -> tuple[int, StoryLine]:
     transcript: list[Turn] = []
     phrases: list[str] = []
     details: list[str] = []
+    tags = {OUTCOME_TAGS[e.kind] for _, e in talk.events if e.kind in OUTCOME_TAGS}
     for _, event in talk.events:
         data = event.data
         if event.kind == "dialogue_turn":
@@ -474,6 +523,8 @@ def _talk_line(ctx: _Ctx, talk: _Talk, plans: _Plans) -> tuple[int, StoryLine]:
         and not any(e.kind == "couple_failed" for _, e in talk.events)
     ):
         phrases.append("they agreed to become a couple")
+    if isinstance(outcomes, list) and COUPLE_OUTCOME in outcomes:
+        tags.add(OUTCOME_TAGS["couple_failed"])
     me, them = ctx.name(initiator), ctx.name(partner)
     if phrases:
         text = f"{me} talked with {them}: {'; '.join(phrases)}."
@@ -485,11 +536,14 @@ def _talk_line(ctx: _Ctx, talk: _Talk, plans: _Plans) -> tuple[int, StoryLine]:
         text = f"{me} and {them} talked ({turns} turn{'' if turns == 1 else 's'}, no agreement)."
     why = _talk_reason(ctx, plans, initiator, partner, pos)
     head = [why] if why else []
-    if ended is not None:
-        head.append(f"Ended: {ENDINGS.get(reason, reason or 'unknown')} after {turns} turns")
     error = end.get("error")
+    after = f"after {turns} turn{'' if turns == 1 else 's'}"
     if error:
-        head.append(f"Stopped by invalid output: {error}")
+        backend = str(error).startswith(BACKEND_PREFIX)
+        head.append(f"Ended: {BACKEND_ENDING if backend else ERROR_ENDING} {after}")
+        head.append(f"Error: {error}")
+    elif ended is not None:
+        head.append(f"Ended: {ENDINGS.get(reason, reason or 'unknown')} {after}")
     line = StoryLine(
         day=ctx.calendar.day(anchor.tick),
         tick=anchor.tick,
@@ -498,6 +552,7 @@ def _talk_line(ctx: _Ctx, talk: _Talk, plans: _Plans) -> tuple[int, StoryLine]:
         text=text,
         details=(*head, *details),
         transcript=tuple(transcript),
+        tags=tuple(tags),
     )
     return pos, line
 
@@ -601,53 +656,45 @@ def _single(
         why = ctx.reason(_text(data, "reason"))
         text = f"{n(promisor)}'s promise to {n(promisee)} no longer holds: {why}."
         return "promise", who, text, ()
-    if kind == "reflected":
-        actor = _text(data, "actor")
-        goals = data.get("goals")
-        wants = [_clause(str(g)) for g in goals] if isinstance(goals, list) else []
-        text = f"{n(actor)} reflected" + (f" and now wants: {'; '.join(wants)}." if wants else ".")
-        details = tuple(
-            f"{label}: {value}"
-            for label, value in (
-                ("New memories", _int(data, "memories")),
-                ("Opinion changes", _int(data, "opinion_updates")),
-            )
-            if value is not None
-        )
-        return "mind", _who(actor), text, details
     if kind == CRITICAL_KIND:
         actor, need = _text(data, "actor"), _text(data, "need") or "a need"
         return "trouble", _who(actor), f"{n(actor)}'s {need} became critical.", ()
     return None
 
 
-def _step(ctx: _Ctx, step: Any) -> str:
-    if not isinstance(step, Mapping):
-        return "?"
-    action, item, target = _text(step, "action"), _text(step, "item"), _text(step, "target")
-    qty = _int(step, "qty")
-    words = [action or "?", *([str(qty)] if qty is not None else []), *([item] if item else [])]
-    return " ".join(words) + (f" ({ctx.name(target)})" if target else "")
-
-
-def _first_plans(ctx: _Ctx, ordered: Sequence[Event]) -> list[tuple[int, StoryLine]]:
-    """A mind line for each villager's first LLM plan of each day."""
-    seen: set[tuple[int, str]] = set()
-    out: list[tuple[int, StoryLine]] = []
+def _reflection_lines(ctx: _Ctx, ordered: Sequence[Event]) -> list[tuple[int, StoryLine]]:
+    """Reflections made at the same tick as one mind line, each villager's goals as details."""
+    groups: dict[int, list[tuple[int, Event]]] = {}
     for pos, event in enumerate(ordered):
-        actor = _text(event.data, "actor")
-        day = ctx.calendar.day(event.tick)
-        if event.kind != "plan_made" or not actor or (day, actor) in seen:
-            continue
-        seen.add((day, actor))
-        data = event.data
-        steps = data.get("steps")
-        details = [f"Reason: {_text(data, 'reason') or 'none given'}"]
-        if isinstance(steps, list) and steps:
-            details.append("Steps: " + "; ".join(_step(ctx, s) for s in steps))
-        goal = _clause(_text(data, "goal")) or "no goal given"
-        text = f"{ctx.name(actor)}'s plan for the day: {goal}."
-        out.append((pos, StoryLine(day, event.tick, "mind", _who(actor), text, tuple(details))))
+        if event.kind == "reflected" and _text(event.data, "actor"):
+            groups.setdefault(event.tick, []).append((pos, event))
+    out: list[tuple[int, StoryLine]] = []
+    for tick, group in groups.items():
+        actors = _who(*(_text(e.data, "actor") for _, e in group))
+        wants: dict[str, list[str]] = {}
+        details: list[str] = []
+        for _, event in group:
+            actor = _text(event.data, "actor")
+            goals = event.data.get("goals")
+            wants[actor] = [_clause(str(g)) for g in goals] if isinstance(goals, list) else []
+            if wants[actor]:
+                details.append(f"{ctx.name(actor)} wants: {'; '.join(wants[actor])}")
+            memories = _int(event.data, "memories")
+            changes = _int(event.data, "opinion_updates")
+            if memories is not None or changes is not None:
+                details.append(
+                    f"{ctx.name(actor)}: {memories or 0} new memories, "
+                    f"{changes or 0} opinion changes"
+                )
+        if len(actors) == 1:
+            goals_one = wants[actors[0]]
+            text = f"{ctx.name(actors[0])} reflected" + (
+                f" and now wants: {'; '.join(goals_one)}." if goals_one else "."
+            )
+        else:
+            text = f"{ctx.names(actors)} reflected on the day and set their goals."
+        line = StoryLine(ctx.calendar.day(tick), tick, "mind", actors, text, tuple(details))
+        out.append((group[0][0], line))
     return out
 
 
@@ -756,10 +803,10 @@ def _trouble_lines(
         found = None if pos in folded else _failure(ctx, event)
         if found is None:
             continue
-        used.add(pos)
         actor, kind, error = found
         if not actor:
-            continue
+            continue  # nobody to tell it about: it falls to the routine count instead
+        used.add(pos)
         key = (ctx.calendar.day(event.tick), actor)
         days.setdefault(key, {}).setdefault(kind, Counter())[error] += 1
         first.setdefault(key, (pos, event.tick))
@@ -845,6 +892,10 @@ class _Routine:
         return parts
 
 
+def _death_from_needs(event: Event) -> bool:
+    return event.kind == "died" and _text(event.data, "cause") not in NATURAL_DEATH_CAUSES
+
+
 # -- narrate -----------------------------------------------------------------------------------
 
 
@@ -860,17 +911,18 @@ def narrate(events: Sequence[Event], calendar: Calendar, name_of: NameOf) -> lis
     lines += _gift_lines(ctx, ordered, used, plans)
     trouble, failures = _trouble_lines(ctx, ordered, used)
     lines += trouble
-    lines += _first_plans(ctx, ordered)
+    lines += _reflection_lines(ctx, ordered)
     promises = {_text(e.data, "id"): e.data for e in ordered if e.kind == "promise_made"}
     routine = _Routine(ctx)
     for pos, event in enumerate(ordered):
         if pos in used or pos in failures:
             continue
-        told = _single(ctx, event, promises)
+        told = _note_line(ctx, event) if event.kind in NOTE_KINDS else _single(ctx, event, promises)
         if told is not None:
             kind, who, text, details = told
             day = calendar.day(event.tick)
-            lines.append((pos, StoryLine(day, event.tick, kind, who, text, details)))
+            tags = ("trouble",) if _death_from_needs(event) else ()
+            lines.append((pos, StoryLine(day, event.tick, kind, who, text, details, tags=tags)))
         elif event.kind not in STORY_KINDS:
             routine.add(event)
     lines.sort(key=lambda item: (item[1].tick, item[0]))
