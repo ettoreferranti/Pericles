@@ -1,6 +1,6 @@
 # Second live-check model (ADR-0021 §4): the LLM village with mistral-small3.2:24b.
 # An LLM village: six adults planned by a local Ollama model, two scripted (ADR-0018).
-# Needs `ollama serve`, `ollama pull llama3.1:8b` and `ollama pull nomic-embed-text`.
+# Needs `ollama serve`, `ollama pull mistral-small3.2:24b` and `ollama pull nomic-embed-text`.
 # Replay a recorded run with llm: {cache: replay, cache_from: ../runs/<name>}
 # (paths resolve against this file).
 seed: 1
@@ -20,12 +20,12 @@ map:
   start_terrain: grass
   start_radius: 6
 population:
-  - {id: ada, name: Ada, sex: female, age_days: 210, model: llama, knowledge: [mint_coins], skills: {foraging: 20.0}, inventory: {berries: 4}}
-  - {id: bram, name: Bram, sex: male, age_days: 260, model: llama, skills: {woodcutting: 25.0}, inventory: {berries: 4}}
-  - {id: cora, name: Cora, sex: female, age_days: 180, model: llama, skills: {masonry: 20.0}, inventory: {berries: 4}}
-  - {id: dov, name: Dov, sex: male, age_days: 300, model: llama, skills: {woodcutting: 15.0, masonry: 10.0}, inventory: {berries: 4}}
-  - {id: elin, name: Elin, sex: female, age_days: 150, model: llama, skills: {fishing: 20.0}, inventory: {berries: 4}}
-  - {id: fenn, name: Fenn, sex: male, age_days: 140, model: llama, skills: {hunting: 20.0}, inventory: {berries: 4}}
+  - {id: ada, name: Ada, sex: female, age_days: 210, model: mistral, knowledge: [mint_coins], skills: {foraging: 20.0}, inventory: {berries: 4}}
+  - {id: bram, name: Bram, sex: male, age_days: 260, model: mistral, skills: {woodcutting: 25.0}, inventory: {berries: 4}}
+  - {id: cora, name: Cora, sex: female, age_days: 180, model: mistral, skills: {masonry: 20.0}, inventory: {berries: 4}}
+  - {id: dov, name: Dov, sex: male, age_days: 300, model: mistral, skills: {woodcutting: 15.0, masonry: 10.0}, inventory: {berries: 4}}
+  - {id: elin, name: Elin, sex: female, age_days: 150, model: mistral, skills: {fishing: 20.0}, inventory: {berries: 4}}
+  - {id: fenn, name: Fenn, sex: male, age_days: 140, model: mistral, skills: {hunting: 20.0}, inventory: {berries: 4}}
   - {id: greta, name: Greta, sex: female, age_days: 380, traits: [fearful], skills: {foraging: 30.0}, inventory: {berries: 4}}
   - {id: hugo, name: Hugo, sex: male, age_days: 220, traits: [], skills: {masonry: 25.0}, inventory: {berries: 4}}
 # Minting is not in the common manual: only Ada knows it (she must teach it), and a Mint stands
@@ -40,7 +40,7 @@ llm:
   backends:
     local: {kind: ollama}
   models:
-    llama: {backend: local, name: "mistral-small3.2:24b"}
+    mistral: {backend: local, name: "mistral-small3.2:24b"}
   embedder: {backend: local, name: nomic-embed-text}
 run:
   days: 3

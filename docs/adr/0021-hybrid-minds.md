@@ -30,7 +30,7 @@ The budget problem is about where LLM calls go, not about which model answers th
    - Routine decisions emit `plan_routine` with the triggers and the chosen action, so metrics can split routine from LLM plans.
    - Settings live under `agents.routine` (`enabled`, `repeat_hours`, `needs`). *Amended below: see the amendment at the end of this section.* `enabled` defaults to **true**, and setting it to false is the ablation switch for pure-LLM runs.
    - The tier is deterministic: it reads only state and config.
-2. **Per-call output schemas.**
+2. **Per-call output schemas.** *Amended: see Amendment 3 for what the schemas actually restrict.*
    - The plan schema sent to the backend is built for each call from the villager's `Catalog`. `action`, `target` and `item` become JSON-schema `enum`s of the values valid now.
    - Dialogue turns do the same for `about`, the items in `terms`, and the partner ids.
    - Above `llm.max_enum_values` values, a field falls back to a plain string.
@@ -65,10 +65,19 @@ The budget problem is about where LLM calls go, not about which model answers th
 
   Most of what the routine tier saved was dialogue calls, not plan calls: a trading village costs about 26-27 calls per adult per day on mistral. The social side is the point of the simulation, so it gets the budget. A separate run with the pre-M3b-0 free dialogue schema (`m3b0-mistral-freeturns`: 0 trades, 37 invalid turns, 21.0) showed the per-call turn enums are not the cause and do help, so they stay.
 
+### Amendment 3 (final review): what the schemas restrict
+
+The §2 bullets above overstate the schemas. What the code sends:
+
+- The plan schema (`plan_schema`) limits a step's `target` to one list of the targets valid now across all actions, and `item` to the known items. `action` is the fixed action list, not limited to the villager's currently valid actions.
+- The dialogue turn schema (`turn_schema`) limits the trade items (`terms.give` and `terms.get`) and `about`. There is no partner enum.
+- Above `llm.max_enum_values` values a field stays a plain string. `check_plan` and `check_turn` remain the authority on which action takes which target and on who may be addressed.
+- REQ-AGT-003 AC3 is reworded to match (a clarification; status stays Implemented).
+
 ## Consequences
 
 - Fewer LLM calls on the decisions that need none. Social and work choices stay with the LLM.
-- Per-call enums make most invalid plans impossible for any model, so retries fall.
+- Per-call enums make most invalid plans impossible for any model, so retries fall. *Not borne out by the M3b-0 live checks: `plan_invalid` rose from 107 to 131 on llama and from 97 to 117 on mistral (confounded by the other changes on the branch). The union target enum does not stop a valid target being used with the wrong action.*
 - Villagers on routine look more scripted. `replan_hours` and `routine.max_in_row` bound a standing job (Amendment 1), and `routine.enabled: false` keeps the pure-LLM case available for research.
 - The golden replay (NFR-001) is re-pinned once, because routine decisions replace some scripted LLM replies.
 - Live checks take longer: the 24B model is about 3× slower per plan call.
@@ -76,3 +85,5 @@ The budget problem is about where LLM calls go, not about which model answers th
   - llama3.1:8b (`runs/m3b0-llama-2`): 22.9 calls per adult per day (M3a baseline `m3a-cmp-llama` 22.8). Calls: 381 plan, 151 dialogue, 18 reflection. 250 plans made and 29 routine (27 need, 2 full carry); 131 `plan_invalid`, 15 `dialogue_turn_invalid`. 24 dialogues (baseline 26), 4 offers, 0 trades (baseline 0), 0 promises and lessons, 27 gifts, 4 couples, 0 deaths.
   - mistral-small3.2:24b (`runs/m3b0-mistral-nostanding`): 27.4 calls per adult per day (baseline 31.5). Calls: 441 plan, 199 dialogue, 18 reflection. 29 routine plans (25 need, 4 full carry); 117 `plan_invalid`, 80 `dialogue_turn_invalid` (mostly same-item offers, now refused, see ADR-0020). 29 dialogues, 22 offers, 9 accepts, 4 trades executed and 2 failed (baseline 7 and 2), 0 promises and lessons, 104 gifts, 4 couples, 0 deaths.
   - Both are under the budget of 30. The full-routine runs (`m3b0-llama` 19.0, `m3b0-mistral-2` 20.0) stayed under 20 but cut talking and trading (Amendment 2). Remaining invalid plans are mostly per-action target errors from the union target enum; a per-action schema (one `oneOf` branch per action) is the follow-up.
+  - The ADR-0021 §4 stop rule tripped on mistral: 4 trades executed against 7 at baseline. The user accepted the trade-off after the A/B runs (Amendment 2).
+  - Follow-ups: an A/B of plan enums on vs off, to see whether they help or hurt `plan_invalid`; and per-action target enums (one `oneOf` branch per action).

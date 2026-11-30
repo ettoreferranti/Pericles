@@ -17,7 +17,7 @@ Must · M2 · Implemented
 Must · M2 · Implemented
 - AC1: A plan is `{goal, steps:[{action, target, qty}], reason}`, validated against its schema.
 - AC2: Every step's action exists in the valid-action catalog given in the prompt. Otherwise the output is invalid.
-- AC3: The output schema sent with each plan or dialogue call lists the values valid for that villager now (actions, targets, items, partners) as enums, up to `llm.max_enum_values` per field.
+- AC3: The output schema sent with each plan or dialogue call limits ids to the values valid for that villager now, as enums up to `llm.max_enum_values` per field: a plan step's `target` (one list of the targets valid now across all actions) and `item` (the known items); a dialogue turn's trade items and `about`. Actions are the fixed action list; there is no partner enum.
 
 ### REQ-AGT-004: Executor
 Must · M2 · Implemented
