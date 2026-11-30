@@ -75,11 +75,11 @@ TRUST_FORMAT = "{:+.2f}"
 
 CSS = """
 :root{--bg:#f7f4ee;--card:#fffdf8;--ink:#2a2925;--muted:#6f6a60;--line:#e3ddd0;
---accent:#2f6378;--warn:#a04a24;--warn-bg:#fbefe7;--chip:#efe9dd;--bar:#c9b99a;
+--accent:#2f6378;--warn:#a04a24;--good:#1f7a55;--warn-bg:#fbefe7;--chip:#efe9dd;--bar:#c9b99a;
 --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
 --sans:system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#1b1a17;--card:#23221e;--ink:#e9e5db;
---muted:#a59f92;--line:#38352f;--accent:#8cc0d4;--warn:#eba37f;--warn-bg:#3a271d;
+--muted:#a59f92;--line:#38352f;--accent:#8cc0d4;--warn:#eba37f;--good:#6cc79f;--warn-bg:#3a271d;
 --chip:#2e2c27;--bar:#77694f}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -155,7 +155,7 @@ th,td{padding:3px 12px 3px 0;text-align:left;vertical-align:top}
 td{min-width:3.5em}
 th{color:var(--muted);font-weight:500}
 .bar{display:block;height:4px;border-radius:2px;background:var(--bar);margin-top:2px}
-.up{color:#2a9d6f}.down{color:var(--warn)}
+.up{color:var(--good)}.down{color:var(--warn)}
 .goals{margin:0;padding-left:18px}
 .villager details summary{font-family:var(--sans);font-size:14px;color:var(--accent);
 margin-top:14px}
@@ -183,6 +183,7 @@ SCRIPT = """
   }
   who.addEventListener("change", apply);
   for (const k of kinds) k.addEventListener("change", apply);
+  apply();
 })();
 """
 
@@ -344,7 +345,9 @@ def _map(chronicle: Chronicle, day_map: DayMap, colours: Mapping[str, str]) -> s
     for marker in day_map.markers:
         x, y = marker.pos
         parts.append(
-            f'<g class="mark"><title>{calendar.clock(marker.tick)} {_e(marker.text)}</title>'
+            f'<g class="mark" data-who="{_e(" ".join(marker.who))}" '
+            f'data-kind="{_e(" ".join(marker.tags))}">'
+            f"<title>{calendar.clock(marker.tick)} {_e(marker.text)}</title>"
             f'<circle cx="{_c(x)}" cy="{_c(y)}" r="{_num(MARKER_RADIUS * unit)}" '
             f'stroke-width="{_num(MARKER_RADIUS * unit / 3)}"/></g>'
         )

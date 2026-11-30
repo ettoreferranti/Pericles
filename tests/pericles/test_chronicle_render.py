@@ -9,7 +9,7 @@ import pytest
 
 from pericles.analysis.chronicle.load import Calendar, RunRecord, Terrain
 from pericles.analysis.chronicle.portray import Memory, Opinion, VillagerPage
-from pericles.analysis.chronicle.render import Chronicle, render
+from pericles.analysis.chronicle.render import CSS, SCRIPT, Chronicle, render
 from pericles.analysis.chronicle.story import KINDS, Day, StoryLine, Turn
 from pericles.analysis.chronicle.trails import DayMap, Marker
 
@@ -125,7 +125,11 @@ def chronicle(
             ends={"ada": (2, 1)},
             buildings=(("hut", (1, 1)),),
             nodes=(("tree", (0, 1)),),
-            markers=(Marker((2, 1), d.index * 144 + 5, "Ada and Bram talked."),),
+            markers=(
+                Marker(
+                    (2, 1), d.index * 144 + 5, "Ada and Bram talked.", ("ada", "bram"), ("talk",)
+                ),
+            ),
         )
         for d in days
     )
@@ -257,6 +261,9 @@ def test_maps_draw_trails_markers_and_labels() -> None:
     assert any("Ada and Bram talked." in t for t in titles)
     labels = [n.text() for n in tagged(nodes, "text")]
     assert "Ada" in labels
+    (mark,) = with_class(nodes, "mark")
+    assert mark.attrs["data-who"] == "ada bram"
+    assert mark.attrs["data-kind"] == "talk"
 
 
 @pytest.mark.req("REQ-EXP-009")
@@ -311,3 +318,107 @@ def test_empty_run_renders() -> None:
     nodes = parse(render(Chronicle(record=record, days=(), maps=(), pages=())))
     assert len(tagged(nodes, "script")) == 1
     assert not tagged(nodes, "symbol")
+
+
+def hostile(field: str) -> str:
+    """A string that breaks out of text and attributes unless escaped, unique per field."""
+    return f'"><script>x</script><img src=x onerror=1>\' onmouseover="y {field}'
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_every_run_field_is_escaped() -> None:
+    """REQ-EXP-009 AC5: one hostile string in every run-supplied field never becomes markup."""
+    h = hostile
+    turns = (
+        Turn("ada", h("say"), h("intent"), {h("termkey"): {h("item"): h("qty")}}, h("about"), None),
+        Turn("ada", "", "", None, None, h("retry")),
+    )
+    line = StoryLine(0, 5, "talk", ("ada", "bram"), h("line"), (h("detail"),), turns,
+                     (h("tag"),))  # fmt: skip
+    days = (Day(0, (line,), {"ada": h("routine")}),)
+    vpage = page(
+        "ada",
+        h("vname"),
+        sex=h("sex"),
+        traits=(h("trait"),),
+        model=h("pagemodel"),
+        partner=h("partner"),
+        fate=h("fate"),
+        needs=((0, {h("need"): 1.0}),),
+        goals=((0, (h("goal"),)),),
+        opinions=((0, (Opinion("bram", 0.5, h("note")),)),),
+        memories=(Memory(5, h("memory"), 3, h("source")),),
+        lines=(line,),
+    )
+    record = RunRecord(
+        name=h("run"),
+        events=(),
+        snapshots={},
+        calendar=Calendar(10, 144),
+        names={"ada": h("vname"), "bram": "Bram"},
+        models={"llama": h("model")},
+        seed=1,
+        terrain=Terrain(2, 1, ("grass", h("terrain"))),
+    )
+    day_map = DayMap(
+        day=0,
+        trails={"ada": ((0, 0), (1, 0))},
+        ends={"ada": (1, 0)},
+        buildings=((h("building"), (0, 0)),),
+        nodes=((h("node"), (1, 0)),),
+        markers=(Marker((1, 0), 5, h("marker"), ("ada",), ("talk",)),),
+    )
+    nodes = parse(render(Chronicle(record, days, (day_map,), (vpage,))))
+    assert len(tagged(nodes, "script")) == 1
+    assert not tagged(nodes, "img")
+    assert not [n for n in nodes for a in n.attrs if a.startswith("on")]
+    texts = [n.text() for n in nodes]
+    values = [v for n in nodes for v in n.attrs.values()]
+    shown = ("say", "intent", "termkey", "item", "qty", "about", "retry", "line", "detail",
+             "routine", "vname", "sex", "trait", "pagemodel", "partner", "fate", "need",
+             "goal", "note", "memory", "source", "run", "model", "building", "node",
+             "marker")  # fmt: skip
+    for name in shown:
+        assert any(h(name) in t for t in texts), name
+    assert h("run") in tagged(nodes, "title")[0].text()
+    assert h("run") in tagged(nodes, "h1")[0].text()
+    assert any(h("vname") == n.text() for n in tagged(nodes, "text"))
+    (mark,) = with_class(nodes, "mark")
+    assert h("marker") in mark.text()
+    assert h("note") in values
+    assert any(h("tag") in v for v in values)  # an extra tag lives only in data-kind
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_script_matches_the_markup() -> None:
+    """REQ-EXP-009 AC2: the filter script's selectors exist in the page; pages stay unfiltered."""
+    pages = (page("ada", "Ada"),)
+    tree = _Tree()
+    tree.feed(render(chronicle(simple_days(2), pages)))
+    nodes = tree.root.walk()
+    assert [n for n in tagged(nodes, "select") if n.attrs.get("id") == "who"]
+    (bar,) = [n for n in tagged(nodes, "nav") if "filter" in n.classes()]
+    boxes = [n for n in tagged(bar.walk(), "input") if n.attrs.get("type") == "checkbox"]
+    assert [n.attrs["value"] for n in boxes] == list(KINDS)
+    (days,) = [n for n in tagged(nodes, "div") if "days" in n.classes()]
+    inside = days.walk()
+    lines = with_class(nodes, "line")
+    assert lines and all(any(x is line for x in inside) for line in lines)
+    articles = tagged(nodes, "article")
+    assert articles and not any(any(x is a for x in inside) for a in articles)
+    for selector in ('getElementById("who")', ".filter input[type=checkbox]",
+                     ".days [data-who]", "dataset.kind", "dataset.who"):  # fmt: skip
+        assert selector in SCRIPT, selector
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_filter_applies_on_load() -> None:
+    """REQ-EXP-009 AC2: restored control state is applied once the listeners are wired."""
+    assert SCRIPT.rindex("apply();") > SCRIPT.rindex("addEventListener")
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_trust_rises_use_the_good_colour_token() -> None:
+    """REQ-EXP-009 AC4: rising trust uses a themed colour token, defined for light and dark."""
+    assert CSS.count("--good:") == 2
+    assert ".up{color:var(--good)}" in CSS

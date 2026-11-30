@@ -141,7 +141,7 @@ def test_markers_sit_where_the_line_happened(tmp_path: Path) -> None:
         {0: snap(0, {"ada": [0, 0], "bram": [2, 2]})},
     )
     (m,) = maps(rec, day(0, line(0, 5, ("ada", "bram"), "Ada talked")))
-    assert m.markers == (Marker((5, 5), 5, "Ada talked"),)
+    assert m.markers == (Marker((5, 5), 5, "Ada talked", ("ada", "bram"), ("talk",)),)
 
 
 @pytest.mark.req("REQ-EXP-009")
@@ -240,5 +240,16 @@ def test_the_death_line_has_a_marker_where_they_died(tmp_path: Path) -> None:
         {0: snap(0, {"ada": [0, 0]})},
     )
     first, second = maps(rec, day(0, line(0, 2, ("ada",), "Ada died")), day(1))
-    assert first.markers == (Marker((2, 0), 2, "Ada died"),)
+    assert first.markers == (Marker((2, 0), 2, "Ada died", ("ada",), ("talk",)),)
     assert "ada" not in second.trails
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_markers_carry_the_line_villagers_and_tags(tmp_path: Path) -> None:
+    """AC2: a marker carries its line's villagers and tags, so the page filter can hide it."""
+    rec = record(tmp_path, [], {0: snap(0, {"ada": [0, 0], "bram": [2, 2]})})
+    gift = StoryLine(0, 3, "talk", ("ada", "bram"), "Ada gave Bram 1 berry.", (), tags=("gift",))
+    (m,) = maps(rec, day(0, gift))
+    (marker,) = m.markers
+    assert marker.who == ("ada", "bram")
+    assert marker.tags == ("talk", "gift")

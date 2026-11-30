@@ -29,6 +29,8 @@ class Marker:
     pos: Point
     tick: int
     text: str
+    who: tuple[str, ...]  # the line's villagers, for the page filter
+    tags: tuple[str, ...]  # the line's tags, for the page filter
 
 
 @dataclass(frozen=True)
@@ -142,7 +144,7 @@ def _flush(
         line = pending.popleft()
         where = replay.where(line.who[0]) if line.who else None
         if where is not None:
-            markers.append(Marker(where, line.tick, line.text))
+            markers.append(Marker(where, line.tick, line.text, line.who, line.tags))
 
 
 def day_maps(record: RunRecord, days: Sequence[Day]) -> list[DayMap]:
