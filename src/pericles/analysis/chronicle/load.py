@@ -79,15 +79,25 @@ def _positive_int(value: Any, default: int) -> int:
     )
 
 
-def _read_events(path: Path) -> tuple[Event, ...]:
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=SQLITE_TIMEOUT_S)
+def _event_data(raw: Any) -> Mapping[str, Any]:
     try:
-        rows = conn.execute(
-            "SELECT tick, seq, kind, data FROM events ORDER BY tick, seq"
-        ).fetchall()
-    finally:
-        conn.close()
-    return tuple(Event(int(t), int(s), str(k), _mapping(json.loads(d))) for t, s, k, d in rows)
+        return _mapping(json.loads(raw))
+    except (TypeError, ValueError):
+        return {}
+
+
+def _read_events(path: Path) -> tuple[Event, ...]:
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=SQLITE_TIMEOUT_S)
+        try:
+            rows = conn.execute(
+                "SELECT tick, seq, kind, data FROM events ORDER BY tick, seq"
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error as error:
+        raise ChronicleError(f"{path} cannot be read as an event log ({error})") from error
+    return tuple(Event(int(t), int(s), str(k), _event_data(d)) for t, s, k, d in rows)
 
 
 def _read_json(path: Path) -> Any:

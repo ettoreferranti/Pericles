@@ -1,7 +1,9 @@
 """Chronicle loader (REQ-EXP-009)."""
 
 import shutil
+import sqlite3
 from pathlib import Path
+from typing import Any
 
 import pytest
 from chronicle_fixtures import make_run, villager_snapshot
@@ -106,10 +108,59 @@ def test_load_refuses_a_directory_without_events(tmp_path: Path) -> None:
 
 
 @pytest.mark.req("REQ-EXP-009")
-def test_load_opens_events_read_only(tmp_path: Path) -> None:
-    """AC1: loading never writes to the run's event log."""
+def test_load_opens_events_read_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """AC1: loading never writes; the connection is a mode=ro URI and leaves no siblings."""
     run = make_run(tmp_path, [(0, "a", {})])
     path = run / "events.sqlite"
     before = (path.read_bytes(), path.stat().st_mtime_ns)
-    load_run(run)
+    real_connect = sqlite3.connect
+    opened: list[tuple[str, bool]] = []
+
+    def spy(database: str, *args: Any, **kwargs: Any) -> sqlite3.Connection:
+        opened.append((str(database), bool(kwargs.get("uri"))))
+        connection: sqlite3.Connection = real_connect(database, *args, **kwargs)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", spy)
+    path.chmod(0o444)
+    run.chmod(0o555)
+    try:
+        record = load_run(run)
+        siblings = sorted(p.name for p in run.iterdir())
+    finally:
+        run.chmod(0o755)
+        path.chmod(0o644)
+    assert len(record.events) == 1
+    assert len(opened) == 1 and opened[0][1] is True and "mode=ro" in opened[0][0]
+    assert "events.sqlite-journal" not in siblings and "events.sqlite-wal" not in siblings
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_load_refuses_an_unreadable_event_database(tmp_path: Path) -> None:
+    """AC5: a zero-byte or non-sqlite events.sqlite is a ChronicleError naming the path."""
+    run = make_run(tmp_path, [])
+    (run / "events.sqlite").write_bytes(b"")
+    with pytest.raises(ChronicleError, match=str(run)):
+        load_run(run)
+    (run / "events.sqlite").write_bytes(b"this is not a database" * 50)
+    with pytest.raises(ChronicleError, match=str(run)):
+        load_run(run)
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_load_keeps_events_whose_data_is_not_json(tmp_path: Path) -> None:
+    """AC5: a row with invalid or non-object JSON keeps its event with empty data."""
+    run = make_run(tmp_path, [(0, "a", {"x": 1}), (1, "b", {}), (2, "c", {}), (3, "d", {})])
+    conn = sqlite3.connect(run / "events.sqlite")
+    conn.execute("UPDATE events SET data = 'not json' WHERE kind = 'b'")
+    conn.execute("UPDATE events SET data = '[1, 2]' WHERE kind = 'c'")
+    conn.commit()
+    conn.close()
+    record = load_run(run)
+    assert [(e.kind, dict(e.data)) for e in record.events] == [
+        ("a", {"x": 1}),
+        ("b", {}),
+        ("c", {}),
+        ("d", {}),
+    ]
