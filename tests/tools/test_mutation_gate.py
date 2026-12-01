@@ -31,7 +31,12 @@ RESULTS = """
 
 def test_thresholds_match_the_requirement() -> None:
     """AC2: core ≥ 80%, agents and llm ≥ 70%."""
-    assert THRESHOLDS == {"pericles.core": 0.80, "pericles.agents": 0.70, "pericles.llm": 0.70}
+    assert THRESHOLDS == {
+        "pericles.core": 0.80,
+        "pericles.agents": 0.70,
+        "pericles.llm": 0.70,
+        "pericles.analysis": 0.70,
+    }
 
 
 def test_parse_results_and_package_of() -> None:
@@ -90,8 +95,11 @@ def test_has_mutable_code(tmp_path: Path) -> None:
 
 
 class FakeRunner:
-    def __init__(self, results: str, run_code: int = 0, diff: str = "") -> None:
+    def __init__(
+        self, results: str, run_code: int = 0, diff: str = "", run_out: str = "", run_err: str = ""
+    ) -> None:
         self.results, self.run_code, self.diff = results, run_code, diff
+        self.run_out, self.run_err = run_out, run_err
         self.calls: list[list[str]] = []
 
     def __call__(self, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -99,7 +107,8 @@ class FakeRunner:
         if args[:2] == ["git", "diff"]:
             return subprocess.CompletedProcess(list(args), 0, self.diff, "")
         if args[:2] == ["mutmut", "run"]:
-            return subprocess.CompletedProcess(list(args), self.run_code, "", "")
+            out, err = self.run_out, self.run_err
+            return subprocess.CompletedProcess(list(args), self.run_code, out, err)
         return subprocess.CompletedProcess(list(args), 0, self.results, "")
 
 
@@ -198,6 +207,18 @@ def test_unchecked_in_scope_mutants_fail(tmp_path: Path) -> None:
         "    pericles.core.world.x_f__mutmut_2: not checked\n"
     )
     assert main(["run"], runner=FakeRunner(results=results, run_code=1), root=tmp_path) == 1
+
+
+def test_unchecked_mutants_show_mutmut_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """When mutants go unchecked, the gate prints the tail of mutmut's output so CI shows why."""
+    make_src(tmp_path, with_code=True)
+    results = "    pericles.core.world.x_f__mutmut_1: not checked\n"
+    runner = FakeRunner(results=results, run_code=1, run_out="clean run failed", run_err="E boom")
+    assert main(["run"], runner=runner, root=tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "clean run failed" in out and "E boom" in out
 
 
 def test_unchecked_mutants_outside_changed_modules_are_ignored(tmp_path: Path) -> None:

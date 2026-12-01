@@ -15,6 +15,7 @@ THRESHOLDS: dict[str, float] = {
     "pericles.core": 0.80,
     "pericles.agents": 0.70,
     "pericles.llm": 0.70,
+    "pericles.analysis": 0.70,
 }
 KILLED = frozenset({"killed", "timeout", "segfault"})
 SURVIVED = frozenset({"survived", "no tests", "suspicious"})
@@ -162,6 +163,7 @@ def main(argv: Sequence[str] | None = None, runner: Runner = _run, root: Path = 
     if unchecked:
         print(f"mutation gate: {len(unchecked)} mutant(s) not checked (exit {run_proc.returncode})")
         print("\n".join(f"  {n}: {in_scope[n]}" for n in unchecked[:20]))
+        print(run_proc.stdout[-2000:], run_proc.stderr[-2000:])
         return 1
     result = scores(in_scope, THRESHOLDS)
     for pkg in sorted(result):

@@ -1,4 +1,4 @@
-"""`pericles run` and `pericles resume` (REQ-EXP-003; ADR-0016)."""
+"""`pericles run`, `pericles resume` and `pericles chronicle` (REQ-EXP-003, REQ-EXP-009)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from pericles.analysis.chronicle import ChronicleError, write_chronicle
 from pericles.analysis.metrics import budget_line
 from pericles.experiment.config import ExperimentError, load_experiment
 from pericles.experiment.launch import advance, reopen, start
@@ -36,11 +37,21 @@ def _parser() -> argparse.ArgumentParser:
     again = sub.add_parser("resume", help="continue a run from its last usable snapshot")
     again.add_argument("run_dir", type=Path)
     again.add_argument("--days", type=_days, help="total in-game days (default: run.days)")
+    story = sub.add_parser("chronicle", help="write a self-contained HTML story of a run")
+    story.add_argument("run_dir", type=Path)
+    story.add_argument("--out", type=Path, help="output file (default: <run_dir>/chronicle.html)")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command == "chronicle":
+        try:
+            print(write_chronicle(args.run_dir, args.out))
+        except (ChronicleError, OSError) as error:  # OSError: e.g. --out in a missing directory
+            print(f"pericles: {error}", file=sys.stderr)
+            return EXIT_ERROR
+        return 0
     try:
         if args.command == "run":
             session = start(load_experiment(args.experiment), args.out)

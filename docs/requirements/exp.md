@@ -44,3 +44,11 @@ Must · M4 · Accepted
 Should · M4 · Accepted
 - AC1: `pericles sweep` runs an experiment across N seeds × M models one after another and writes a combined report with per-cell aggregates (mean, spread).
 - AC2: An interrupted sweep resumes and skips the completed cells.
+
+### REQ-EXP-009: Run chronicle
+Should · M4 · Implemented
+- AC1: `pericles chronicle <run>` writes one self-contained HTML file that opens offline; the same run gives identical bytes.
+- AC2: each day shows its story lines in time order, a map with every villager's trail for the day, and a routine summary per villager; routine event kinds never appear as story lines.
+- AC3: dialogues show the full transcript with intents, terms and outcome; failed trades and invalid turns are shown as such, never as things that happened.
+- AC4: each villager has a page with needs at the start of each day, goals, opinions, memories and their story lines.
+- AC5: all run text is HTML-escaped; runs from earlier milestones, missing fields, unparseable snapshots and unknown event kinds render without error.
