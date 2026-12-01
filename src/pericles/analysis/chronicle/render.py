@@ -24,6 +24,9 @@ RETRY_LABEL = "retry, rejected: "
 ALL_VILLAGERS = "All villagers"
 NO_LINES = "Nothing worth telling happened this day."
 SEPARATOR = " · "
+SCRIPTED_MIND = "scripted mind (no LLM)"  # a villager with no model runs the scripted mind
+SCRIPTED_TAG = " (scripted)"
+NO_TRAITS = "no traits"
 
 # Muted terrain colours, so trails and labels stand out on top.
 TERRAIN_COLOURS: Mapping[str, str] = {
@@ -245,9 +248,12 @@ def _header(chronicle: Chronicle) -> str:
     if roster:
         jump += '<a href="#villagers">Villagers</a>'
     options = [f'<option value="">{ALL_VILLAGERS}</option>']
-    ids = [p.id for p in roster] if roster else sorted(record.names)
-    for vid in ids:
-        options.append(f'<option value="{_e(vid)}">{_e(record.name_of(vid))}</option>')
+    if roster:
+        labels = [(p.id, p.name + ("" if p.model else SCRIPTED_TAG)) for p in roster]
+    else:
+        labels = [(vid, record.name_of(vid)) for vid in sorted(record.names)]
+    for vid, label in labels:
+        options.append(f'<option value="{_e(vid)}">{_e(label)}</option>')
     toggles = "".join(
         f'<label class="chip"><input type="checkbox" value="{k}" checked>{k}</label>' for k in KINDS
     )
@@ -531,10 +537,8 @@ def _collapsible(title: str, items: Sequence[str]) -> str:
 def _villager(page: VillagerPage, record: RunRecord, colour: str) -> str:
     facts = [page.id]
     facts += [x for x in (page.sex, page.stage) if x]
-    if page.traits:
-        facts.append(", ".join(page.traits))
-    if page.model:
-        facts.append(page.model)
+    facts.append(", ".join(page.traits) if page.traits else NO_TRAITS)
+    facts.append(page.model or SCRIPTED_MIND)
     if page.partner:
         facts.append(f"partner {record.name_of(page.partner)}")
     facts.append(page.fate or "alive at the end")
