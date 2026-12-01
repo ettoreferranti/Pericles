@@ -1,6 +1,6 @@
 # M3b — Information and reputation (design)
 
-- **Status:** draft, for review
+- **Status:** ready for review
 - **Date:** 2026-12-01
 - **Requirements:** REQ-SOC-004, 012, 013, 021, 022, 023 (all Must · M3)
 - **Builds on:** ADR-0011 (agency first), ADR-0020 (dialogue and exchange), ADR-0021 (hybrid minds), ADR-0022 (run chronicle)
@@ -55,13 +55,19 @@ All numbers below are settings (no magic values). Defaults are proposals and liv
 ### 1. Conditions
 
 **Private houses** — `agents.house_ownership: communal | personal`, default `communal`:
-- When `personal`, a house a villager places is owned by them. Their partner is a co-owner, from couple formation, or immediately if already a couple.
+- When `personal`, a house a villager places is owned by **its builder** (the villager whose plan placed it).
+- **Households share** (core rule, applies to every personal building): a personal store may be used by its owners *and their current partners*. `Ownership.owned_by` stays as is; a new core helper `may_use(villager, building)` adds the partner, mirroring `_may_live_in`. Couples formed later therefore share without changing the ownership record, so core needs no agents setting.
 - The storehouse, mint and board stay communal.
-- The existing store-choice logic already prefers one's own store.
-- Starting buildings in an experiment file keep their stated ownership.
+- **Store choice changes:** a villager may use their household's stores *and* the communal ones; their own come first. Today owning any store excludes the communal ones (`View._usable_stores`). No default experiment has personal stores, so defaults are unaffected.
+- Starting buildings in an experiment file keep their stated ownership. **The lean demo starts with personal houses already built** (one per couple or single adult, owners listed in the experiment file), so there are private stores from tick 0.
 
-**Taking from a store you don't own takes time.**
-- A `Take` from a store whose owners exclude the actor becomes a multi-tick action of `take_unowned_minutes`.
+**Any villager can take from any store they can reach.**
+- `take` and `eat` gain an optional `store` target (a building id). Without it the executor picks a usable store as today. With it, any store is allowed, including one the villager may not use.
+- Perception lists the stores within `store_sight_radius` with their owner and contents ("Cora's house: 12 berries, 2 wood"), as plain facts. Nothing in the prompt says whether taking is allowed or wise (anti-goal: no nudging).
+- This is what lets an LLM villager steal on their own (approach A).
+
+**Taking from a store you may not use takes time.**
+- A `Take` from a store the actor may not use (not an owner, not an owner's partner, not communal) becomes a multi-tick activity of `take_unowned_minutes`.
 - Taking from your own or a communal store stays instant.
 - This is what makes a theft visible to passers-by and stoppable by `intervene`.
 - The existing `take_unowned` event fires on completion, and witnessing (REQ-SOC-011) applies as today.
@@ -75,7 +81,7 @@ All numbers below are settings (no magic values). Defaults are proposals and liv
 - Values are tuned by a short scripted-only run so nobody starves before day 3.
 
 **Opportunist** — `agents.scripted.opportunist: bool`, default false; applies to scripted adults only:
-- When hunger is past `act_at` and the villager has no food at hand, and the communal stores hold none, they pick the nearest private store holding food.
+- When hunger is past `act_at`, they have no food at hand, and no store they may use holds food, they pick the nearest private store holding food.
 - They choose it only if no other awake adult is within `witness_radius` of it at decision time; they know who could see (REQ-SOC-011 AC2).
 - They walk there and take `opportunist_take_qty` food.
 - If interrupted, they leave and do not retry the same store that day.
@@ -109,6 +115,8 @@ All numbers below are settings (no magic values). Defaults are proposals and liv
 
 The dialogue turn schema grows `act` and `victim` (enum-limited like `about`).
 
+**Who a claim may name:** `about` may be the listener (accusing someone to their face) but never the speaker; `victim` may be anyone, including speaker or listener ("Hugo took from my house"). Today `about` excludes both parties; that check changes.
+
 **Hearsay memory** — the listener stores a memory with:
 - `source = "hearsay"`;
 - `about = (accused,)`;
@@ -138,12 +146,13 @@ Verdicts appear in metrics and in the chronicle (marked analyst-only). They are 
 
 **Witnessed acts (AC1).**
 - Each adult who witnesses an act of kind `k` adjusts trust in the actor by `reputation.witnessed[k]`.
-- Defaults: `take_unowned` −0.4; `intervened` +0.1 towards the intervener, if the witness owns the store; `gift` +0.1.
-- The victim of a witnessed theft gets the same delta, doubled by `reputation.victim_factor`.
+- Defaults: `take_unowned` −0.2; `intervened` +0.1 towards the intervener, if the witness owns the store; `gift` +0.1.
+- The victim of a witnessed theft gets the delta times `reputation.victim_factor` (1.5, so −0.3).
+- Every change still passes the existing `opinion_max_delta` cap (0.3); defaults are chosen to fit under it, and config validation rejects a weight × factor above the cap.
 
 **Hearsay (AC1).**
-- On receiving hearsay with claim act `a` about Y from source S, the listener adjusts trust in Y by `reputation.hearsay[a] × max(0, trust(listener→S))`.
-- A distrusted source changes nothing.
+- On receiving hearsay with claim act `a` about Y from source S, the listener adjusts trust in Y by `reputation.hearsay[a] × credence(S)`, where `credence(S) = (trust(listener→S) + 1) / 2`.
+- Trust spans [−1, 1] and starts at 0 for someone with no opinion yet, so a neutral source counts half, a fully trusted one fully, a fully distrusted one not at all. (A plain `max(0, trust)` would make almost every report count for nothing in a 3-day run, since most pairs have no opinion yet.)
 - Default `reputation.hearsay`: `took_from` −0.3, `broke_promise` −0.2, `other` 0.
 
 **Discovered loss.** No trust change, since there is no culprit, but it is an important memory.
@@ -151,13 +160,14 @@ Verdicts appear in metrics and in the chronicle (marked analyst-only). They are 
 All trust changes go through `Opinions.adjust` with a note ("saw Hugo take from Cora's house, day 2"), so the existing caps and pruning apply.
 
 **Prompt priority (AC2).**
-- Memories with an `about` naming a villager involved in the current decision are boosted by `reputation.memory_boost` in retrieval scoring.
-- Involved villagers are the dialogue partner, the target of a plan step, or anyone named in the board section.
+- This extends the existing `memory_reputation_boost` (no new setting). Its "involved" set (nearby villagers, kin, plan targets) grows to include the dialogue partner and anyone named in the board section, and the boost applies to memories tagged as reputation-relevant.
 - This applies to memories from witnessed thefts, hearsay, discovered losses and interventions.
 
 ### 5. Watch actions (REQ-SOC-021)
 
-New plan actions, multi-tick, each lasting `watch_minutes` unless interrupted or re-planned:
+**Where it lives.** Core gains a villager field `watch: {mode, target, until}` set by a new `Watch` intent and cleared by any other intent from that villager, by `until`, or by sleep. Core reads it for the witness radius and for keep_watch's fatigue rate, and it is serialised in snapshots. Guard and keep_watch are stationary (no movement). Patrol and follow are agent-side: the controller keeps issuing short moves while the watch field stays set (a move issued *as part of* a watch does not clear it). Watching is not an `Activity`, so it cannot be intervened against; intervention targets activities only (gathering, crafting, building, and the slow take from someone else's store).
+
+New plan actions, each lasting `watch_minutes` unless interrupted or re-planned:
 - `guard(building)`: stand at the building.
 - `patrol(building)`: walk a loop of radius `patrol_radius` around it. "Area" is anchored on a building; the town square is the board.
 - `follow(villager)`: stay within 2 tiles of them.
@@ -236,6 +246,8 @@ The routine tier never answers with these actions; they always go to the LLM (§
 - interventions.
 
 **Live check.** Run the lean demo for 3 days on llama3.1:8b and on mistral-small3.2:24b. Report the metrics and calls per adult per day (must stay ≤ 30), and render both chronicles. The milestone check is qualitative: the chronicle shows at least one chain of theft → discovery or witness → report → trust change. It also reports whether any LLM villager stole unprompted.
+
+**Budget rule.** If either model goes over 30 calls per adult per day in the live check, the plan's last task tries the existing levers on the lean demo (standing job on via `routine.repeatable`, narrower `saw_take` triggering) and reports an A/B, as in M3b-0. If it is still over 30, work stops and the user decides.
 
 ## Requirement changes (to follow "Revising requirements")
 
