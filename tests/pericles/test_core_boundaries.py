@@ -1,5 +1,7 @@
 import ast
 import os
+import textwrap
+import tokenize
 from pathlib import Path
 from typing import cast
 
@@ -18,12 +20,34 @@ FORBIDDEN_PACKAGES = (
     "pericles.analysis",
 )
 FORBIDDEN_MODULES = ("time", "datetime", "uuid", "secrets")
+SKIPPED_TOKENS = (tokenize.NL, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT)
+
+
+def import_statements(path: Path) -> str:
+    """The file's import statements only, dedented, one per line.
+
+    Scanned by token so memory stays small: under mutmut a source file holds a copy of each
+    function per mutant (story.py grows to megabytes), and a whole-file `ast.parse` then
+    exceeds CI's memory limit."""
+    statements: list[str] = []
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    first: tokenize.TokenInfo | None = None
+    with path.open(encoding="utf-8") as handle:
+        for token in tokenize.generate_tokens(handle.readline):
+            if token.type in (tokenize.NEWLINE, tokenize.ENDMARKER):
+                if first is not None and first.string in ("import", "from"):
+                    text = "".join(lines[first.start[0] - 1 : token.end[0]])
+                    statements.append(textwrap.dedent(text[first.start[1] :]).strip())
+                first = None
+            elif first is None and token.type not in SKIPPED_TOKENS:
+                first = token
+    return "\n".join(statements)
 
 
 def imported_modules(path: Path, package: str = "") -> set[str]:
     """Dotted names imported by a file; relative imports resolve against `package`."""
     names: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+    for node in ast.walk(ast.parse(import_statements(path))):
         if isinstance(node, ast.Import):
             names.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
