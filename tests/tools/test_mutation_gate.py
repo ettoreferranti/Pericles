@@ -150,6 +150,18 @@ def test_main_changed_since_runs_only_changed_modules(tmp_path: Path) -> None:
     assert ["mutmut", "run", "pericles.core.world.*"] in runner.calls
 
 
+def test_changed_files_excluded_from_mutation_are_skipped(tmp_path: Path) -> None:
+    """A change only to a file in [tool.mutmut] do_not_mutate has nothing to mutate: the gate
+    passes without asking mutmut, which fails when its filter matches no mutant."""
+    make_src(tmp_path, with_code=True)
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.mutmut]\ndo_not_mutate = ["src/pericles/core/world.py"]\n', encoding="utf-8"
+    )
+    runner = FakeRunner(results="", run_code=1, diff="src/pericles/core/world.py\n")
+    assert main(["run", "--changed-since", "origin/main"], runner=runner, root=tmp_path) == 0
+    assert not any(call[0] == "mutmut" for call in runner.calls)
+
+
 def test_main_changed_since_with_no_relevant_changes_passes(tmp_path: Path) -> None:
     make_src(tmp_path, with_code=True)
     runner = FakeRunner(results="", diff="README.md\n")

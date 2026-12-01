@@ -6,6 +6,7 @@ import argparse
 import ast
 import re
 import subprocess
+import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
@@ -111,6 +112,15 @@ def _run(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(list(args), capture_output=True, text=True, check=False)
 
 
+def excluded_files(root: Path) -> frozenset[str]:
+    """Paths in pyproject's [tool.mutmut] do_not_mutate; mutmut makes no mutants for them."""
+    path = root / "pyproject.toml"
+    if not path.exists():
+        return frozenset()
+    config = tomllib.loads(path.read_text(encoding="utf-8"))
+    return frozenset(config.get("tool", {}).get("mutmut", {}).get("do_not_mutate", []))
+
+
 def _package_files(root: Path) -> list[Path]:
     files: list[Path] = []
     for pkg in THRESHOLDS:
@@ -133,7 +143,8 @@ def main(argv: Sequence[str] | None = None, runner: Runner = _run, root: Path = 
         if diff.returncode != 0:
             print(f"mutation gate: git diff against {args.changed_since} failed: {diff.stderr}")
             return 1
-        changed = diff.stdout.split()
+        excluded = excluded_files(root)
+        changed = [name for name in diff.stdout.split() if name not in excluded]
         globs = module_globs(changed)
         if not globs:
             print("mutation gate: no mutation-tested modules changed")

@@ -439,3 +439,23 @@ def test_long_unbroken_text_wraps_inside_its_column() -> None:
     rule = next(r for r in CSS.split("}") if "overflow-wrap:anywhere" in r)
     for selector in (".line", ".details", ".transcript", ".routine", ".villager"):
         assert selector in [s.strip() for s in rule.split("{")[0].split(",")], selector
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_villager_without_a_model_is_marked_as_scripted() -> None:
+    """REQ-EXP-009 AC4: a villager with no model is shown as running the scripted mind, and one
+    with no traits says so, instead of leaving the facts out."""
+    pages = (page("ada", "Ada"), page("hugo", "Hugo", model=None, traits=()))
+    nodes = parse(render(chronicle(simple_days(1), pages)))
+    ada, hugo = (n.text() for n in with_class(nodes, "facts"))
+    assert "mistral-small3.2:24b" in ada and "kind" in ada and "scripted" not in ada
+    assert "scripted mind (no LLM)" in hugo and "no traits" in hugo
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_villager_select_marks_scripted_villagers() -> None:
+    """REQ-EXP-009 AC2: the villager select tells scripted villagers apart from LLM ones."""
+    pages = (page("ada", "Ada"), page("hugo", "Hugo", model=None))
+    nodes = parse(render(chronicle(simple_days(1), pages)))
+    labels = [n.text() for n in tagged(nodes, "option")]
+    assert labels[1:] == ["Ada", "Hugo (scripted)"]
