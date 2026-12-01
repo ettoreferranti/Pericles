@@ -1,6 +1,6 @@
 # M3b — Information and reputation (design)
 
-- **Status:** ready for review
+- **Status:** approved (2026-12-01)
 - **Date:** 2026-12-01
 - **Requirements:** REQ-SOC-004, 012, 013, 021, 022, 023 (all Must · M3)
 - **Builds on:** ADR-0011 (agency first), ADR-0020 (dialogue and exchange), ADR-0021 (hybrid minds), ADR-0022 (run chronicle)
