@@ -18,6 +18,8 @@
   - the scripted opportunist.
 - **Analysis** owns accusation verdicts, metrics and chronicle lines.
 
+**Execution:** subagent-driven (user decision, 2026-12-01). Not started yet: paused for the weekly usage limit.
+
 **Tech Stack:** Python 3.12+, pydantic, pytest + `@pytest.mark.req`, mutmut, uv, Ollama (live check only).
 
 **Spec:** `docs/superpowers/specs/2026-12-01-m3b-information-reputation-design.md` (approved). Requirements: REQ-SOC-004, 012, 013, 021, 022, 023; changes to REQ-AGT-008, SOC-011, SOC-012, SOC-021, SOC-023; new REQ-EXP-010.
