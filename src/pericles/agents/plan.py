@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pericles.agents import rules
 from pericles.agents.view import View
+from pericles.core.board import square_tiles
 from pericles.core.buildings import storage_capacity
 from pericles.core.life import sleeping
 from pericles.core.state import Villager
@@ -37,9 +38,11 @@ Action = Literal[
     "follow",
     "keep_watch",
     "intervene",
+    "post",
 ]
 ACTIONS: tuple[str, ...] = typing.get_args(Action)
-NO_TARGET = frozenset({"sleep", "rest", "go_home", "move_in", "keep_watch"})
+NO_TARGET = frozenset({"sleep", "rest", "go_home", "move_in", "keep_watch", "post"})
+HAS_TEXT = frozenset({"post"})  # free text goes in `text`, never in a target (ADR-0021 Am. 3)
 OPTIONAL_TARGET = frozenset({"eat", "store"})
 UNLISTED = frozenset({"store"})  # accepts any item id in the packs; listing them all is noise
 HAS_ITEM = frozenset({"give"})  # takes a villager as target and an item in `item`
@@ -69,6 +72,7 @@ USAGE = {
     "follow": "follow <villager>: stay close to them and watch",
     "keep_watch": "keep_watch: stay awake where you are and watch; tiredness builds more slowly",
     "intervene": "intervene <villager>: walk up to them and stop what they are doing",
+    "post": "post: walk to the town-square board and pin a short notice; put the notice in text",
 }
 
 
@@ -79,6 +83,15 @@ class Step(BaseModel):
     target: str | None = None
     item: str | None = None  # only for `give`: what to hand over
     qty: int | None = Field(default=None, ge=1)
+    text: str | None = None  # only for `post`: the notice
+
+
+def step_payload(step: Step) -> dict[str, Any]:
+    """`step` as event and snapshot data; `text` appears only on a step that has one."""
+    data = step.model_dump(mode="json")
+    if data["text"] is None:
+        del data["text"]
+    return data
 
 
 class Plan(BaseModel):
@@ -211,6 +224,8 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
         unavailable["eat"] = (
             f"you are not hungry enough (eating works from {eat_at:.0f}, you are at {hunger:.0f})"
         )
+    if not square_tiles(ctx, state):
+        unavailable["post"] = "there is no town-square board yet"
     limit = view.config.dialogues_per_day
     if started_today >= limit:
         unavailable["talk"] = talk_limit(limit, started_today)
@@ -233,6 +248,8 @@ def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
         where = f"steps[{i}].target"
         if step.item is not None and step.action not in HAS_ITEM | AT_STORE:
             return f"steps[{i}].item: {step.action} takes no item (only give does)"
+        if step.action in HAS_TEXT and not (step.text and step.text.strip()):
+            return f"steps[{i}].text: {step.action} needs the notice in text"
         # hunger rises while earlier steps run, so `eat` is only checked as the first step
         if step.action in catalog.unavailable and (step.action != "eat" or i == 0):
             reason = catalog.unavailable[step.action]

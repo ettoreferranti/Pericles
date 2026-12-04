@@ -7,7 +7,7 @@ from pericles.agents.config import AgentConfig
 from pericles.agents.controller import Controller
 from pericles.agents.memories import MemoryItem, MemoryStore, notable, recall
 from pericles.agents.scripted import scripted_controller
-from pericles.agents.social import Social
+from pericles.agents.social import Post, Social
 from pericles.core.buildings import Building, Ownership
 from pericles.core.content.registry import Registry
 from pericles.core.context import Context
@@ -265,6 +265,8 @@ def test_load_restores_social_in_place_so_plan_minds_keep_seeing_it(
     source.intents(state)
     source.observe(state, [event("couple_formed", villagers=["a", "b"])])
     source.social.goals["a"] = ("farm",)
+    source.social.board.append(Post("post-1-0", 1, "a", "hello", False, None, None, None))
+    source.social.square_visits["a"] = 1
     blob = source.to_dict()
 
     social = Social()

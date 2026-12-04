@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from pericles.agents.config import AgentConfig, day_and_year, witness_range
@@ -15,7 +16,9 @@ from pericles.agents.memories import (
     witnessed,
 )
 from pericles.agents.opinions import Opinions
+from pericles.core.board import POSTED, on_square
 from pericles.core.calendar import Calendar
+from pericles.core.context import Context
 from pericles.core.events import Event
 from pericles.core.geometry import Coord
 from pericles.core.life import sleeping
@@ -48,6 +51,48 @@ def _party(event: Event, key: str) -> str:
     return str(value[int(index)] if index else value)
 
 
+@dataclass(frozen=True)
+class Post:
+    """A notice on the town-square board; the claim fields are set for an accusation."""
+
+    post_id: str
+    tick: int
+    actor: str
+    text: str
+    accusation: bool
+    about: str | None
+    act: str | None
+    victim: str | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "post_id": self.post_id,
+            "tick": self.tick,
+            "actor": self.actor,
+            "text": self.text,
+            "accusation": self.accusation,
+            "about": self.about,
+            "act": self.act,
+            "victim": self.victim,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Post:
+        def opt(key: str) -> str | None:
+            return None if data.get(key) is None else str(data[key])
+
+        return cls(
+            str(data["post_id"]),
+            int(data["tick"]),
+            str(data["actor"]),
+            str(data["text"]),
+            bool(data.get("accusation", False)),
+            opt("about"),
+            opt("act"),
+            opt("victim"),
+        )
+
+
 class Social:
     def __init__(self) -> None:
         self.memories = MemoryStore()
@@ -55,6 +100,8 @@ class Social:
         self.goals: dict[str, tuple[str, ...]] = {}
         self.positions: dict[str, Coord] = {}
         self.partners: dict[str, str] = {}  # last-known links, which death clears in the world
+        self.board: list[Post] = []  # every post made, oldest first
+        self.square_visits: dict[str, int] = {}  # villager -> last tick spent on the square
         # By text: memories and recall queries alike; rebuilt on resume, never saved.
         self.vectors: dict[str, Vector] = {}
 
@@ -62,6 +109,12 @@ class Social:
         """Record where every living villager is and who their partner is."""
         self.positions = {vid: v.pos for vid, v in state.villagers.items()}
         self.partners = {vid: v.partner for vid, v in state.villagers.items() if v.partner}
+
+    def visit_square(self, state: WorldState, ctx: Context) -> None:
+        """Note each adult within `square_radius` of a complete board as a visitor this tick."""
+        for vid, v in state.villagers.items():
+            if v.adult and on_square(ctx, state, v.pos):
+                self.square_visits[vid] = state.tick
 
     def observe(
         self,
@@ -107,6 +160,22 @@ class Social:
         for vid, item in added:
             self.memories.add(vid, item, config.memory_max)
         self._apply_opinion_rules(events, config, calendar)
+        self.board.extend(
+            Post(
+                str(e.data["post_id"]),
+                e.tick,
+                str(e.data["actor"]),
+                str(e.data["text"]),
+                bool(e.data["accusation"]),
+                None if e.data["about"] is None else str(e.data["about"]),
+                None if e.data["act"] is None else str(e.data["act"]),
+                None if e.data["victim"] is None else str(e.data["victim"]),
+            )
+            for e in events
+            if e.kind == POSTED
+        )
+        for vid in [v for v in self.square_visits if v not in state.villagers]:
+            del self.square_visits[vid]
         self.memories.prune(state.villagers)
         self.opinions.prune(state.villagers)
         for vid in [v for v in self.goals if v not in state.villagers]:
@@ -203,12 +272,15 @@ class Social:
             "goals": {vid: list(g) for vid, g in sorted(self.goals.items())},
             "positions": {vid: list(p) for vid, p in sorted(self.positions.items())},
             "partners": dict(sorted(self.partners.items())),
+            "board": [p.to_dict() for p in self.board],
+            "square_visits": dict(sorted(self.square_visits.items())),
         }
 
     def replace_with(self, other: Social) -> None:
         """Take on `other`'s state in place, so everyone holding this object sees it."""
         self.memories, self.opinions, self.goals = other.memories, other.opinions, other.goals
         self.positions, self.partners, self.vectors = other.positions, other.partners, other.vectors
+        self.board, self.square_visits = other.board, other.square_visits
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Social:
@@ -220,4 +292,6 @@ class Social:
             str(v): Coord(int(p[0]), int(p[1])) for v, p in data.get("positions", {}).items()
         }
         social.partners = {str(v): str(p) for v, p in data.get("partners", {}).items()}
+        social.board = [Post.from_dict(p) for p in data.get("board", [])]
+        social.square_visits = {str(v): int(t) for v, t in data.get("square_visits", {}).items()}
         return social

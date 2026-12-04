@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, TypeVar, cast
 
 from pericles.agents.config import RELIEFS, AgentConfig, witness_range
+from pericles.agents.social import Post, Social
 from pericles.core.buildings import (
     COMMUNAL,
     Building,
@@ -202,7 +203,9 @@ class View:
         index: NodeIndex,
         memory: Mapping[str, Memory],
         origins: OriginCache | None = None,
+        social: Social | None = None,
     ) -> None:
+        self.social = social
         self.ctx = ctx
         self.state = state
         self.config = config
@@ -308,6 +311,17 @@ class View:
 
     def tiles(self, building: Building) -> list[Coord]:
         return building_tiles(building, self.ctx.registry)
+
+    def board_for(self, villager: Villager) -> list[Post]:
+        """The latest `board_visible_posts`, newest first, if `villager` spent a tick on the
+        square within `board_recall_days`; else none (REQ-SOC-004 AC2)."""
+        if self.social is None:
+            return []
+        visited = self.social.square_visits.get(villager.id)
+        recall = self.config.board_recall_days * self.ctx.config.calendar.ticks_per_day
+        if visited is None or self.state.tick - visited > recall:
+            return []
+        return self.social.board[::-1][: self.config.board_visible_posts]
 
     def watchers(self, villager: Villager) -> list[Villager]:
         """The awake adults who could see `villager`: within their witness range, by id."""

@@ -11,6 +11,7 @@ from pericles.agents import rules
 from pericles.agents.config import ticks_for_hours
 from pericles.agents.plan import AT_STORE, Step, talkable
 from pericles.agents.view import CONSTRUCT, PLACE, Decision, View
+from pericles.core.board import on_square, square_tiles
 from pericles.core.buildings import Building, footprint, remaining_cost, storage_capacity
 from pericles.core.geometry import Coord
 from pericles.core.intents import (
@@ -25,6 +26,7 @@ from pericles.core.intents import (
     Intervene,
     MoveTo,
     PlaceBuilding,
+    Post,
     ProposeCouple,
     Research,
     SetHome,
@@ -545,6 +547,23 @@ def _intervene(view: View, villager: Villager, step: Step, p: Progress) -> Outco
     return act(Decision(Intervene(villager.id, target), target=target))
 
 
+def _post(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
+    """Walk to the town-square board and pin the step's text once (REQ-SOC-004)."""
+    if p.issued:
+        return DONE
+    tiles = square_tiles(view.ctx, view.state)
+    if not tiles:
+        return fail("there is no town-square board")
+    if not on_square(view.ctx, view.state, villager.pos):
+        nearest = min(tiles, key=lambda t: (villager.pos.manhattan(t), t.y, t.x))
+        move = view.go(villager, [nearest])
+        if move is None:
+            return fail("could not reach the town-square board")
+        return act(Decision(move))
+    p.issued = True
+    return act(Decision(Post(villager.id, str(step.text))))
+
+
 def _start_watch(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
     """Send the one StartWatch of a watch step; it lasts `watch_minutes`."""
     p.issued = True
@@ -651,4 +670,5 @@ HANDLERS: dict[str, Handler] = {
     "follow": _follow,
     "keep_watch": _keep_watch,
     "intervene": _intervene,
+    "post": _post,
 }

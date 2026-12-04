@@ -64,6 +64,7 @@ PLAN_ACTIONS = (
     "follow",
     "keep_watch",
     "intervene",
+    "post",
 )
 MINUTES_PER_HOUR = 60  # a unit, not a parameter
 HOURS_PER_DAY = 24  # a unit, not a parameter
@@ -228,6 +229,9 @@ class AgentConfig:
     watch_minutes: int = 120
     patrol_radius: int = 4
     follow_distance: int = 2
+    # The town-square board (M3b): visitors within `board_recall_days` see the latest posts
+    board_visible_posts: int = 5
+    board_recall_days: int = 2
     # Hybrid minds (ADR-0021)
     routine: RoutineConfig = field(default_factory=RoutineConfig)
 
@@ -364,6 +368,8 @@ def _problems(c: AgentConfig) -> list[str]:
         (c.watch_minutes >= 1, "watch_minutes must be at least 1"),
         (c.patrol_radius >= 1, "patrol_radius must be at least 1"),
         (c.follow_distance >= 1, "follow_distance must be at least 1"),
+        (c.board_visible_posts >= 1, "board_visible_posts must be at least 1"),
+        (c.board_recall_days >= 1, "board_recall_days must be at least 1"),
         (
             all(1 <= v <= MAX_IMPORTANCE for v in c.witness_importance.values()),
             f"witness_importance values must be in 1..{MAX_IMPORTANCE}",

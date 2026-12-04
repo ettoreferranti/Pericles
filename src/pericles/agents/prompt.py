@@ -186,6 +186,7 @@ def _plan(situation: Situation) -> Section:
             mark = "✓" if n < situation.index else "→" if n == situation.index else " "
             target = f" {step.target}" if step.target else ""
             target += f" {step.item}" if step.item else ""
+            target += f' "{step.text}"' if step.text else ""
             qty = f" x{step.qty}" if step.qty else ""
             lines.append(f"{mark} {n + 1}. {step.action}{target}{qty}")
     if situation.failure:
@@ -371,6 +372,15 @@ def _watchers(view: View, villager: Villager) -> Section:
     return Section("Who could see you", lines, NEARBY)
 
 
+def _board(view: View, villager: Villager) -> Section:
+    """The latest posts as plain facts: author, when, text; newest first."""
+    lines = tuple(
+        f"- {_name(view, post.actor)} ({_when(view, post.tick)}): {post.text}"
+        for post in view.board_for(villager)
+    )
+    return Section("Town-square board", lines, NEARBY)
+
+
 def _when(view: View, tick: int) -> str:
     calendar = view.ctx.config.calendar
     days = calendar.time_of(tick).day - calendar.time_of(view.state.tick).day
@@ -455,6 +465,7 @@ def sections(
     remembered = situation.recall
     goals = _goals(remembered.goals)
     promises = _promises(view, villager)
+    board = _board(view, villager)
     return [
         _you(view, villager),
         _traits(view, villager),
@@ -468,6 +479,7 @@ def sections(
         _nearby(view, villager),
         _watchers(view, villager),
         *([promises] if promises.lines else []),  # never trimmed, but left out when there are none
+        *([board] if board.lines else []),  # left out when the villager has no recent visit
         _stores(view, villager),
         _sights(view, villager),
         _knowledge(view, villager, catalog),

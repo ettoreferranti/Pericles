@@ -143,11 +143,14 @@ class Controller:
     def view(self, state: WorldState) -> View:
         if self._index is None or self._index[0] is not state.nodes:
             self._index = (state.nodes, NodeIndex(state.nodes.values(), self.config.index_cell))
-        return View(self.ctx, state, self.config, self._index[1], self.memory, self._origins)
+        return View(
+            self.ctx, state, self.config, self._index[1], self.memory, self._origins, self.social
+        )
 
     def intents(self, state: WorldState) -> list[Intent]:
         self.memory = {vid: m for vid, m in self.memory.items() if vid in state.villagers}
         self.social.see(state)
+        self.social.visit_square(state, self.ctx)
         view = self.view(state)
         due: list[Villager] = []
         for vid in sorted(state.villagers):

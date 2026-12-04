@@ -131,6 +131,19 @@ class Intervene(Intent):
 
 
 @dataclass(frozen=True)
+class Post(Intent):
+    """Pin a notice on the town-square board; the actor must be within `square_radius` of a
+    complete board (REQ-SOC-004). The claim fields describe an accusation (REQ-SOC-012)."""
+
+    text: str
+    accusation: bool = False
+    about: str | None = None
+    act: str | None = None
+    victim: str | None = None
+    kind: ClassVar[str] = "post"
+
+
+@dataclass(frozen=True)
 class SetHome(Intent):
     building: str
     kind: ClassVar[str] = "set_home"

@@ -26,6 +26,7 @@ from pericles.agents.plan import (
     normalised,
     plan_schema,
     resolved,
+    step_payload,
     talk_limit,
     without_ignored_targets,
 )
@@ -81,7 +82,7 @@ def _optional_int(value: Any) -> int | None:
 
 
 def _dump(plan: Plan) -> dict[str, Any]:
-    return plan.model_dump(mode="json")
+    return {**plan.model_dump(mode="json"), "steps": [step_payload(s) for s in plan.steps]}
 
 
 @dataclass
@@ -506,7 +507,7 @@ class PlanMind:
             triggers=list(fired),
             rule=found.rule,
             goal=plan.goal,
-            steps=[s.model_dump(mode="json") for s in plan.steps],
+            steps=[step_payload(s) for s in plan.steps],
         )
         record.plan, record.index = plan, 0
         record.pending, record.failure, record.decision = [], None, None
@@ -616,7 +617,7 @@ class PlanMind:
                     actor=vid,
                     triggers=list(asks[vid]),
                     goal=plan.goal,
-                    steps=[s.model_dump(mode="json") for s in plan.steps],
+                    steps=[step_payload(s) for s in plan.steps],
                     reason=plan.reason,
                     retries=retries,
                     template=self.template.version,

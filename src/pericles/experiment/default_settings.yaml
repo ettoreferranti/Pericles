@@ -41,6 +41,9 @@ engine:
   max_promise_days: 7                   # furthest deadline a promise may name
   take_unowned_minutes: 10              # minutes a take from a store you may not use takes
   intervene_reach: 2                    # Manhattan distance within which a villager can stop another's work
+  board_building: board                 # the building kind that is the town-square board
+  square_radius: 4                      # Manhattan distance from a complete board that counts as the town square
+  board_post_max_chars: 200             # a post is cut to this many characters, on one line
   keep_watch_fatigue_factor: 0.5        # keep_watch: tiredness rises at this share of the waking rate
   model_rule: inherit
   adult_model: null
@@ -150,6 +153,8 @@ agents:
   watch_radius: 12                      # the same for a guard or patroller; must exceed witness_radius
   watch_minutes: 120                    # how long a guard, patrol, follow or keep_watch lasts
   patrol_radius: 4                      # a patrol walks a loop this far from its building
+  board_visible_posts: 5                # latest posts a recent square visitor sees
+  board_recall_days: 2                  # days a square visit keeps the board in view
   follow_distance: 2                    # a follower hops closer once the target is this far away
   witness_importance:                   # 1..10, by witnessed event kind
     item_taken: 3
