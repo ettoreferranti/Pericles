@@ -18,9 +18,13 @@ class Intent:
         return (self.actor, self.kind, canonical_json(asdict(self)))
 
 
+WATCH_MODES = ("guard", "patrol", "follow", "keep_watch")
+
+
 @dataclass(frozen=True)
 class MoveTo(Intent):
     target: Coord
+    keep_watch: bool = False  # a move made as part of a watch does not end it
     kind: ClassVar[str] = "move_to"
 
 
@@ -105,6 +109,17 @@ class Eat(Intent):
 @dataclass(frozen=True)
 class Sleep(Intent):
     kind: ClassVar[str] = "sleep"
+
+
+@dataclass(frozen=True)
+class StartWatch(Intent):
+    """Watch for `minutes`: `guard`/`patrol` a building, `follow` a villager, or `keep_watch`
+    (no target). Any other intent from the watcher ends the watch (REQ-SOC-021)."""
+
+    mode: str
+    target: str | None
+    minutes: int
+    kind: ClassVar[str] = "start_watch"
 
 
 @dataclass(frozen=True)

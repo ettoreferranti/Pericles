@@ -18,6 +18,7 @@ from pericles.core.intents import Construct, Intent, MoveTo, Sleep, StartAction,
 from pericles.core.life import SLEEP
 from pericles.core.nodes import Node
 from pericles.core.state import Villager, WorldState
+from pericles.core.watch import FOLLOW
 
 if TYPE_CHECKING:
     from pericles.agents.dialogue import Dialogues
@@ -177,17 +178,23 @@ class Controller:
             memory = self.memory[villager.id]
             decision = self._decide(view, villager)
             if decision is None:
-                memory.idle_until = state.tick + self.config.idle_ticks
+                memory.idle_until = self._idle_until(state.tick, villager)
                 continue
             if _redundant(villager, decision.intent):
                 continue
             view.remember(villager.id, memory, decision.target, decision.job)
             if isinstance(decision.intent, Wait):
-                memory.idle_until = state.tick + self.config.idle_ticks
+                memory.idle_until = self._idle_until(state.tick, villager)
                 continue
             intents.append(decision.intent)
         intents.extend(self._converse(view, talks))
         return intents
+
+    def _idle_until(self, tick: int, villager: Villager) -> int:
+        """When a villager with nothing to do is asked again: after `idle_ticks`, but next tick
+        for a follower, who must keep up with a walker (REQ-SOC-021)."""
+        following = villager.watch is not None and villager.watch.mode == FOLLOW
+        return tick + (1 if following else self.config.idle_ticks)
 
     def _converse(self, view: View, talks: Mapping[str, tuple[Talker, str, str]]) -> list[Intent]:
         """Pair the talk requests in initiator order, run the dialogues, and hand back the

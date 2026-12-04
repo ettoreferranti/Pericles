@@ -125,6 +125,7 @@ def update_needs(ctx: Context, state: WorldState, sink: EventSink) -> list[tuple
     away_sleep = -config.sleep_relief_per_hour
     shelter = -config.shelter_relief_per_hour
     tick_minutes = config.calendar.tick_minutes
+    keeping = config.keep_watch_fatigue_factor
     # (id, sleep relief?, shelter relief?, critical, damage per tick or None, cause)
     rows = [
         (
@@ -151,6 +152,7 @@ def update_needs(ctx: Context, state: WorldState, sink: EventSink) -> list[tuple
             dy = y0 - y if y < y0 else (y - y1 if y > y1 else 0)
             home = dx + dy <= 1
         asleep = sleeping(villager)
+        keeps_watch = villager.watch is not None and villager.watch.mode == "keep_watch"
         levels = villager.needs
         damage = 0.0
         causes: list[str] = []
@@ -161,6 +163,8 @@ def update_needs(ctx: Context, state: WorldState, sink: EventSink) -> list[tuple
                 hourly = home_sleep if home else away_sleep
             elif by_shelter and home:
                 hourly = shelter
+            elif by_sleep and keeps_watch:
+                hourly = grow * keeping
             else:
                 hourly = grow
             before = levels.get(nid, 0.0)

@@ -32,9 +32,13 @@ Action = Literal[
     "talk",
     "give",
     "inspect",
+    "guard",
+    "patrol",
+    "follow",
+    "keep_watch",
 ]
 ACTIONS: tuple[str, ...] = typing.get_args(Action)
-NO_TARGET = frozenset({"sleep", "rest", "go_home", "move_in"})
+NO_TARGET = frozenset({"sleep", "rest", "go_home", "move_in", "keep_watch"})
 OPTIONAL_TARGET = frozenset({"eat", "store"})
 UNLISTED = frozenset({"store"})  # accepts any item id in the packs; listing them all is noise
 HAS_ITEM = frozenset({"give"})  # takes a villager as target and an item in `item`
@@ -58,6 +62,10 @@ USAGE = {
     "talk": "talk <villager>: walk up to them and talk",
     "give": "give <villager> <item> [qty]: hand items over",
     "inspect": "inspect <store>: go to one of your own stores and look at what it holds",
+    "guard": "guard <building>: stand at a building and watch; you see acts from farther away",
+    "patrol": "patrol <building>: walk around a building and watch; you see acts from farther away",
+    "follow": "follow <villager>: stay close to them and watch",
+    "keep_watch": "keep_watch: stay awake where you are and watch; tiredness builds more slowly",
 }
 
 
@@ -155,6 +163,15 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
         for _, other in sorted(state.villagers.items())
         if other.id != villager.id and villager.pos.manhattan(other.pos) <= radius
     ]
+    watchable = tuple(
+        sorted(
+            b.id
+            for b in state.buildings.values()
+            if villager.pos.manhattan(b.origin) <= radius
+            or villager.id in b.ownership.owners
+            or b.id == villager.home
+        )
+    )
     partners_to_talk = tuple(o.id for o in in_sight if talkable(o))
     researchable = sorted(
         tech.id
@@ -180,6 +197,9 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
         "talk": partners_to_talk,
         "give": tuple(o.id for o in in_sight),
         "inspect": own_stores,
+        "guard": watchable,
+        "patrol": watchable,
+        "follow": tuple(o.id for o in in_sight),
     }
     unavailable = {}
     hunger, eat_at = view.level(villager, "eat"), view.config.act_at["eat"]

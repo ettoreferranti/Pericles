@@ -17,6 +17,7 @@ from pericles.agents.view import View
 from pericles.core.buildings import COMMUNAL, Building, remaining_cost
 from pericles.core.lifecycle import age_days
 from pericles.core.state import Villager
+from pericles.core.watch import FOLLOW, GUARD, KEEP_WATCH
 from pericles.llm.types import Message
 
 PROMPTS = Path(str(files("pericles.agents").joinpath("prompts")))
@@ -309,7 +310,9 @@ def _nearby(view: View, villager: Villager) -> Section:
     for other in state.villagers.values():
         d = villager.pos.manhattan(other.pos)
         if other.id != villager.id and d <= radius:
-            if other.activity is not None:
+            if other.watch is not None:
+                doing = _watching(view, other)
+            elif other.activity is not None:
                 doing = other.activity.ident
             else:
                 doing = "walking" if other.path else "idle"
@@ -338,6 +341,24 @@ def _nearby(view: View, villager: Villager) -> Section:
         )
         entries.append((min(distances), text))
     return Section("Nearby", tuple(f"- {text}" for _, text in sorted(entries)), NEARBY)
+
+
+def _watching(view: View, watcher: Villager) -> str:
+    """What a watcher is doing, as a plain fact: 'guarding Cora's house (b0)'."""
+    watch = watcher.watch
+    assert watch is not None
+    if watch.mode == KEEP_WATCH:
+        return "keeping watch"
+    if watch.mode == FOLLOW:
+        return f"following {_name(view, str(watch.target))} ({watch.target})"
+    verb = "guarding" if watch.mode == GUARD else "patrolling around"
+    building = view.state.buildings.get(str(watch.target))
+    if building is None:
+        return f"{verb} {watch.target}"
+    if building.ownership.kind == COMMUNAL or not building.ownership.owners:
+        return f"{verb} the {building.kind} {building.id}"
+    owners = " and ".join(_name(view, o) for o in building.ownership.owners)
+    return f"{verb} {owners}'s {building.kind} ({building.id})"
 
 
 def _name(view: View, vid: str) -> str:

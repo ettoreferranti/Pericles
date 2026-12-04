@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from pericles.agents import rules
@@ -12,6 +12,7 @@ from pericles.agents.config import ticks_for_hours
 from pericles.agents.plan import AT_STORE, Step, talkable
 from pericles.agents.view import CONSTRUCT, PLACE, Decision, View
 from pericles.core.buildings import Building, footprint, remaining_cost, storage_capacity
+from pericles.core.geometry import Coord
 from pericles.core.intents import (
     AcceptCouple,
     Construct,
@@ -21,11 +22,13 @@ from pericles.core.intents import (
     Eat,
     Give,
     Inspect,
+    MoveTo,
     PlaceBuilding,
     ProposeCouple,
     Research,
     SetHome,
     Sleep,
+    StartWatch,
     Take,
     Wait,
 )
@@ -520,6 +523,91 @@ def _give(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
     return act(Decision(Give(villager.id, target, ((item, qty),)), target=target))
 
 
+def _start_watch(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
+    """Send the one StartWatch of a watch step; it lasts `watch_minutes`."""
+    p.issued = True
+    minutes = view.config.watch_minutes
+    mode = step.action
+    return act(Decision(StartWatch(villager.id, mode, step.target, minutes), target=step.target))
+
+
+def _watch_over(villager: Villager, p: Progress) -> bool:
+    """A watch step has run its course once its watch, started by this step, has ended."""
+    return p.issued and villager.watch is None
+
+
+def _guard(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
+    """Walk to the building, then stand there until the watch ends."""
+    if _watch_over(villager, p):
+        return DONE
+    if p.issued:
+        return CARRY_ON
+    building = view.state.buildings.get(str(step.target))
+    if building is None:
+        return fail(f"{step.target} is gone")
+    move = view.go(villager, view.tiles(building))
+    if move is not None:
+        return act(Decision(move, target=building.id))
+    return _start_watch(view, villager, step, p)
+
+
+def _keep_watch(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
+    if _watch_over(villager, p):
+        return DONE
+    return CARRY_ON if p.issued else _start_watch(view, villager, step, p)
+
+
+def _patrol(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
+    """Watch from the start, walking a loop of `patrol_radius` around the building: `p.count`
+    legs begun, `p.origin` the tile of the current one. Asked again mid-leg (an urgent need),
+    it repeats the same move, which the controller drops as redundant."""
+    if _watch_over(villager, p):
+        return DONE
+    building = view.state.buildings.get(str(step.target))
+    if building is None:
+        return fail(f"{step.target} is gone")
+    if not p.issued:
+        return _start_watch(view, villager, step, p)
+    if p.origin is not None and villager.pos != Coord(*p.origin):
+        return act(
+            Decision(MoveTo(villager.id, Coord(*p.origin), keep_watch=True), target=building.id)
+        )
+    r, (x, y) = view.config.patrol_radius, building.origin
+    legs = (Coord(x + r, y), Coord(x, y + r), Coord(x - r, y), Coord(x, y - r))
+    for skipped in range(len(legs)):
+        leg = legs[(p.count + skipped) % len(legs)]
+        if leg != villager.pos and view.walkable(leg):
+            p.count += skipped + 1
+            p.origin = (leg.x, leg.y)
+            move = MoveTo(villager.id, leg, keep_watch=True)
+            return act(Decision(move, target=building.id))
+    return fail(f"nowhere to patrol around {building.id}")
+
+
+def _follow(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
+    """Watch from the start, hopping one tile at a time toward the villager so the follower is
+    asked again each tick; it hops once the gap reaches `follow_distance`, so a walker stays
+    within that distance."""
+    if _watch_over(villager, p):
+        return DONE
+    if not p.issued:
+        return _start_watch(view, villager, step, p)
+    other = view.state.villagers.get(str(step.target))
+    if other is None:
+        return DONE
+    gap = villager.pos.manhattan(other.pos)
+    if gap < view.config.follow_distance:
+        return CARRY_ON
+    steps = [c for c in villager.pos.neighbours4() if view.walkable(c)]
+    nearest = min(steps, key=lambda c: (c.manhattan(other.pos), c.y, c.x), default=None)
+    if nearest is not None and nearest.manhattan(other.pos) < gap:
+        return act(Decision(MoveTo(villager.id, nearest, keep_watch=True), target=other.id))
+    move = view.go(villager, [other.pos])  # round an obstacle: the whole way
+    if move is None:
+        return CARRY_ON
+    return act(Decision(replace(move, keep_watch=True), target=other.id))
+
+
 HANDLERS: dict[str, Handler] = {
     "gather": _gather,
     "eat": _eat,
@@ -536,4 +624,8 @@ HANDLERS: dict[str, Handler] = {
     "talk": _talk,
     "give": _give,
     "inspect": _inspect,
+    "guard": _guard,
+    "patrol": _patrol,
+    "follow": _follow,
+    "keep_watch": _keep_watch,
 }

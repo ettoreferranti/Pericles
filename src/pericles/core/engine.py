@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from functools import partial
 
-from pericles.core import construction, exchange, lessons, life, lifecycle, promises, work
+from pericles.core import construction, exchange, lessons, life, lifecycle, promises, watch, work
 from pericles.core.config import EngineConfig
 from pericles.core.content.registry import Registry
 from pericles.core.context import Context
@@ -29,6 +29,7 @@ from pericles.core.intents import (
     SetHome,
     Sleep,
     StartAction,
+    StartWatch,
     Take,
     Wait,
 )
@@ -79,6 +80,7 @@ class Engine:
             AcceptCouple: partial(lifecycle.accept_couple, self.context),
             Give: partial(exchange.give, self.context),
             Converse: partial(exchange.converse, self.context),
+            StartWatch: partial(watch.start, self.context),
         }
         self._cache: tuple[TileMap, tuple[tuple[str, str, Coord], ...], TerrainCostField] | None = (
             None  # pragma: no mutate - cache sentinel; any non-matching value just forces a rebuild
@@ -131,12 +133,16 @@ class Engine:
                 sink.emit("intent_rejected", actor=intent.actor, intent=intent.kind, reason=reason)
                 continue
             acted.add(intent.actor)
-            work.interrupt(self.context, state.villagers[intent.actor], sink, cause="actor")
+            actor = state.villagers[intent.actor]
+            work.interrupt(self.context, actor, sink, cause="actor")
+            if not (isinstance(intent, MoveTo) and intent.keep_watch):
+                watch.end(actor, sink, watch.SLEEP if isinstance(intent, Sleep) else watch.INTENT)
             self._handlers[type(intent)](state, intent, sink)
         self._advance_work(state, sink)
         self._advance_movement(state, sink)
         for vid, cause in life.update_needs(self.context, state, sink):
             lifecycle.die(self.context, state, vid, cause, sink)
+        watch.settle(state, sink)
         lifecycle.births(self.context, state, sink)
         lifecycle.expire_proposals(state, sink)
         if (state.tick + 1) % self.config.calendar.ticks_per_day == 0:

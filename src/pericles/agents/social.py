@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from pericles.agents.config import AgentConfig, day_and_year
+from pericles.agents.config import AgentConfig, day_and_year, witness_range
 from pericles.agents.memories import (
     Embed,
     MemoryItem,
@@ -96,9 +96,7 @@ class Social:
                 continue
             text, actor = seen
             item = MemoryItem(event.tick, text, importance, (actor,), WITNESSED)
-            added.extend(
-                (vid, item) for vid in self._onlookers(state, actor, config.witness_radius)
-            )
+            added.extend((vid, item) for vid in self._onlookers(state, actor, config))
         for event in events:
             lost = discovered(event, state, calendar)
             importance = config.memory_importance.get(event.kind)
@@ -167,15 +165,18 @@ class Social:
             or any(state.villagers[vid].pos.manhattan(p) <= radius for p in points)
         ]
 
-    def _onlookers(self, state: WorldState, actor: str, radius: int) -> list[str]:
-        """Awake adults other than `actor` within `radius` of them, by id."""
+    def _onlookers(self, state: WorldState, actor: str, config: AgentConfig) -> list[str]:
+        """Awake adults other than `actor` within their witness range of them, by id."""
         where = self._where(state, actor)
         if where is None:
             return []
         return [
             vid
             for vid, v in sorted(state.villagers.items())
-            if vid != actor and v.adult and not sleeping(v) and v.pos.manhattan(where) <= radius
+            if vid != actor
+            and v.adult
+            and not sleeping(v)
+            and v.pos.manhattan(where) <= witness_range(config, v)
         ]
 
     def _where(self, state: WorldState, vid: str) -> Coord | None:

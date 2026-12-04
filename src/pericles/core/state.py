@@ -65,6 +65,23 @@ class Activity:
 
 
 @dataclass
+class Watch:
+    """A villager's standing watch: its mode, its target (a building, a villager or none)
+    and the tick it ends (REQ-SOC-021). Watching is not an `Activity`."""
+
+    mode: str
+    target: str | None
+    until_tick: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"mode": self.mode, "target": self.target, "until_tick": self.until_tick}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Watch:
+        return cls(str(data["mode"]), _optional_str(data["target"]), int(data["until_tick"]))
+
+
+@dataclass
 class Pregnancy:
     father: str
     due_tick: int
@@ -156,6 +173,7 @@ class Villager:
     model: str | None = None
     witnessed: list[dict[str, Any]] = field(default_factory=list)
     memories: list[dict[str, Any]] = field(default_factory=list)
+    watch: Watch | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -182,6 +200,7 @@ class Villager:
             "model": self.model,
             "witnessed": [dict(record) for record in self.witnessed],
             "memories": [dict(record) for record in self.memories],
+            "watch": None if self.watch is None else self.watch.to_dict(),
         }
 
     @classmethod
@@ -189,6 +208,7 @@ class Villager:
         activity = data["activity"]
         pregnancy = data["pregnancy"]
         last_birth = data["last_birth_tick"]
+        watch = data.get("watch")
         return cls(
             id=str(data["id"]),
             name=str(data["name"]),
@@ -213,6 +233,7 @@ class Villager:
             model=_optional_str(data["model"]),
             witnessed=[dict(record) for record in data["witnessed"]],
             memories=[dict(record) for record in data["memories"]],
+            watch=None if watch is None else Watch.from_dict(watch),
         )
 
 

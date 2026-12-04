@@ -240,7 +240,11 @@ def test_event_round_trip() -> None:
 
 
 def test_intent_sort_key_is_canonical() -> None:
-    assert MoveTo("a", Coord(1, 2)).sort_key() == ("a", "move_to", '{"actor":"a","target":[1,2]}')
+    assert MoveTo("a", Coord(1, 2)).sort_key() == (
+        "a",
+        "move_to",
+        '{"actor":"a","keep_watch":false,"target":[1,2]}',
+    )
     assert Wait("b").sort_key() == ("b", "wait", '{"actor":"b"}')
 
 

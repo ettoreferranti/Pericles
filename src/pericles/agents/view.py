@@ -7,7 +7,7 @@ from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Seq
 from dataclasses import dataclass, field
 from typing import Any, TypeVar, cast
 
-from pericles.agents.config import RELIEFS, AgentConfig
+from pericles.agents.config import RELIEFS, AgentConfig, witness_range
 from pericles.core.buildings import (
     COMMUNAL,
     Building,
@@ -310,14 +310,14 @@ class View:
         return building_tiles(building, self.ctx.registry)
 
     def watchers(self, villager: Villager) -> list[Villager]:
-        """The awake adults who could see `villager`: within `witness_radius`, by id."""
+        """The awake adults who could see `villager`: within their witness range, by id."""
         return [
             other
             for _, other in sorted(self.state.villagers.items())
             if other.id != villager.id
             and other.adult
             and not sleeping(other)
-            and other.pos.manhattan(villager.pos) <= self.config.witness_radius
+            and other.pos.manhattan(villager.pos) <= witness_range(self.config, other)
         ]
 
     def home(self, villager: Villager) -> Building | None:

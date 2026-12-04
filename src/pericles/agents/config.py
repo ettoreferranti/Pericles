@@ -6,6 +6,8 @@ import math
 from dataclasses import dataclass, field
 
 from pericles.core.calendar import Calendar
+from pericles.core.state import Villager
+from pericles.core.watch import AT_BUILDING
 
 RELIEFS = ("eat", "sleep", "shelter")
 MAX_LEVEL = 100.0
@@ -39,6 +41,10 @@ PLAN_ACTIONS = (
     "talk",
     "give",
     "inspect",
+    "guard",
+    "patrol",
+    "follow",
+    "keep_watch",
 )
 MINUTES_PER_HOUR = 60  # a unit, not a parameter
 HOURS_PER_DAY = 24  # a unit, not a parameter
@@ -50,6 +56,14 @@ def day_and_year(calendar: Calendar, tick: int) -> tuple[int, int]:
     """The 1-based day of the year and the 1-based year of `tick`."""
     when = calendar.time_of(tick)
     return when.day % calendar.days_per_year + 1, when.year + 1
+
+
+def witness_range(config: AgentConfig, villager: Villager) -> int:
+    """How far `villager` witnesses: `watch_radius` while guarding or patrolling, else
+    `witness_radius`."""
+    watch = villager.watch
+    guarding = watch is not None and watch.mode in AT_BUILDING
+    return config.watch_radius if guarding else config.witness_radius
 
 
 def ticks_for_hours(tick_minutes: int, hours: float) -> int:
@@ -188,6 +202,12 @@ class AgentConfig:
     dialogue_template: str = "dialogue.v2"
     witness_radius: int = 6
     witness_importance: dict[str, int] = field(default_factory=_witness_importance)
+    # Watching (M3b): guards and patrollers witness from `watch_radius`; each watch lasts
+    # `watch_minutes`; a patrol walks a loop of `patrol_radius` around its building.
+    watch_radius: int = 12
+    watch_minutes: int = 120
+    patrol_radius: int = 4
+    follow_distance: int = 2
     # Hybrid minds (ADR-0021)
     routine: RoutineConfig = field(default_factory=RoutineConfig)
 
@@ -320,6 +340,10 @@ def _problems(c: AgentConfig) -> list[str]:
         (c.dialogue_turn_minutes >= 1, "dialogue_turn_minutes must be at least 1"),
         (c.dialogues_per_day >= 0, "dialogues_per_day must be non-negative"),
         (c.witness_radius >= 1, "witness_radius must be at least 1"),
+        (c.watch_radius > c.witness_radius, "watch_radius must exceed witness_radius"),
+        (c.watch_minutes >= 1, "watch_minutes must be at least 1"),
+        (c.patrol_radius >= 1, "patrol_radius must be at least 1"),
+        (c.follow_distance >= 1, "follow_distance must be at least 1"),
         (
             all(1 <= v <= MAX_IMPORTANCE for v in c.witness_importance.values()),
             f"witness_importance values must be in 1..{MAX_IMPORTANCE}",
