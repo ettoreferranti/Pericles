@@ -8,7 +8,7 @@ import pytest
 from pericles.agents.config import DEFAULT_TRIGGERS, TRIGGERS, AgentConfig
 from pericles.agents.controller import Controller
 from pericles.agents.plan import ACTIONS, Catalog, Plan, Step, catalog_for, check_plan
-from pericles.agents.planmind import PlanMind, plan_minds
+from pericles.agents.planmind import PlanMind, Record, plan_minds
 from pericles.agents.routine import routine
 from pericles.agents.scripted import scripted_controller
 from pericles.agents.social import Social
@@ -20,11 +20,11 @@ from pericles.core.context import Context
 from pericles.core.engine import Engine
 from pericles.core.events import Event
 from pericles.core.geometry import Coord
-from pericles.core.intents import Intent, Intervene, Take
+from pericles.core.intents import Intent, Intervene, Take, Wait
 from pericles.core.inventory import Inventory
 from pericles.core.life import SLEEP, sleeping
 from pericles.core.nodes import Node
-from pericles.core.state import Activity, Villager, WorldState
+from pericles.core.state import Activity, Villager, Watch, WorldState
 from pericles.experiment.defaults import default_config
 from pericles.llm.cache import ResponseCache
 from pericles.llm.fake import FakeBackend, FakeRule
@@ -277,18 +277,13 @@ def take_started(actor: str, tick: int) -> Event:
 @pytest.mark.req("REQ-SOC-022")
 def test_guard_replans_on_seen_take(registry: Registry, make_world: MakeWorld) -> None:
     """AC1: a guarding LLM villager gets a plan request with trigger `saw_take` when a take
-    starts within `watch_radius`; a plain villager, a far take or a sleeping guard do not, and
-    the routine tier does not answer it even when a need is due."""
-    people = [
-        Villager("g", "Gus", Coord(4, 5), model="m"),
-        Villager("p", "Pia", Coord(5, 5), model="m"),
-        Villager("t", "Tom", Coord(15, 4)),
-    ]
+    starts within `watch_radius`; the exclusions are pinned in
+    `test_saw_take_rule`; and the routine tier does not answer it even when a need is due."""
+    people = [Villager("g", "Gus", Coord(4, 5), model="m"), Villager("t", "Tom", Coord(15, 4))]
     controller, engine, state, backend = llm_world(
         registry, make_world, people, [GUARD, REST, REST]
     )
     guard, mind = state.villagers["g"], mind_of(controller)
-    state.villagers["p"].model = None  # Pia is no LLM villager
     for _ in range(12):
         step_once(controller, engine, state)
         if guard.watch is not None:
@@ -304,11 +299,6 @@ def test_guard_replans_on_seen_take(registry: Registry, make_world: MakeWorld) -
     assert len(backend.calls) == calls + 1  # the LLM, not the routine tier, answered
     made = dict(notes)["plan_made"]
     assert "saw_take" in made["triggers"] and "plan_routine" not in dict(notes)
-    # beyond the watch radius: no trigger
-    state.villagers["t"].pos = Coord(23, 11)
-    guard.watch = None
-    mind.observe(state, [take_started("t", state.tick)])
-    assert mind.records["g"].pending == []
 
 
 @pytest.mark.req("REQ-SOC-022")
@@ -357,3 +347,56 @@ def test_target_replans_when_interrupted(registry: Registry, make_world: MakeWor
     assert dict(notes)["plan_made"]["triggers"] == ["interrupted"]
     assert len(backend.calls) == 2
     assert state.buildings["s0"].storage.items == {"wood": 3}
+
+
+@pytest.mark.req("REQ-SOC-022")
+def test_stopping_ones_own_work_does_not_fire_interrupted(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: a villager who ends their own take (cause actor) is not `interrupted`."""
+    people = [Villager("t", "Tom", Coord(13, 4), model="m")]
+    controller, engine, state, _ = llm_world(registry, make_world, people, [REST])
+    state.buildings["s0"].storage.add(registry, "wood", 3)
+    mind = mind_of(controller)
+    mind.records["t"] = Record()
+    engine.step(state, [Take("t", "s0", "wood", 1)])
+    assert state.villagers["t"].activity is not None
+    events = list(engine.step(state, [Wait("t")])[1])
+    assert [e.data["cause"] for e in events if e.kind == "work_interrupted"] == ["actor"]
+    mind.observe(state, events)
+    assert mind.records["t"].pending == []
+
+
+@pytest.mark.req("REQ-SOC-022")
+def test_saw_take_rule(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: `saw_take` fires for an awake guard or patroller other than the taker within
+    `watch_radius` of an engine-emitted `take_started`, and for nobody else. Every villager
+    here is an LLM villager, so only the firing rule excludes them."""
+    radius = AgentConfig().watch_radius
+    assert radius == 12
+    taker = Coord(13, 4)  # beside the store at (14, 4)
+    guarding, patrolling = Watch("guard", "b0", 999), Watch("patrol", "b0", 999)
+    # (id, position, watch, asleep)
+    cases = [
+        ("edge", Coord(1, 4), guarding, False),  # exactly watch_radius
+        ("patrol", Coord(13, 6), patrolling, False),
+        ("beyond", Coord(0, 4), guarding, False),  # one tile past it
+        ("asleep", Coord(13, 7), guarding, True),
+        ("follow", Coord(12, 4), Watch("follow", "t", 999), False),
+        ("keeper", Coord(12, 5), Watch("keep_watch", None, 999), False),
+        ("plain", Coord(12, 6), None, False),
+    ]
+    people = [Villager("t", "Tom", taker, model="m", watch=guarding)]  # a guarding taker
+    people += [Villager(vid, vid, at, model="m", watch=w) for vid, at, w, _ in cases]
+    controller, engine, state, _ = llm_world(registry, make_world, people, [REST])
+    state.buildings["s0"].storage.add(registry, "wood", 3)
+    mind = mind_of(controller)
+    mind.records = {vid: Record() for vid in state.villagers}
+    events = list(engine.step(state, [Take("t", "s0", "wood", 1)])[1])
+    assert "take_started" in kinds(events)
+    state.villagers["t"].watch = guarding  # the Take ended it; the taker still guards here
+    state.villagers["asleep"].activity = Activity(SLEEP, SLEEP, None, 0.0, 0.0, 0.0)
+    mind.observe(state, events)
+    fired = sorted(vid for vid, r in mind.records.items() if "saw_take" in r.pending)
+    assert fired == ["edge", "patrol"]
+    assert mind.take_woken() == {"edge", "patrol"}
