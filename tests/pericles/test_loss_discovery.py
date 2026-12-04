@@ -12,6 +12,7 @@ from pericles.core.content.registry import Registry
 from pericles.core.engine import Engine
 from pericles.core.events import Event
 from pericles.core.geometry import Coord
+from pericles.core.inspection import seed_views
 from pericles.core.intents import Deposit, Inspect, Intent, Sleep, Take
 from pericles.core.inventory import Inventory
 from pericles.core.state import Villager, WorldState
@@ -231,20 +232,95 @@ def test_inspect_needs_to_be_at_the_store(econ: Registry, make_world: MakeWorld)
 
 
 @pytest.mark.req("REQ-SOC-023")
-def test_store_seen_round_trips_and_old_snapshots_load(
-    econ: Registry, make_world: MakeWorld
-) -> None:
-    """The baseline is world state: saved and restored; an M3a snapshot without it loads empty."""
+def test_store_seen_round_trips(econ: Registry, make_world: MakeWorld) -> None:
+    """The baseline is world state: saved and restored."""
     state, _ = setup(make_world, econ)
     engine = Engine(econ)
     run(engine, state, [Deposit("a", "b0", "berries", 8)], 2)
     again = WorldState.from_dict(state.to_dict())
     assert again.store_seen == {"a": {"b0": {"berries": 8}}} == state.store_seen
+    assert again.store_seen_at == state.store_seen_at == {"a": {"b0": 0}}
     assert again.digest() == state.digest()
+
+
+@pytest.mark.req("REQ-SOC-023")
+def test_old_snapshot_without_store_seen_loads(econ: Registry, make_world: MakeWorld) -> None:
+    """An M3a snapshot without the baselines loads with both empty."""
+    state, _ = setup(make_world, econ)
     old = state.to_dict()
     del old["store_seen"]
     del old["store_seen_at"]
-    assert WorldState.from_dict(old).store_seen == {}
+    loaded = WorldState.from_dict(old)
+    assert loaded.store_seen == {} and loaded.store_seen_at == {}
+
+
+@pytest.mark.req("REQ-SOC-023")
+def test_ex_partner_take_is_a_loss(econ: Registry, make_world: MakeWorld) -> None:
+    """AC1: once the couple has split (partner links cleared, as a death also does), the
+    ex-partner's slow take is a loss the owner finds on next use."""
+    state, hut = setup(make_world, econ)
+    state.villagers["a"].partner = "b"
+    state.villagers["b"].partner = "a"
+    engine = Engine(econ)
+    run(engine, state, [Deposit("a", "b0", "berries", 8)], 1)
+    run(engine, state, [Take("b", "b0", "berries", 1)], 1)  # live partner: explained
+    state.villagers["a"].partner = None
+    state.villagers["b"].partner = None
+    run(engine, state, [Take("b", "b0", "berries", 2)], MINUTES + 1)
+    assert hut.storage.items == {"berries": 5}
+    events = run(engine, state, [Inspect("a", "b0")], 1)
+    assert [e["items"] for e in losses(events)] == [{"berries": 2}]
+
+
+@pytest.mark.req("REQ-SOC-023")
+def test_partner_shift_is_exact_without_a_clamp(econ: Registry, make_world: MakeWorld) -> None:
+    """AC1: baseline 3, a stranger deposits 5, the partner takes 6 and deposits 4, a thief takes
+    3. Held is 3+5-6+4-3 = 3 and the view is 3-6+4 = 1 (plus the stranger's 5 unseen): no loss."""
+    thief = Villager("c", "Cleo", Coord(3, 1))
+    state, hut = setup(make_world, econ, [thief])
+    state.villagers["a"].partner = "b"
+    state.villagers["b"].partner = "a"
+    state.villagers["a"].inventory = Inventory()
+    state.villagers["a"].inventory.add(econ, "berries", 3)
+    thief.inventory.add(econ, "berries", 5)
+    state.villagers["b"].inventory.add(econ, "berries", 4)
+    engine = Engine(econ)
+    run(engine, state, [Deposit("a", "b0", "berries", 3)], 1)
+    run(engine, state, [Deposit("c", "b0", "berries", 5)], 1)
+    run(engine, state, [Take("b", "b0", "berries", 6)], 1)
+    run(engine, state, [Deposit("b", "b0", "berries", 4)], 1)
+    run(engine, state, [Take("c", "b0", "berries", 3)], MINUTES + 1)
+    assert hut.storage.items == {"berries": 3}
+    assert losses(run(engine, state, [Inspect("a", "b0")], 1)) == []
+    assert state.store_seen["a"]["b0"] == {"berries": 3}
+
+
+@pytest.mark.req("REQ-SOC-023")
+def test_theft_before_the_owners_first_use_is_discovered(
+    econ: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: a stocked store the owner has never touched is robbed; the first use finds it."""
+    state, hut = setup(make_world, econ)
+    hut.storage.add(econ, "berries", 6)
+    seed_views(state)
+    engine = Engine(econ)
+    steal(engine, state, "b", 2)
+    events = run(engine, state, [Inspect("a", "b0")], 1)
+    assert [e["items"] for e in losses(events)] == [{"berries": 2}]
+    assert losses(events)[0]["since_tick"] == 0
+
+
+@pytest.mark.req("REQ-SOC-023")
+def test_completed_store_seeds_its_owners_baseline(econ: Registry, make_world: MakeWorld) -> None:
+    """AC1: a store's owners have seen it from the tick it completes."""
+    state, hut = setup(make_world, econ)
+    hut.complete = False
+    state.tick = 7
+    kid = Villager("k", "Kit", Coord(1, 1), adult=False)
+    state.villagers["k"] = kid
+    hut.ownership = Ownership("shared", ("a", "k"))
+    seed_views(state, hut)
+    assert state.store_seen == {"a": {"b0": {}}} and state.store_seen_at == {"a": {"b0": 7}}
 
 
 def discovery(owner: str = "a", tick: int = 12) -> Event:

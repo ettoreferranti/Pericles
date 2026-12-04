@@ -200,6 +200,7 @@ def _complete(ctx: Context, state: WorldState, building: Building, sink: EventSi
     destroyed = dict(sorted(building.delivered.items()))
     building.delivered = {}
     sink.emit("building_completed", building=building.id, kind=building.kind, destroyed=destroyed)
+    inspection.seed_views(state, building)
     tags = ctx.registry.buildings[building.kind].tags
     for vid in sorted(state.villagers):
         villager = state.villagers[vid]

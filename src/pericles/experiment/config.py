@@ -21,6 +21,7 @@ from pydantic import (
 
 from pericles.agents.config import AgentConfig
 from pericles.agents.prompt import TemplateError, load_template
+from pericles.core import inspection
 from pericles.core.buildings import Building, Ownership
 from pericles.core.config import EngineConfig
 from pericles.core.construction import site_problem
@@ -463,3 +464,4 @@ def _place_buildings(experiment: Experiment, state: WorldState, centre: Coord) -
             work_done=float(definition.build_work),  # as construction leaves a finished building
             complete=True,
         )
+    inspection.seed_views(state)

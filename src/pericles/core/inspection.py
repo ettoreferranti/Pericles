@@ -32,13 +32,19 @@ def moved(
         elif owner in state.store_seen and may_use(state.villagers[actor], building, state):
             seen = _view_of(state, owner, building.id)
             if seen is not None:
-                seen[item] = max(0, seen.get(item, 0) + delta)
+                seen[item] = seen.get(item, 0) + delta
 
 
 def inspect_store(state: WorldState, owner: str, building: Building, sink: EventSink) -> None:
     """The explicit inspection of `building` by `owner`; anyone else does nothing."""
     if owner in building.ownership.owners:
         _inspect(state, owner, building, sink, explained={})
+
+
+def _record(state: WorldState, owner: str, building: Building) -> None:
+    contents = dict(sorted(building.storage.totals().items()))
+    state.store_seen.setdefault(owner, {})[building.id] = contents
+    state.store_seen_at.setdefault(owner, {})[building.id] = state.tick
 
 
 def _inspect(
@@ -51,8 +57,8 @@ def _inspect(
     villager = state.villagers.get(owner)
     if villager is None or not villager.adult:
         return
-    contents = dict(sorted(building.storage.totals().items()))
     seen = _view_of(state, owner, building.id)
+    contents = building.storage.totals()
     if seen is not None:
         # what the owner expected to find: their last view, moved by what they just did
         expected = {i: seen.get(i, 0) + explained.get(i, 0) for i in {*seen, *explained}}
@@ -70,5 +76,14 @@ def _inspect(
                 since_tick=state.store_seen_at[owner][building.id],
                 until_tick=state.tick,
             )
-    state.store_seen.setdefault(owner, {})[building.id] = contents
-    state.store_seen_at.setdefault(owner, {})[building.id] = state.tick
+    _record(state, owner, building)
+
+
+def seed_views(state: WorldState, building: Building | None = None) -> None:
+    """Give every adult owner a first view of `building` (default: every owned building), as of
+    now, so a theft before the owner's first use is still found."""
+    for found in state.buildings.values() if building is None else (building,):
+        for owner in found.ownership.owners:
+            villager = state.villagers.get(owner)
+            if villager is not None and villager.adult:
+                _record(state, owner, found)
