@@ -185,6 +185,11 @@ class Controller:
             view.remember(villager.id, memory, decision.target, decision.job)
             if isinstance(decision.intent, Wait):
                 memory.idle_until = self._idle_until(state.tick, villager)
+                if villager.watch is None:
+                    continue
+                # A watch belongs to its step, and no watch step waits: this Wait comes from
+                # another step (`rest`, a dialogue), so send it to end the watch (REQ-SOC-021).
+                intents.append(decision.intent)
                 continue
             intents.append(decision.intent)
         intents.extend(self._converse(view, talks))

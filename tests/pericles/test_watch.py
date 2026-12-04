@@ -1,4 +1,4 @@
-"""Guard, patrol, follow and keep_watch (M3b; REQ-SOC-021, REQ-SOC-011 AC1)."""
+"""Guard, patrol, follow and keep_watch (M3b; REQ-SOC-021 AC1-AC3)."""
 
 import math
 from collections.abc import Callable, Sequence
@@ -21,7 +21,7 @@ from pericles.core.context import Context
 from pericles.core.engine import Engine
 from pericles.core.events import Event, EventSink
 from pericles.core.geometry import Coord
-from pericles.core.intents import WATCH_MODES, Intent, MoveTo, Sleep, StartWatch, Wait
+from pericles.core.intents import WATCH_MODES, Intent, MoveTo, Sleep, StartWatch, Take, Wait
 from pericles.core.life import SLEEP
 from pericles.core.state import Activity, Villager, Watch, WorldState
 from pericles.experiment.defaults import default_config
@@ -366,31 +366,38 @@ def watching(mode: str, vid: str, name: str, x: int, y: int) -> Villager:
 
 
 @pytest.mark.req("REQ-SOC-021")
-def test_guard_extends_witness_radius(make_world: MakeWorld) -> None:
-    """AC2: a take_unowned 10 tiles away is witnessed by a guard and a patroller, not by an
-    idle villager, nor by one who follows or keeps watch."""
+def test_guard_extends_witness_radius(life: Registry, make_world: MakeWorld) -> None:
+    """AC2: a slow take_unowned 10 tiles away is witnessed by a guard and a patroller, not by
+    an idle villager, nor by one who follows or keeps watch (all equally far: it is the
+    mode, not the distance, that decides); the guard's range ends at watch_radius."""
+    thief = person("a", "Ana", 0)
+    thief.watch = None
     state = make_world(
         ROWS,
         [
-            person("a", "Ana", 0),
-            watching("guard", "g", "Gus", 10, 1),
-            watching("patrol", "p", "Pia", 10, 2),
-            watching("follow", "f", "Fay", 10, 3),
-            watching("keep_watch", "k", "Kit", 10, 4),
-            person("i", "Ida", 10, 5),
-            person("n", "Ned", 4, 2),
+            thief,
+            watching("guard", "g", "Gus", 10, 0),
+            watching("patrol", "p", "Pia", 9, 1),
+            watching("follow", "f", "Fay", 8, 2),
+            watching("keep_watch", "k", "Kit", 7, 3),
+            person("i", "Ida", 6, 4),
+            person("n", "Ned", 3, 3),  # within witness_radius: sees it whatever it does
         ],
     )
-    state.buildings["s0"] = Building(
-        "s0", "storehouse", Coord(2, 2), Ownership("communal"), complete=True
-    )
-    added = observe(Social(), state, taking())
-    assert sorted(vid for vid, _ in added) == ["g", "n", "p"]
-    far = person("z", "Zed", 12, 0, watch=Watch("guard", None, 99))
-    state.villagers["z"] = far
-    assert "z" in {vid for vid, _ in observe(Social(), state, taking())}
-    far.pos = Coord(13, 0)
-    assert "z" not in {vid for vid, _ in observe(Social(), state, taking())}
+    hut = Building("b0", "hut", Coord(1, 0), Ownership("personal", ("o",)), complete=True)
+    hut.storage.add(life, "wood", 5)
+    state.buildings["b0"] = hut
+    engine = Engine(life)
+    events = run(engine, state, [Take("a", "b0", "wood", 2)], 11)
+    assert "take_unowned" in kinds(events)
+    config = AgentConfig()
+    assert config.witness_radius < 10 <= config.watch_radius
+    added = Social().observe(state, events, config, calendar=CALENDAR)
+    assert sorted({vid for vid, _ in added}) == ["g", "n", "p"]
+    state.villagers["g"].pos = Coord(12, 0)
+    assert "g" in {v for v, _ in Social().observe(state, events, config, calendar=CALENDAR)}
+    state.villagers["g"].pos = Coord(13, 0)
+    assert "g" not in {v for v, _ in Social().observe(state, events, config, calendar=CALENDAR)}
 
 
 @pytest.mark.req("REQ-SOC-021")
@@ -409,7 +416,7 @@ def test_view_watchers_use_the_watch_radius(registry: Registry, make_world: Make
     assert [v.id for v in view.watchers(state.villagers["a"])] == ["g"]
 
 
-@pytest.mark.req("REQ-SOC-011")
+@pytest.mark.req("REQ-SOC-021")
 def test_sleepers_witness_nothing(make_world: MakeWorld, registry: Registry) -> None:
     """AC3: a sleeping guard witnesses nothing, and is not among who could see you."""
     guard = watching("guard", "g", "Gus", 8, 0)
@@ -648,6 +655,14 @@ def test_follow_hops_toward_the_target_and_waits_when_close(
 # ---- agents: controller ------------------------------------------------------------------
 
 
+class Script:
+    def __init__(self, make: Callable[[Villager], Decision | None]) -> None:
+        self.make = make
+
+    def decide(self, view: View, villager: Villager) -> Decision | None:
+        return self.make(villager)
+
+
 class Idle:
     def decide(self, view: View, villager: Villager) -> Decision | None:
         return None
@@ -679,3 +694,40 @@ def test_a_follower_is_asked_again_next_tick_while_others_idle_longer(
     assert ctrl.memory["a"].idle_until == state.tick + 1
     assert ctrl.memory["b"].idle_until == state.tick + config.idle_ticks
     assert ctrl.memory["c"].idle_until == state.tick + config.idle_ticks
+
+
+@pytest.mark.req("REQ-SOC-021")
+def test_a_watch_ends_when_the_plan_moves_on_to_rest(life: Registry, make_world: MakeWorld) -> None:
+    """AC1: the watch belongs to its step. A guard who re-plans onto `rest` (a Wait the
+    controller used to swallow) has the Wait sent, so the watch ends with reason intent on
+    the next tick; watch moves and a watcher's own idle carry-on are untouched."""
+    state = make_world(
+        ROWS,
+        [person("a", "Ana", 0), person("b", "Bo", 3), person("c", "Cy", 5), person("d", "Di", 7)],
+    )
+    house(state)
+    engine = Engine(life)
+    for vid, mode, target in (("a", "guard", "b0"), ("b", "guard", "b0"), ("c", "patrol", "b0")):
+        engine.step(state, [StartWatch(vid, mode, target, 30)])
+    state.villagers["d"].watch = None
+
+    def decide(v: Villager) -> Decision | None:
+        if v.id == "a":
+            return Decision(Wait(v.id))  # rest
+        if v.id == "b":
+            return None  # the guard step carrying on
+        if v.id == "c":
+            return Decision(MoveTo(v.id, Coord(6, 0), keep_watch=True), target="b0")
+        return Decision(Wait(v.id))  # a rester with no watch: nothing to send
+
+    ctrl = Controller(
+        Context.build(life, default_config()), AgentConfig(), Script(decide), Script(decide)
+    )
+    intents = ctrl.intents(state)
+    assert sorted((i.actor, i.kind) for i in intents) == [("a", "wait"), ("c", "move_to")]
+    events = engine.step(state, intents)[1]
+    assert data(events, "watch_ended") == [
+        {"actor": "a", "mode": "guard", "target": "b0", "reason": "intent"}
+    ]
+    assert state.villagers["a"].watch is None
+    assert state.villagers["b"].watch is not None and state.villagers["c"].watch is not None
