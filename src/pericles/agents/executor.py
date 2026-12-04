@@ -11,7 +11,7 @@ from pericles.agents import rules
 from pericles.agents.config import ticks_for_hours
 from pericles.agents.plan import Step, talkable
 from pericles.agents.view import CONSTRUCT, PLACE, Decision, View
-from pericles.core.buildings import COMMUNAL, Building, footprint, remaining_cost
+from pericles.core.buildings import Building, footprint, remaining_cost
 from pericles.core.intents import (
     AcceptCouple,
     Construct,
@@ -340,7 +340,7 @@ def _site(view: View, villager: Villager, kind: str, p: Progress) -> Building | 
     if move is not None:
         return act(Decision(move, target=PLACE + kind))
     p.origin = (origin.x, origin.y)
-    place = PlaceBuilding(villager.id, kind, origin, ownership=COMMUNAL)
+    place = PlaceBuilding(villager.id, kind, origin, ownership=view.ownership_for(kind))
     return act(Decision(place, target=PLACE + kind))
 
 

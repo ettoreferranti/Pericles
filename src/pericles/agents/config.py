@@ -9,6 +9,7 @@ from pericles.core.calendar import Calendar
 
 RELIEFS = ("eat", "sleep", "shelter")
 MAX_LEVEL = 100.0
+HOUSE_OWNERSHIP = ("communal", "personal")
 TRIGGERS = ("idle", "step_completed", "step_failed", "need", "periodic", "dialogue")  # ADR-0018 §2
 # step_completed is off by default: a finished step moves on to the next step (ADR-0018 §2).
 DEFAULT_TRIGGERS = ("idle", "step_failed", "need", "periodic", "dialogue")
@@ -132,6 +133,7 @@ class AgentConfig:
     # Building
     house_building: str = "house"
     store_building: str = "storehouse"
+    house_ownership: str = "communal"  # who owns a house its builder places (HOUSE_OWNERSHIP)
     site_search_radius: int = 12
     site_gap: int = 1
     max_builders: int = 3
@@ -250,6 +252,7 @@ def _problems(c: AgentConfig) -> list[str]:
         (all(v >= 0 for v in non_negative), "amounts, weights and radii must be non-negative"),
         (all(v > 0 for v in positive), "cells, tick counts and builder limits must be positive"),
         (bool(c.house_building and c.store_building), "building ids must be non-empty"),
+        (c.house_ownership in HOUSE_OWNERSHIP, f"house_ownership must be one of {HOUSE_OWNERSHIP}"),
         (
             all(
                 v > 0

@@ -43,9 +43,10 @@ Must · M2 · Implemented
 - AC2: Reflection outputs are validated and applied atomically. Invalid reflection is skipped and logged.
 
 ### REQ-AGT-008: Scripted behaviour
-Must · M1 · Implemented
+Must · M1 · Accepted
 - AC1: A utility-AI behaviour exists that keeps a villager alive (eat when hungry, sleep when tired, work by skill otherwise).
 - AC2: It is used for children, as the LLM fallback, and for an all-scripted baseline experiment.
+- AC3: An optional opportunist rule (`agents.scripted.opportunist`, off by default; scripted adults only) takes food from the nearest private store when the villager is hungry, has no food at hand and no usable store holding food, and only when no other awake adult is within `witness_radius` of that store. Its plans are labelled `template: "opportunist"` so analysis and chronicle can tell them apart.
 
 ### REQ-AGT-009: Personality
 Must · M2 · Implemented

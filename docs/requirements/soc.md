@@ -65,16 +65,17 @@ Must · M2 · Implemented
 - AC2: Opinions are updated by reflection outputs and by built-in event rules (e.g. promise broken → trust decrease).
 
 ### REQ-SOC-011: Witnessing
-Must · M3 · Implemented
+Must · M3 · Accepted
 - AC1: When an action completes, every adult within `witness_radius` (and awake) receives a memory of the plain fact (actor, action, target, items), without a "violation" label.
 - AC2: An actor knows who could see them (the villagers within radius are part of their perception), so they can choose to act unseen.
 - AC3: Witnessing is deterministic given the state (no randomness beyond the seeded RNG).
+- Note (M3b): a take from a store the actor may not use (not an owner, not an owner's partner, not communal) is a multi-tick activity, so passers-by can see it start and intervene (REQ-SOC-022); the existing completion rule above is unchanged.
 
 ### REQ-SOC-012: Reports, accusations and hearsay
 Must · M3 · Accepted
-- AC1: Dialogue intents include `report` (tell about a third party's act) and `accuse` (claim a third party broke a law). Board posts may be marked as accusations.
+- AC1: Dialogue intents include `report` (tell about a third party's act) and `accuse` (claim a third party did a specific act: took from someone, or broke a promise; law-based accusations arrive with M3c). Board posts may be marked as accusations.
 - AC2: A listener stores a received report as hearsay memory, with its source and the claimed fact.
-- AC3: Every accusation is checked against ground truth by the analysis (true, false, or unverifiable). The truth value is never visible to villagers.
+- AC3: Every accusation is checked against ground truth by the analysis (true, false, or unverifiable), by a verdict table per act kind (`took_from`, `broke_promise`, `other`). The truth value is never visible to villagers.
 - AC4: Hearsay can be passed on. The chain of sources is preserved.
 
 ### REQ-SOC-013: Reputation
@@ -135,7 +136,7 @@ Must · M3 · Accepted
 
 ### REQ-SOC-021: Watch actions
 Must · M3 · Accepted
-- AC1: The action catalog includes `guard(building)`, `patrol(area)`, `follow(villager)` and `keep_watch` (stay awake at night at reduced energy).
+- AC1: The action catalog includes `guard(building)`, `patrol(building)` (the area is anchored on a building; the town square is the board), `follow(villager)` and `keep_watch` (stay awake at night at reduced energy).
 - AC2: A guarding or patrolling villager has an extended `watch_radius` for witnessing.
 - AC3: Sleeping villagers witness nothing (see REQ-SOC-011 AC1).
 
@@ -146,6 +147,7 @@ Must · M3 · Accepted
 
 ### REQ-SOC-023: Loss discovery
 Must · M3 · Accepted
-- AC1: When the owner (or office holder responsible for a communal store) inspects a store, they receive a memory of any unexplained decrease since their last inspection: items, amount and time window, without the culprit's identity.
+- AC1: When the owner inspects a store, they receive a memory of any unexplained decrease since their last inspection: items, amount and time window, without the culprit's identity. Loss discovery for an office holder responsible for a communal store is deferred to M3d (offices).
 - AC2: Inspection happens automatically whenever the owner uses the store, and can be an explicit action.
+- Note (M3b): a personal store is shared by its owners and their current partners (`may_use`), so a partner's use counts as the owner's own and inspection by either refreshes what is last seen.
 

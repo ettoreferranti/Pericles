@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pericles.core.content.registry import Registry
 from pericles.core.geometry import Coord
 from pericles.core.inventory import Inventory
+
+if TYPE_CHECKING:
+    from pericles.core.state import Villager, WorldState
 
 COMMUNAL = "communal"  # everyone owns it; it lists no owners
 OWNERSHIP_KINDS = ("personal", "shared", COMMUNAL)
@@ -117,3 +120,14 @@ def housing_capacity(registry: Registry, building: Building) -> int:
 
 def storage_capacity(registry: Registry, building: Building) -> int:
     return registry.buildings[building.kind].storage if building.complete else 0
+
+
+def may_use(villager: Villager, building: Building, state: WorldState) -> bool:
+    """Whether `building` is the villager's to use: communal, owned by them, or owned by their
+    current (living) partner (REQ-SOC-023). A death clears the partner link, so an ex-partner
+    of a dead owner no longer qualifies."""
+    ownership = building.ownership
+    if ownership.owned_by(villager.id):
+        return True
+    partner = villager.partner
+    return partner is not None and partner in state.villagers and ownership.owned_by(partner)

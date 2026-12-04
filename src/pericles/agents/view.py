@@ -13,6 +13,7 @@ from pericles.core.buildings import (
     Building,
     building_tiles,
     footprint,
+    may_use,
     near,
     remaining_cost,
 )
@@ -353,21 +354,30 @@ class View:
         return self._storage
 
     def _usable_stores(self, villager: Villager) -> tuple[Building, ...]:
-        """The stores `villager` may use and does not avoid, by id (avoidance is fixed while
-        minds decide: only `Controller.observe` changes it)."""
+        """The stores `villager` may use (their household's, then the communal ones) and does
+        not avoid, by id (avoidance is fixed while minds decide: only `Controller.observe`
+        changes it)."""
         usable = self._usable.get(villager.id)
         if usable is None:
             memory = self.memory.get(villager.id)
             avoid = memory.avoid if memory is not None else {}
             tick = self.state.tick
             communal, owners, ids = self._store_owners()
-            if villager.id in owners or any(
-                until > tick and target in ids for target, until in avoid.items()
+            if (
+                villager.id in owners
+                or (villager.partner is not None and villager.partner in owners)
+                or any(until > tick and target in ids for target, until in avoid.items())
             ):
+                # the household's stores first, then the communal ones
+                stores = self._storehouses()
+                mine = (b for b in stores if b.ownership.kind != COMMUNAL)
                 usable = tuple(
                     b
-                    for b in self._storehouses()
-                    if b.ownership.owned_by(villager.id) and avoid.get(b.id, tick) <= tick
+                    for b in (
+                        *(b for b in mine if may_use(villager, b, self.state)),
+                        *communal,
+                    )
+                    if avoid.get(b.id, tick) <= tick
                 )
             else:  # no store of its own and none avoided: just the communal ones
                 usable = communal
@@ -385,6 +395,10 @@ class View:
                 frozenset(b.id for b in stores),
             )
         return self._owners
+
+    def ownership_for(self, kind: str) -> str:
+        """The ownership a placed building of `kind` gets: houses follow `house_ownership`."""
+        return self.config.house_ownership if kind == self.config.house_building else COMMUNAL
 
     def stores(self, villager: Villager) -> list[Building]:
         return sorted(

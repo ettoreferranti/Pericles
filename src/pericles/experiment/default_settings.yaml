@@ -61,6 +61,7 @@ agents:
   skill_weight: 1.0
   house_building: house
   store_building: storehouse
+  house_ownership: communal
   site_search_radius: 12
   site_gap: 1
   max_builders: 3

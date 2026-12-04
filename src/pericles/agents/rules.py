@@ -6,7 +6,7 @@ import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from pericles.agents.view import CONSTRUCT, PLACE, Decision, View
-from pericles.core.buildings import COMMUNAL, footprint, remaining_cost
+from pericles.core.buildings import footprint, remaining_cost
 from pericles.core.content.schema import ActionDef
 from pericles.core.geometry import Coord
 from pericles.core.intents import (
@@ -308,7 +308,9 @@ def build(view: View, villager: Villager) -> Decision | None:
         return None
     step = view.go(villager, footprint(origin, registry.buildings[kind].footprint))
     intent = (
-        step if step is not None else PlaceBuilding(villager.id, kind, origin, ownership=COMMUNAL)
+        step
+        if step is not None
+        else PlaceBuilding(villager.id, kind, origin, ownership=view.ownership_for(kind))
     )
     return Decision(intent, target=PLACE + kind)
 
