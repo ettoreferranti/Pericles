@@ -316,7 +316,7 @@ def test_villagers_with_a_model_plan_through_the_gateway(tmp_path: Path) -> None
     assert made[0].data["triggers"] == ["idle"] and made[0].data["model"] == "m"
     assert {e.data["actor"] for e in made} == {"a", "b"}
     assert not [e for e in events if e.kind in ("plan_invalid", "mind_fallback")]
-    versions = {"plan": "plan.v4", "reflection": "reflect.v1"}
+    versions = {"plan": "plan.v5", "reflection": "reflect.v1"}
     assert rows and all(r.template == versions[r.kind] for r in rows)
     assert {r.kind for r in rows} == {"plan", "reflection"}
     assert [e.data["actor"] for e in events if e.kind == "reflected"] == ["a", "b"]
@@ -381,7 +381,7 @@ def test_template_version_is_in_meta_json(tmp_path: Path) -> None:
     session.close()
     meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
     assert meta["templates"] == {
-        "plan": "plan.v4",
+        "plan": "plan.v5",
         "reflect": "reflect.v1",
         "dialogue": "dialogue.v2",
     }
@@ -477,7 +477,7 @@ def test_runs_with_an_embedder_log_embed_calls_and_meta_lists_reflect(tmp_path: 
     assert embeds and all(r.valid and r.backend_model == "fake-embed" for r in embeds)
     meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
     assert meta["templates"] == {
-        "plan": "plan.v4",
+        "plan": "plan.v5",
         "reflect": "reflect.v1",
         "dialogue": "dialogue.v2",
     }
@@ -617,7 +617,7 @@ def test_runs_with_dialogue_log_dialogue_calls_and_meta_lists_it(tmp_path: Path)
     assert trade.data["dialogue"] == turns[0].data["dialogue"]
     meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
     assert meta["templates"] == {
-        "plan": "plan.v4",
+        "plan": "plan.v5",
         "reflect": "reflect.v1",
         "dialogue": "dialogue.v2",
     }

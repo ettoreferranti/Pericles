@@ -212,6 +212,12 @@ def _map(data: object, registry: Registry, engine: EngineConfig) -> MapParams:
     return params
 
 
+def _check_engine(engine: EngineConfig, registry: Registry) -> None:
+    kind = engine.board_building  # "" means no board; anything else must be a building
+    if kind and kind not in registry.buildings:
+        raise ExperimentError(f"engine.board_building: unknown building {kind!r}")
+
+
 def _check_agents(agents: AgentConfig, registry: Registry) -> None:
     for name, attribute in (("house_building", "housing"), ("store_building", "storage")):
         kind = getattr(agents, name)
@@ -349,6 +355,7 @@ def experiment_from_mapping(raw: object, base_dir: Path) -> Experiment:
         agents = agent_config_from_mapping(agents_data, "agents")
         llm = _llm_paths(llm_config_from_mapping(merged("llm", raw.get("llm")), "llm"), base_dir)
         _check_agents(agents, registry)
+        _check_engine(engine, registry)
         params = _map(raw["map"], registry, engine)
         population = _population(raw["population"], registry, engine)
         _check_models(population, engine, llm)

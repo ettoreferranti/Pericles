@@ -89,7 +89,7 @@ agents:
   prompt_budget_tokens: 2000
   chars_per_token: 4.0
   triggers: [idle, step_failed, need, periodic, dialogue, saw_take, interrupted]  # add step_completed to re-ask after every step
-  plan_template: plan.v4
+  plan_template: plan.v5
   steering_phrases:
     - you must obey
     - you must follow the law

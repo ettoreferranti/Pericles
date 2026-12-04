@@ -95,7 +95,7 @@ def plan(
         steps=steps,
         triggers=["idle"],
         model="llama",
-        template="plan.v4",
+        template="plan.v5",
         retries=0,
     )
 

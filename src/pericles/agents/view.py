@@ -321,7 +321,8 @@ class View:
         recall = self.config.board_recall_days * self.ctx.config.calendar.ticks_per_day
         if visited is None or self.state.tick - visited > recall:
             return []
-        return self.social.board[::-1][: self.config.board_visible_posts]
+        seen = [p for p in reversed(self.social.board) if p.tick <= visited]  # only what was there
+        return seen[: self.config.board_visible_posts]
 
     def watchers(self, villager: Villager) -> list[Villager]:
         """The awake adults who could see `villager`: within their witness range, by id."""

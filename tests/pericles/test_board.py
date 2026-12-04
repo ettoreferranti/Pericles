@@ -1,8 +1,10 @@
 """The town-square board: posts, square visits and what visitors see (M3b; REQ-SOC-004)."""
 
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
+import yaml
 
 from pericles.agents.config import STEERING, AgentConfig
 from pericles.agents.executor import Outcome, Progress
@@ -20,8 +22,10 @@ from pericles.core.geometry import Coord
 from pericles.core.intents import MoveTo
 from pericles.core.intents import Post as PostIntent
 from pericles.core.state import Villager, WorldState
+from pericles.experiment.config import ExperimentError, experiment_from_mapping
 from pericles.experiment.defaults import default_config
 
+GOLDEN = Path(__file__).parents[1] / "golden"
 MakeWorld = Callable[..., WorldState]
 ROWS = ("..............", "..............", "..............")
 CALENDAR = default_config().calendar
@@ -222,7 +226,7 @@ def test_prompt_lists_posts_as_plain_facts(registry: Registry, make_world: MakeW
     )
     social.visit_square(state, Context.build(registry, default_config()))
     view = view_with(registry, state, social)
-    template = load_template("plan.v4")
+    template = load_template("plan.v5")
     catalog = catalog_for(view, state.villagers["a"])
     situation = Situation(("idle",), None, 0, None)
     user = plan_messages(view, state.villagers["a"], situation, catalog, template)[1].content
@@ -273,3 +277,40 @@ def test_post_step_walks_to_the_board_then_posts_once(
     assert run(state, "a", step, progress)[0].done
     state.buildings["b0"].complete = False
     assert run(state, "a", step)[0].failed is not None
+
+
+@pytest.mark.req("REQ-SOC-004")
+def test_a_visitor_does_not_see_posts_made_after_their_visit(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: perception needs presence: posts made after a villager's last visit stay unseen
+    until they visit again."""
+    state = square(make_world)
+    social = Social()
+    social.observe(state, [post_event(5, 0), post_event(6, 0)], AgentConfig(), calendar=CALENDAR)
+    social.square_visits["a"] = 5
+    state.tick = 7
+    seen = view_with(registry, state, social).board_for(state.villagers["a"])
+    assert [p.post_id for p in seen] == ["post-5-0"]
+    social.square_visits["a"] = 7
+    seen = view_with(registry, state, social).board_for(state.villagers["a"])
+    assert [p.post_id for p in seen] == ["post-6-0", "post-5-0"]
+
+
+@pytest.mark.req("REQ-SOC-004")
+def test_an_unknown_board_building_is_an_error() -> None:
+    """AC1: a typo in engine.board_building fails loudly; an empty value means no board."""
+    raw = yaml.safe_load((GOLDEN / "village.yaml").read_text("utf-8"))
+    raw.setdefault("engine", {})["board_building"] = "borad"
+    with pytest.raises(ExperimentError, match=r"engine\.board_building: unknown building .borad."):
+        experiment_from_mapping(raw, GOLDEN)
+    raw["engine"]["board_building"] = ""
+    experiment_from_mapping(raw, GOLDEN)
+
+
+@pytest.mark.req("REQ-SOC-004")
+def test_plan_v5_carries_the_text_field_and_v4_is_unchanged() -> None:
+    """AC1: plan.v5 is the default and shows `text`; plan.v4 keeps its pinned text."""
+    assert AgentConfig().plan_template == "plan.v5"
+    assert '"text"' in load_template("plan.v5").system.template
+    assert '"text"' not in load_template("plan.v4").system.template
