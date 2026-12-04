@@ -20,6 +20,7 @@ from pericles.core.intents import (
     Deposit,
     Eat,
     Give,
+    Inspect,
     PlaceBuilding,
     ProposeCouple,
     Research,
@@ -302,6 +303,20 @@ def _take(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
     )
 
 
+def _inspect(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
+    """Walk to one of your own stores and look it over (REQ-SOC-023 AC2)."""
+    if p.issued:
+        return DONE
+    building = view.state.buildings.get(str(step.target))
+    if building is None or villager.id not in building.ownership.owners:
+        return fail(f"{step.target} is not your store")
+    move = view.go(villager, view.tiles(building))
+    if move is not None:
+        return act(Decision(move, target=building.id))
+    p.issued = True
+    return act(Decision(Inspect(villager.id, building.id), target=building.id))
+
+
 def _working(view: View, building: Building) -> int:
     """Villagers working at `building`, counted as the engine counts them (core.work)."""
     return sum(
@@ -520,4 +535,5 @@ HANDLERS: dict[str, Handler] = {
     "research": _research,
     "talk": _talk,
     "give": _give,
+    "inspect": _inspect,
 }

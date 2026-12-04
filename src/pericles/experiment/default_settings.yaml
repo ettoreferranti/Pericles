@@ -125,6 +125,7 @@ agents:
     taught: 6
     help_refused: 6
     dialogue_declined: 3
+    loss_discovered: 7
   reflection_hour: 21                   # hour of the day, 0..23
   reflection_template: reflect.v1
   reflection_recent: 20                 # recent memories shown to the reflection

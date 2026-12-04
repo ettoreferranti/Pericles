@@ -38,6 +38,7 @@ PLAN_ACTIONS = (
     "research",
     "talk",
     "give",
+    "inspect",
 )
 MINUTES_PER_HOUR = 60  # a unit, not a parameter
 HOURS_PER_DAY = 24  # a unit, not a parameter
@@ -90,6 +91,7 @@ def _memory_importance() -> dict[str, int]:
         "taught": 6,
         "help_refused": 6,
         "dialogue_declined": 3,
+        "loss_discovered": 7,
     }
 
 

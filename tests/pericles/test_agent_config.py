@@ -129,6 +129,7 @@ def test_memory_and_reflection_defaults() -> None:
         "taught": 6,
         "help_refused": 6,
         "dialogue_declined": 3,
+        "loss_discovered": 7,
     }
     assert (c.reflection_hour, c.reflection_template, c.reflection_recent) == (21, "reflect.v1", 20)
     assert (c.reflection_max_memories, c.reflection_max_goals) == (3, 3)
@@ -207,6 +208,7 @@ def test_dialogue_and_exchange_defaults() -> None:
         "taught": 6,
         "help_refused": 6,
         "dialogue_declined": 3,
+        "loss_discovered": 7,
     }.items():
         assert c.memory_importance[kind] == importance
     assert c.opinion_rules["promise_kept"] == 0.1

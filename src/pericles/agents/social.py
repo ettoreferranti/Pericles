@@ -6,7 +6,14 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from pericles.agents.config import AgentConfig, day_and_year
-from pericles.agents.memories import Embed, MemoryItem, MemoryStore, notable, witnessed
+from pericles.agents.memories import (
+    Embed,
+    MemoryItem,
+    MemoryStore,
+    discovered,
+    notable,
+    witnessed,
+)
 from pericles.agents.opinions import Opinions
 from pericles.core.calendar import Calendar
 from pericles.core.events import Event
@@ -92,6 +99,12 @@ class Social:
             added.extend(
                 (vid, item) for vid in self._onlookers(state, actor, config.witness_radius)
             )
+        for event in events:
+            lost = discovered(event, state, calendar)
+            importance = config.memory_importance.get(event.kind)
+            if lost is not None and importance is not None and lost[0] in state.villagers:
+                # only the owner finds out, and the memory is about no one
+                added.append((lost[0], MemoryItem(event.tick, lost[1], importance, (), WITNESSED)))
         self.ensure_vectors((item.text for _, item in added), state.tick, embed)
         for vid, item in added:
             self.memories.add(vid, item, config.memory_max)

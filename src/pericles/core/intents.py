@@ -76,6 +76,12 @@ class Take(Intent):
 
 
 @dataclass(frozen=True)
+class Inspect(Intent):
+    building: str
+    kind: ClassVar[str] = "inspect"
+
+
+@dataclass(frozen=True)
 class Craft(Intent):
     recipe: str
     building: str

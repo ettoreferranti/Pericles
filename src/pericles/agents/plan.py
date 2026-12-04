@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pericles.agents import rules
 from pericles.agents.view import View
+from pericles.core.buildings import storage_capacity
 from pericles.core.life import sleeping
 from pericles.core.state import Villager
 
@@ -30,6 +31,7 @@ Action = Literal[
     "research",
     "talk",
     "give",
+    "inspect",
 ]
 ACTIONS: tuple[str, ...] = typing.get_args(Action)
 NO_TARGET = frozenset({"sleep", "rest", "go_home", "move_in"})
@@ -55,6 +57,7 @@ USAGE = {
     "research": "research <technology>: study a technology at its workplace",
     "talk": "talk <villager>: walk up to them and talk",
     "give": "give <villager> <item> [qty]: hand items over",
+    "inspect": "inspect <store>: go to one of your own stores and look at what it holds",
 }
 
 
@@ -127,6 +130,13 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
         }
     )
     seen_stores = tuple(building.id for building, _ in view.visible_stores(villager))
+    own_stores = tuple(
+        sorted(
+            b.id
+            for b in state.buildings.values()
+            if villager.id in b.ownership.owners and storage_capacity(registry, b) > 0
+        )
+    )
     partners: tuple[str, ...] = ()
     if villager.partner is None:
         partners = tuple(
@@ -169,6 +179,7 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
         "research": tuple(researchable),
         "talk": partners_to_talk,
         "give": tuple(o.id for o in in_sight),
+        "inspect": own_stores,
     }
     unavailable = {}
     hunger, eat_at = view.level(villager, "eat"), view.config.act_at["eat"]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+from pericles.core import inspection
 from pericles.core.buildings import (
     COMMUNAL,
     Building,
@@ -19,7 +20,7 @@ from pericles.core.content.schema import BuildingDef
 from pericles.core.context import Context, reject
 from pericles.core.events import EventSink
 from pericles.core.geometry import Coord
-from pericles.core.intents import Construct, Deliver, Deposit, Intent, PlaceBuilding, Take
+from pericles.core.intents import Construct, Deliver, Deposit, Inspect, Intent, PlaceBuilding, Take
 from pericles.core.inventory import fits, transfer
 from pericles.core.state import Villager, WorldState
 from pericles.core.work import EPSILON, finish, record_take, start_work, used_tools, work_speed
@@ -246,6 +247,22 @@ def deposit(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) ->
     sink.emit(
         "item_deposited", actor=villager.id, building=building.id, item=intent.item, qty=intent.qty
     )
+    inspection.moved(state, villager.id, building, intent.item, intent.qty, sink)
+    return None
+
+
+def inspect(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> None:
+    """An owner looks over their own store (REQ-SOC-023 AC2). A store that is not theirs is
+    ignored without a word."""
+    assert isinstance(intent, Inspect)
+    building = state.buildings.get(intent.building)
+    if building is None:
+        return reject(sink, intent, "unknown_building")
+    if storage_capacity(ctx.registry, building) == 0:
+        return reject(sink, intent, "no_storage")
+    if not near(state.villagers[intent.actor].pos, building_tiles(building, ctx.registry)):
+        return reject(sink, intent, "not_at_location")
+    inspection.inspect_store(state, intent.actor, building, sink)
     return None
 
 

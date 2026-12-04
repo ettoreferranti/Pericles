@@ -7,7 +7,12 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from pericles.agents.config import MAX_IMPORTANCE, AgentConfig, day_and_year
+from pericles.agents.config import (
+    MAX_IMPORTANCE,
+    MINUTES_PER_HOUR,
+    AgentConfig,
+    day_and_year,
+)
 from pericles.core.buildings import COMMUNAL, Building
 from pericles.core.calendar import Calendar
 from pericles.core.events import Event
@@ -174,6 +179,28 @@ def notable(
         return None
     text, about = found
     return text, tuple(sorted(set(about)))
+
+
+def _clock(calendar: Calendar, tick: int) -> str:
+    """ "day 2 08:10": the day of the year and the time of day of `tick`."""
+    day, _ = day_and_year(calendar, tick)
+    minute = calendar.time_of(tick).minute_of_day
+    return f"day {day} {minute // MINUTES_PER_HOUR:02d}:{minute % MINUTES_PER_HOUR:02d}"
+
+
+def discovered(event: Event, state: WorldState, calendar: Calendar) -> tuple[str, str] | None:
+    """`(owner, text)` for a `loss_discovered` event: what is missing and when it went, and
+    nothing about who took it (REQ-SOC-023 AC1; the world does not know either)."""
+    if event.kind != "loss_discovered":
+        return None
+    d = event.data
+    building = state.buildings.get(str(d["store"]))
+    store = building.kind if building is not None else "store"
+    window = (
+        f"{_clock(calendar, int(d['since_tick']))} and {_clock(calendar, int(d['until_tick']))}"
+    )
+    text = f"{bundle(d['items'])} missing from your {store}, sometime between {window}."
+    return str(d["owner"]), text
 
 
 def _store(building: Building, names: Mapping[str, str]) -> str:

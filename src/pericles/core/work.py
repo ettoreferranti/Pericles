@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Mapping
 
+from pericles.core import inspection
 from pericles.core.buildings import Building, building_tiles, may_use, near
 from pericles.core.context import Context, knows, reject
 from pericles.core.events import EventSink
@@ -519,6 +520,7 @@ def record_take(
             qty=qty,
             owners=list(ownership.owners),
         )
+    inspection.moved(state, villager.id, building, item, -qty, sink)
 
 
 def _finish_take(
