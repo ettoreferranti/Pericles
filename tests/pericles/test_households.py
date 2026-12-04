@@ -98,3 +98,21 @@ def test_personal_house_belongs_to_builder(
     assert AgentConfig().house_ownership == "communal"
     with pytest.raises(ValueError, match="house_ownership"):
         AgentConfig(house_ownership="shared")
+
+
+@pytest.mark.req("REQ-SOC-023")
+def test_partner_usable_stores_household_first_then_communal(
+    registry: Registry, make_world: MakeWorld, rows: list[str], view_of: ViewOf
+) -> None:
+    """AC1: an owner's current partner gets the household store then the communal one; a
+    stranger and an ex-partner get only the communal one."""
+    ada = Villager("ada", "Ada", Coord(2, 2), partner="bo")
+    bo = Villager("bo", "Bo", Coord(3, 2), partner="ada")
+    cy = Villager("cy", "Cy", Coord(4, 2))
+    state = make_world(rows, [ada, bo, cy])
+    state.buildings["b1"] = _store("b1", Coord(12, 12), Ownership("personal", ("ada",)))
+    state.buildings["b2"] = _store("b2", Coord(3, 3), Ownership("communal"))
+    assert [b.id for b in view_of(state)._usable_stores(bo)] == ["b1", "b2"]
+    assert [b.id for b in view_of(state)._usable_stores(cy)] == ["b2"]
+    bo.partner = ada.partner = None
+    assert [b.id for b in view_of(state)._usable_stores(bo)] == ["b2"]
