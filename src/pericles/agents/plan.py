@@ -36,16 +36,20 @@ NO_TARGET = frozenset({"sleep", "rest", "go_home", "move_in"})
 OPTIONAL_TARGET = frozenset({"eat", "store"})
 UNLISTED = frozenset({"store"})  # accepts any item id in the packs; listing them all is noise
 HAS_ITEM = frozenset({"give"})  # takes a villager as target and an item in `item`
+# Actions whose target may be a store (then `item` names what to take or eat; ADR-0021 Am. 3)
+AT_STORE = frozenset({"take", "eat"})
 USAGE = {
     "gather": "gather <item> [qty]: collect a raw item from the land",
-    "eat": "eat [food]: eat food you carry, or fetch it from a store you may use",
+    "eat": "eat [food]: eat food you carry, or fetch it from a store; name a store you can see "
+    "in target and the food in item to choose which",
     "sleep": "sleep: go home if you have one, and sleep until rested",
     "rest": "rest [hours]: stay where you are; it relieves no need",
     "go_home": "go_home: walk home",
     "move_in": "move_in: take a bed in a house with room",
     "court": "court <villager>: ask to become partners, or accept their proposal",
     "store": "store [item] [qty]: put items you carry into a store you may use",
-    "take": "take <item> [qty]: take items from a store you may use",
+    "take": "take <item> [qty]: take items from a store; name a store you can see in target "
+    "and the item in item to choose which",
     "build": "build <building>: start or continue a building; carry its materials to it",
     "craft": "craft <recipe> [qty]: make a recipe at its workplace, qty times",
     "research": "research <technology>: study a technology at its workplace",
@@ -79,7 +83,8 @@ class Catalog:
 
     targets: Mapping[str, tuple[str, ...]]
     unavailable: Mapping[str, str] = field(default_factory=dict)
-    items: tuple[str, ...] = ()  # every item id in the packs, for `give`
+    items: tuple[str, ...] = ()  # every item id in the packs, for `give`, `take` and `eat`
+    stores: tuple[str, ...] = ()  # the stores the villager can see, valid targets of `take`/`eat`
 
     def lines(self) -> list[str]:
         out = []
@@ -121,6 +126,7 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
             if qty > 0
         }
     )
+    seen_stores = tuple(building.id for building, _ in view.visible_stores(villager))
     partners: tuple[str, ...] = ()
     if villager.partner is None:
         partners = tuple(
@@ -154,9 +160,9 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
     targets: dict[str, tuple[str, ...]] = {action: () for action in NO_TARGET}
     targets |= {
         "gather": tuple(gatherable),
-        "eat": tuple(view.foods),
+        "eat": (*view.foods, *seen_stores),
         "store": tuple(sorted(registry.items)),
-        "take": tuple(stocked),
+        "take": (*stocked, *seen_stores),
         "court": partners,
         "build": tuple(sorted(k for k in registry.buildings if ctx.available(state, villager, k))),
         "craft": tuple(sorted(r for r in registry.recipes if ctx.available(state, villager, r))),
@@ -173,7 +179,7 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
     limit = view.config.dialogues_per_day
     if started_today >= limit:
         unavailable["talk"] = talk_limit(limit, started_today)
-    return Catalog(targets, unavailable, tuple(sorted(registry.items)))
+    return Catalog(targets, unavailable, tuple(sorted(registry.items)), seen_stores)
 
 
 def talk_limit(limit: int, started: int) -> str:
@@ -190,7 +196,7 @@ def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
         return f"steps: at most {max_steps} steps, got {len(plan.steps)}"
     for i, step in enumerate(plan.steps):
         where = f"steps[{i}].target"
-        if step.item is not None and step.action not in HAS_ITEM:
+        if step.item is not None and step.action not in HAS_ITEM | AT_STORE:
             return f"steps[{i}].item: {step.action} takes no item (only give does)"
         # hunger rises while earlier steps run, so `eat` is only checked as the first step
         if step.action in catalog.unavailable and (step.action != "eat" or i == 0):
@@ -210,15 +216,24 @@ def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
             )
         if step.action in HAS_ITEM and step.item not in catalog.items:
             return f"steps[{i}].item: {step.action} needs an item id; got {step.item!r}"
+        if step.action in AT_STORE:
+            at_store = step.target in catalog.stores
+            if step.item is not None and not at_store:
+                return f"steps[{i}].item: {step.action} takes an item only with a store as target"
+            if step.item is not None and step.item not in catalog.items:
+                return f"steps[{i}].item: {step.action} needs an item id; got {step.item!r}"
+            if at_store and step.item is None and step.action == "take":
+                return f"steps[{i}].item: take from a store needs an item id"
     return None
 
 
 def normalised(plan: Plan) -> Plan:
-    """`plan` with a stray `item` handled: only `give` has one. Elsewhere a model that put the
-    resource in `item` meant it as the target, so it fills a missing target and is then dropped."""
+    """`plan` with a stray `item` handled: only `give` has one, and `take`/`eat` when they name
+    a store. Elsewhere a model that put the resource in `item` meant it as the target, so it
+    fills a missing target and is then dropped."""
     steps = tuple(
         s
-        if s.action in HAS_ITEM or s.item is None
+        if s.action in HAS_ITEM or s.item is None or (s.action in AT_STORE and s.target is not None)
         else s.model_copy(
             update={
                 "target": s.item if s.target is None and s.action not in NO_TARGET else s.target,

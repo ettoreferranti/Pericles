@@ -14,7 +14,7 @@ from pericles.agents.memories import MemoryItem
 from pericles.agents.opinions import Opinion
 from pericles.agents.plan import Catalog, Plan
 from pericles.agents.view import View
-from pericles.core.buildings import COMMUNAL, remaining_cost
+from pericles.core.buildings import COMMUNAL, Building, remaining_cost
 from pericles.core.lifecycle import age_days
 from pericles.core.state import Villager
 from pericles.llm.types import Message
@@ -386,6 +386,24 @@ def _stores(view: View, villager: Villager) -> Section:
     return Section("Stores you may use", lines or ("- none you may use",), STORES)
 
 
+def _store_name(view: View, building: Building) -> str:
+    """A store by what it is: its owner's house, or the building kind when communal."""
+    ownership = building.ownership
+    if ownership.kind == COMMUNAL or not ownership.owners:
+        return f"the {building.kind}"
+    owners = " and ".join(_name(view, owner) for owner in ownership.owners)
+    return f"{owners}'s {building.kind}"
+
+
+def _sights(view: View, villager: Villager) -> Section:
+    """Plain facts: each store within sight, its id (a target for take and eat) and contents."""
+    lines = []
+    for building, held in view.visible_stores(villager):
+        contents = _bundle({item: qty for item, qty in sorted(held.items()) if qty > 0})
+        lines.append(f"- {_store_name(view, building)}: {contents} ({building.id})")
+    return Section("Stores you can see", tuple(lines), STORES)
+
+
 def _knowledge(view: View, villager: Villager, catalog: Catalog) -> Section:
     registry, ctx, state = view.ctx.registry, view.ctx, view.state
     lines = [
@@ -430,6 +448,7 @@ def sections(
         _watchers(view, villager),
         *([promises] if promises.lines else []),  # never trimmed, but left out when there are none
         _stores(view, villager),
+        _sights(view, villager),
         _knowledge(view, villager, catalog),
         _actions(catalog),
     ]

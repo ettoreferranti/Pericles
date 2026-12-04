@@ -50,6 +50,7 @@ def test_bad_values_are_rejected(overrides: dict[str, object], message: str) -> 
 def test_plan_mind_defaults() -> None:
     c = AgentConfig()
     assert (c.perception_radius, c.replan_hours, c.fallback_hours) == (12, 6.0, 1.0)
+    assert c.store_sight_radius == 8
     assert (c.max_retries, c.max_plan_steps, c.prompt_budget_tokens) == (2, 6, 2000)
     assert (c.chars_per_token, c.plan_template, c.drawn_traits) == (4.0, "plan.v4", 0)
     assert TRIGGERS == ("idle", "step_completed", "step_failed", "need", "periodic", "dialogue")
@@ -63,6 +64,7 @@ def test_plan_mind_defaults() -> None:
     ("field", "value", "message"),
     [
         ("perception_radius", 0, "cells, tick counts and builder limits must be positive"),
+        ("store_sight_radius", 0, "cells, tick counts and builder limits must be positive"),
         ("max_plan_steps", 0, "cells, tick counts and builder limits must be positive"),
         ("prompt_budget_tokens", 0, "cells, tick counts and builder limits must be positive"),
         ("replan_hours", 0.0, "hours and chars_per_token must be positive"),

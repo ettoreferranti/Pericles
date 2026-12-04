@@ -406,6 +406,14 @@ class View:
             key=lambda b: (villager.pos.manhattan(b.origin), b.id),
         )
 
+    def visible_stores(self, villager: Villager) -> list[tuple[Building, Mapping[str, int]]]:
+        """Every complete store within `store_sight_radius` of `villager`, usable or not, with
+        its contents, nearest first (then by id)."""
+        radius = self.config.store_sight_radius
+        near = [b for b in self._storehouses() if villager.pos.manhattan(b.origin) <= radius]
+        near.sort(key=lambda b: (villager.pos.manhattan(b.origin), b.id))
+        return [(b, self.held(b)) for b in near]
+
     def room(self, building: Building) -> int:
         capacity = self.ctx.registry.buildings[building.kind].storage
         return capacity - sum(building.storage.totals().values())

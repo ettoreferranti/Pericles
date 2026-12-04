@@ -39,6 +39,7 @@ engine:
   dialogue_radius: 3                    # Manhattan distance within which villagers can talk or give
   teach_hours: 4.0                      # hours a lesson takes
   max_promise_days: 7                   # furthest deadline a promise may name
+  take_unowned_minutes: 10              # minutes a take from a store you may not use takes
   model_rule: inherit
   adult_model: null
   child_names: []
@@ -73,6 +74,7 @@ agents:
   couples: true
   # Plan minds (ADR-0018)
   perception_radius: 12
+  store_sight_radius: 8                 # stores within this distance appear in the prompt
   replan_hours: 6.0
   fallback_hours: 1.0
   stall_hours: 1.0

@@ -35,6 +35,7 @@ class Activity:
     done: float
     speed: float
     reserved: Inventory = field(default_factory=Inventory)
+    qty: int = 0  # a `take`: how many items move on completion
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -45,6 +46,7 @@ class Activity:
             "done": self.done,
             "speed": self.speed,
             "reserved": self.reserved.to_dict(),
+            "qty": self.qty,
         }
 
     @classmethod
@@ -58,6 +60,7 @@ class Activity:
             float(data["done"]),
             float(data["speed"]),
             Inventory.from_dict(data["reserved"]),
+            int(data.get("qty", 0)),
         )
 
 

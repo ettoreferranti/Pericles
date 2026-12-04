@@ -126,6 +126,7 @@ def test_villager_dict_is_canonical(econ: Registry) -> None:
         "done": 2.0,
         "speed": 1.0,
         "reserved": {"items": {"seed": 1}, "tools": []},
+        "qty": 0,
     }
 
 

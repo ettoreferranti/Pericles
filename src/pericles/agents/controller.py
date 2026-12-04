@@ -14,7 +14,7 @@ from pericles.agents.social import Social
 from pericles.agents.view import Decision, Memory, NodeIndex, OriginCache, View
 from pericles.core.context import Context
 from pericles.core.events import Event
-from pericles.core.intents import Construct, Intent, MoveTo, Sleep, StartAction, Wait
+from pericles.core.intents import Construct, Intent, MoveTo, Sleep, StartAction, Take, Wait
 from pericles.core.life import SLEEP
 from pericles.core.nodes import Node
 from pericles.core.state import Villager, WorldState
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 FAILURES = ("intent_rejected", "move_failed")
 INTERRUPTED, ENGINE_CAUSE = "work_interrupted", "engine"
 WATCHED = frozenset((*FAILURES, INTERRUPTED))  # the only kinds `failed_event` can accept
-ACTION, CONSTRUCTION = "action", "construction"
+ACTION, CONSTRUCTION, TAKE = "action", "construction", "take"
 HEARD = ("help_refused", "dialogue_declined")  # dialogue notes the parties remember
 
 
@@ -103,6 +103,12 @@ def _redundant(villager: Villager, intent: Intent) -> bool:
         return activity.kind == SLEEP
     if isinstance(intent, Construct):
         return activity.kind == CONSTRUCTION and activity.target == intent.building
+    if isinstance(intent, Take):
+        return (activity.kind, activity.ident, activity.target) == (
+            TAKE,
+            intent.item,
+            intent.building,
+        )
     return False
 
 

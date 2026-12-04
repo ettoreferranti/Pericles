@@ -147,6 +147,7 @@ class AgentConfig:
     couples: bool = True
     # Plan minds (ADR-0018)
     perception_radius: int = 12
+    store_sight_radius: int = 8  # stores within this distance are listed in the prompt (M3b)
     replan_hours: float = 6.0
     fallback_hours: float = 1.0
     stall_hours: float = 1.0  # a plan failing this soon with no step done falls back (§5)
@@ -241,6 +242,7 @@ def _problems(c: AgentConfig) -> list[str]:
         c.idle_ticks,
         c.max_builders,
         c.perception_radius,
+        c.store_sight_radius,
         c.max_plan_steps,
         c.prompt_budget_tokens,
     )

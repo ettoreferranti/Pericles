@@ -9,9 +9,9 @@ from typing import Any
 
 from pericles.agents import rules
 from pericles.agents.config import ticks_for_hours
-from pericles.agents.plan import Step, talkable
+from pericles.agents.plan import AT_STORE, Step, talkable
 from pericles.agents.view import CONSTRUCT, PLACE, Decision, View
-from pericles.core.buildings import Building, footprint, remaining_cost
+from pericles.core.buildings import Building, footprint, remaining_cost, storage_capacity
 from pericles.core.intents import (
     AcceptCouple,
     Construct,
@@ -92,8 +92,9 @@ def fail(reason: str) -> Outcome:
 
 
 def begin(tick: int, villager: Villager, step: Step) -> Progress:
-    counted = step.action in COUNTED and step.target is not None
-    base = villager.inventory.count(step.target) if counted and step.target else 0
+    item = step.item if step.action in AT_STORE and step.item is not None else step.target
+    counted = step.action in COUNTED and item is not None
+    base = villager.inventory.count(item) if counted and item else 0
     return Progress(start=tick, base=base)
 
 
@@ -120,8 +121,20 @@ def _gather(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
     return act(decision) if decision is not None else fail(f"no {item} source within reach")
 
 
-def _fetch(view: View, villager: Villager, foods: Sequence[str]) -> Decision | None:
-    for building in view.stores(villager):
+def _named_store(view: View, step: Step) -> Building | None:
+    """The complete store a `take` or `eat` step names in its target, if it names one."""
+    if step.target is None or step.action not in AT_STORE:
+        return None
+    building = view.state.buildings.get(step.target)
+    if building is None or storage_capacity(view.ctx.registry, building) == 0:
+        return None
+    return building
+
+
+def _fetch(
+    view: View, villager: Villager, foods: Sequence[str], stores: Sequence[Building] | None = None
+) -> Decision | None:
+    for building in view.stores(villager) if stores is None else stores:
         stock = view.held(building)
         for food in foods:
             qty = min(stock.get(food, 0), rules.portion(view, villager, food))
@@ -144,7 +157,11 @@ def food_at_hand(view: View, villager: Villager) -> bool:
 def _eat(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
     if p.issued:
         return DONE
-    foods = (step.target,) if step.target is not None else view.foods
+    named = _named_store(view, step)
+    if named is not None:
+        foods = (step.item,) if step.item is not None else view.foods
+    else:
+        foods = (step.target,) if step.target is not None else view.foods
     items = view.ctx.registry.items
     level = view.level(villager, EAT)
     if level < view.config.act_at[EAT]:
@@ -155,10 +172,10 @@ def _eat(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
             p.issued = True
             qty = min(have, max(1, math.ceil(level / items[food].nutrition)))
             return act(Decision(Eat(villager.id, food, qty)))
-    fetch = _fetch(view, villager, foods)
+    fetch = _fetch(view, villager, foods, None if named is None else [named])
     if fetch is not None:
         return act(fetch)
-    return fail("no food to eat" if step.target is None else f"no {step.target} to eat")
+    return fail("no food to eat" if len(foods) != 1 else f"no {foods[0]} to eat")
 
 
 def _sleep(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
@@ -256,7 +273,10 @@ def _store(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
 
 
 def _take(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
-    item = str(step.target)
+    named = _named_store(view, step)
+    if step.item is not None and step.target is not None and named is None:
+        return fail(f"{step.target} is not a store you can reach")
+    item = str(step.item if named is not None else step.target)
     taken = villager.inventory.count(item) - p.base
     if step.qty is not None and taken >= step.qty:
         return DONE
@@ -265,7 +285,7 @@ def _take(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
     if room <= 0:
         return DONE if step.qty is None and taken > 0 else fail(f"no room to carry {item}")
     left = room if step.qty is None else min(room, step.qty - taken)
-    for building in view.stores(villager):
+    for building in view.stores(villager) if named is None else [named]:
         stock = view.held(building).get(item, 0)
         if stock <= 0:
             continue
@@ -277,7 +297,9 @@ def _take(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
         )
     if step.qty is None and taken > 0:
         return DONE
-    return fail(f"no {item} in a store you may use")
+    return fail(
+        f"no {item} in a store you may use" if named is None else f"no {item} in {named.id}"
+    )
 
 
 def _working(view: View, building: Building) -> int:

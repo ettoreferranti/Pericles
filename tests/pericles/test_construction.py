@@ -386,12 +386,14 @@ def test_build_speed_follows_modifiers(
 def test_taking_from_a_store_reports_unowned_takes(
     econ: Registry, make_world: MakeWorld, ownership: Ownership, taker: str, unowned: bool
 ) -> None:
-    """AC2: a take by someone who does not own the store also emits `take_unowned`."""
+    """AC2: a take by someone who does not own the store also emits `take_unowned`.
+
+    A villager who may not use the store takes slowly, so the events come on completion."""
     state = world(make_world)
     state.villagers["c"].pos = Coord(2, 1)
     hut = with_hut(state, ownership, complete=True)
     hut.storage.add(econ, "wood", 3)
-    events = Engine(econ).step(state, [Take(taker, "b0", "wood", 2)])[1]
+    events = run(Engine(econ), state, [Take(taker, "b0", "wood", 2)], 1 if not unowned else 10)
     assert of(events, "item_taken") == [
         {"actor": taker, "building": "b0", "item": "wood", "qty": 2, "ownership": ownership.kind}
     ]
