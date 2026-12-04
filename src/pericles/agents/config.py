@@ -12,9 +12,27 @@ from pericles.core.watch import AT_BUILDING
 RELIEFS = ("eat", "sleep", "shelter")
 MAX_LEVEL = 100.0
 HOUSE_OWNERSHIP = ("communal", "personal")
-TRIGGERS = ("idle", "step_completed", "step_failed", "need", "periodic", "dialogue")  # ADR-0018 §2
+# ADR-0018 §2; saw_take and interrupted arrive with intervention (REQ-SOC-022)
+TRIGGERS = (
+    "idle",
+    "step_completed",
+    "step_failed",
+    "need",
+    "periodic",
+    "dialogue",
+    "saw_take",
+    "interrupted",
+)
 # step_completed is off by default: a finished step moves on to the next step (ADR-0018 §2).
-DEFAULT_TRIGGERS = ("idle", "step_failed", "need", "periodic", "dialogue")
+DEFAULT_TRIGGERS = (
+    "idle",
+    "step_failed",
+    "need",
+    "periodic",
+    "dialogue",
+    "saw_take",
+    "interrupted",
+)
 STEERING = (
     "you must obey",
     "you must follow the law",
@@ -45,6 +63,7 @@ PLAN_ACTIONS = (
     "patrol",
     "follow",
     "keep_watch",
+    "intervene",
 )
 MINUTES_PER_HOUR = 60  # a unit, not a parameter
 HOURS_PER_DAY = 24  # a unit, not a parameter
@@ -106,6 +125,7 @@ def _memory_importance() -> dict[str, int]:
         "help_refused": 6,
         "dialogue_declined": 3,
         "loss_discovered": 7,
+        "intervened": 7,
     }
 
 

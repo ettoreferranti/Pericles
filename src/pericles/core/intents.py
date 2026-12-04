@@ -123,6 +123,14 @@ class StartWatch(Intent):
 
 
 @dataclass(frozen=True)
+class Intervene(Intent):
+    """Stop `target`'s multi-tick work, if they are within `intervene_reach` (REQ-SOC-022)."""
+
+    target: str
+    kind: ClassVar[str] = "intervene"
+
+
+@dataclass(frozen=True)
 class SetHome(Intent):
     building: str
     kind: ClassVar[str] = "set_home"

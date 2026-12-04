@@ -22,6 +22,7 @@ from pericles.core.intents import (
     Give,
     Inspect,
     Intent,
+    Intervene,
     MoveTo,
     PlaceBuilding,
     ProposeCouple,
@@ -81,6 +82,7 @@ class Engine:
             Give: partial(exchange.give, self.context),
             Converse: partial(exchange.converse, self.context),
             StartWatch: partial(watch.start, self.context),
+            Intervene: partial(work.intervene, self.context),
         }
         self._cache: tuple[TileMap, tuple[tuple[str, str, Coord], ...], TerrainCostField] | None = (
             None  # pragma: no mutate - cache sentinel; any non-matching value just forces a rebuild

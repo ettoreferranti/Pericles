@@ -53,8 +53,25 @@ def test_plan_mind_defaults() -> None:
     assert c.store_sight_radius == 8
     assert (c.max_retries, c.max_plan_steps, c.prompt_budget_tokens) == (2, 6, 2000)
     assert (c.chars_per_token, c.plan_template, c.drawn_traits) == (4.0, "plan.v4", 0)
-    assert TRIGGERS == ("idle", "step_completed", "step_failed", "need", "periodic", "dialogue")
-    assert c.triggers == ("idle", "step_failed", "need", "periodic", "dialogue")
+    assert TRIGGERS == (
+        "idle",
+        "step_completed",
+        "step_failed",
+        "need",
+        "periodic",
+        "dialogue",
+        "saw_take",
+        "interrupted",
+    )
+    assert c.triggers == (
+        "idle",
+        "step_failed",
+        "need",
+        "periodic",
+        "dialogue",
+        "saw_take",
+        "interrupted",
+    )
     assert c.steering_phrases == STEERING
     assert (c.rest_hours, c.stall_hours) == (1.0, 1.0)
     assert "you must obey" in STEERING and "you may break" in STEERING
@@ -130,6 +147,7 @@ def test_memory_and_reflection_defaults() -> None:
         "help_refused": 6,
         "dialogue_declined": 3,
         "loss_discovered": 7,
+        "intervened": 7,
     }
     assert (c.reflection_hour, c.reflection_template, c.reflection_recent) == (21, "reflect.v1", 20)
     assert (c.reflection_max_memories, c.reflection_max_goals) == (3, 3)
@@ -196,7 +214,7 @@ def test_dialogue_and_exchange_defaults() -> None:
         "work_done": 2,
         "delivered": 2,
     }
-    assert c.triggers == ("idle", "step_failed", "need", "periodic", "dialogue")
+    assert c.triggers[:5] == ("idle", "step_failed", "need", "periodic", "dialogue")
     assert "dialogue" in TRIGGERS
     for kind, importance in {
         "trade_executed": 5,

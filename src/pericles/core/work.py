@@ -9,7 +9,7 @@ from pericles.core import inspection
 from pericles.core.buildings import Building, building_tiles, may_use, near
 from pericles.core.context import Context, knows, reject
 from pericles.core.events import EventSink
-from pericles.core.intents import Craft, Intent, Research, StartAction
+from pericles.core.intents import Craft, Intent, Intervene, Research, StartAction
 from pericles.core.inventory import (
     EPSILON as EPSILON,
 )
@@ -21,6 +21,7 @@ from pericles.core.inventory import (
     fits,
     transfer,
 )
+from pericles.core.life import SLEEP
 from pericles.core.modifiers import Modifier, Op, Scope, Target, resolve
 from pericles.core.state import Activity, Villager, WorldState
 
@@ -153,6 +154,31 @@ def interrupt(
         cause=cause,
         reason=reason,
     )
+
+
+def intervene(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> None:
+    """Stop another villager's work (REQ-SOC-022): they must be near enough and be working at
+    something other than sleep. A take, which has moved nothing yet, gives nothing and leaves
+    the store as it was; there is no cooldown."""
+    assert isinstance(intent, Intervene)
+    target = state.villagers.get(intent.target)
+    if target is None:
+        return reject(sink, intent, "unknown_target")
+    if state.villagers[intent.actor].pos.manhattan(target.pos) > ctx.config.intervene_reach:
+        return reject(sink, intent, "out_of_reach")
+    activity = target.activity
+    if activity is None or activity.kind == SLEEP:
+        return reject(sink, intent, "nothing_to_stop")
+    interrupt(ctx, target, sink, cause="intervened")
+    sink.emit(
+        "intervened",
+        actor=intent.actor,
+        target=intent.target,
+        work=activity.kind,
+        ident=activity.ident,
+        store=activity.target if activity.kind == "take" else None,
+    )
+    return None
 
 
 def start_action(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> None:

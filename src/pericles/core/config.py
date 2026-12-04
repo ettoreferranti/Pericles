@@ -63,6 +63,8 @@ class EngineConfig:
     max_promise_days: int = 7
     # Taking from a store you may not use is slow and interruptible (M3b)
     take_unowned_minutes: int = 10
+    # How close (Manhattan tiles) a villager must be to stop another's work (M3b)
+    intervene_reach: int = 2
     # keep_watch: tiredness builds at this fraction of the waking rate (M3b)
     keep_watch_fatigue_factor: float = 0.5
     # Experiment guard (ADR-0017 §9): a typo in map size must not hang map generation
@@ -117,6 +119,7 @@ def _problems(c: EngineConfig) -> list[str]:
             0 <= c.keep_watch_fatigue_factor <= 1,
             "keep_watch_fatigue_factor must be in [0, 1]",
         ),
+        (c.intervene_reach >= 1, "intervene_reach must be at least 1"),
         (c.max_map_tiles >= 1, "max_map_tiles must be at least 1"),
     ]
     return [message for ok, message in checks if not ok]

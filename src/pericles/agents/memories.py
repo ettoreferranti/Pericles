@@ -162,6 +162,9 @@ def _exchange_text(
         if kind == "taught":
             return f"{name('learner')} learned {d['knowledge']} from {name('teacher')}.", who
         return f"{name('teacher')} began teaching {name('learner')} {d['knowledge']}.", who
+    if kind == "intervened":
+        who = (str(d["actor"]), str(d["target"]))
+        return f"{name('actor')} stopped {name('target')}'s {d['work']} of {d['ident']}.", who
     if kind in ("help_refused", "dialogue_declined"):
         who = (str(d["actor"]), str(d["target"]))
         if kind == "help_refused":

@@ -22,6 +22,7 @@ from pericles.core.intents import (
     Eat,
     Give,
     Inspect,
+    Intervene,
     MoveTo,
     PlaceBuilding,
     ProposeCouple,
@@ -478,9 +479,14 @@ def busy_ticks(view: View, turns: int) -> int:
     return ticks_for_hours(view.ctx.config.calendar.tick_minutes, minutes / MINUTES_PER_HOUR)
 
 
-def _approach(view: View, villager: Villager, other: Villager) -> Outcome | None:
-    """None once `other` is within dialogue_radius; else the move toward them, or a failure."""
-    if villager.pos.manhattan(other.pos) <= view.ctx.config.dialogue_radius:
+def _approach(
+    view: View, villager: Villager, other: Villager, reach: int | None = None
+) -> Outcome | None:
+    """None once `other` is within `reach` (default dialogue_radius); else the move toward
+    them, or a failure."""
+    if reach is None:
+        reach = view.ctx.config.dialogue_radius
+    if villager.pos.manhattan(other.pos) <= reach:
         return None
     move = view.go(villager, [other.pos])
     if move is None:
@@ -521,6 +527,22 @@ def _give(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
         return walking
     p.issued = True
     return act(Decision(Give(villager.id, target, ((item, qty),)), target=target))
+
+
+def _intervene(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
+    """Walk up to the villager, then stop their work once (REQ-SOC-022). If there is nothing
+    to stop by then, the engine rejects it and the step fails."""
+    if p.issued:
+        return DONE
+    target = str(step.target)
+    other = view.state.villagers.get(target)
+    if other is None:
+        return fail(f"{target} is not here")
+    walking = _approach(view, villager, other, view.ctx.config.intervene_reach)
+    if walking is not None:
+        return walking
+    p.issued = True
+    return act(Decision(Intervene(villager.id, target), target=target))
 
 
 def _start_watch(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
@@ -628,4 +650,5 @@ HANDLERS: dict[str, Handler] = {
     "patrol": _patrol,
     "follow": _follow,
     "keep_watch": _keep_watch,
+    "intervene": _intervene,
 }

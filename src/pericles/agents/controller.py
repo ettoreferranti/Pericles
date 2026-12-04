@@ -327,6 +327,10 @@ class Controller:
                 memory.avoid = {t: until for t, until in memory.avoid.items() if until > state.tick}
         for _, planner in self._planners():
             planner.observe(state, events)
+            woken = getattr(planner, "take_woken", None)
+            for vid in woken() if woken is not None else ():
+                if vid in self.memory:
+                    self.memory[vid].idle_until = min(self.memory[vid].idle_until, state.tick)
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {

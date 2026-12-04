@@ -36,6 +36,7 @@ Action = Literal[
     "patrol",
     "follow",
     "keep_watch",
+    "intervene",
 ]
 ACTIONS: tuple[str, ...] = typing.get_args(Action)
 NO_TARGET = frozenset({"sleep", "rest", "go_home", "move_in", "keep_watch"})
@@ -67,6 +68,7 @@ USAGE = {
     "patrol": "patrol <building>: walk around a building and watch; you see acts from farther away",
     "follow": "follow <villager>: stay close to them and watch",
     "keep_watch": "keep_watch: stay awake where you are and watch; tiredness builds more slowly",
+    "intervene": "intervene <villager>: walk up to them and stop what they are doing",
 }
 
 
@@ -201,6 +203,7 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
         "guard": watchable,
         "patrol": watchable,
         "follow": tuple(o.id for o in in_sight),
+        "intervene": tuple(o.id for o in in_sight),
     }
     unavailable = {}
     hunger, eat_at = view.level(villager, "eat"), view.config.act_at["eat"]
