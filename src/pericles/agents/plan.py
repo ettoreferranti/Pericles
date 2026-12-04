@@ -44,6 +44,7 @@ UNLISTED = frozenset({"store"})  # accepts any item id in the packs; listing the
 HAS_ITEM = frozenset({"give"})  # takes a villager as target and an item in `item`
 # Actions whose target may be a store (then `item` names what to take or eat; ADR-0021 Am. 3)
 AT_STORE = frozenset({"take", "eat"})
+WATCH_ACTIONS = frozenset({"guard", "patrol", "follow", "keep_watch"})
 USAGE = {
     "gather": "gather <item> [qty]: collect a raw item from the land",
     "eat": "eat [food]: eat food you carry, or fetch it from a store; name a store you can see "

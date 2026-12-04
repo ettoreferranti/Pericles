@@ -138,6 +138,7 @@ class Controller:
         self._heard: list[Event] = []  # dialogue notes for the end-of-tick `observe`
         self._index: tuple[dict[str, Node], NodeIndex] | None = None
         self._origins = OriginCache()
+        self._decider: Mind = adult  # the mind of the last `_decide`
 
     def view(self, state: WorldState) -> View:
         if self._index is None or self._index[0] is not state.nodes:
@@ -177,23 +178,33 @@ class Controller:
                 continue  # the dialogue below is this villager's intent this tick
             memory = self.memory[villager.id]
             decision = self._decide(view, villager)
+            # A watch belongs to its plan step: when the mind's step is not a watch step, an
+            # intent that ends the watch goes out, whatever else is decided (REQ-SOC-021).
+            ending = villager.watch is not None and not self._on_watch_step(villager)
             if decision is None:
                 memory.idle_until = self._idle_until(state.tick, villager)
+                if ending:
+                    intents.append(Wait(villager.id))
                 continue
             if _redundant(villager, decision.intent):
+                if ending:
+                    intents.append(decision.intent)  # a Wait would stop the walk it is on
                 continue
             view.remember(villager.id, memory, decision.target, decision.job)
             if isinstance(decision.intent, Wait):
                 memory.idle_until = self._idle_until(state.tick, villager)
-                if villager.watch is None:
-                    continue
-                # A watch belongs to its step, and no watch step waits: this Wait comes from
-                # another step (`rest`, a dialogue), so send it to end the watch (REQ-SOC-021).
-                intents.append(decision.intent)
+                if ending:
+                    intents.append(decision.intent)
                 continue
             intents.append(decision.intent)
         intents.extend(self._converse(view, talks))
         return intents
+
+    def _on_watch_step(self, villager: Villager) -> bool:
+        """Whether the mind that just decided for `villager` is on a watch step. Minds that
+        cannot say (the scripted ones) never are."""
+        report = getattr(self._decider, "on_watch_step", None)
+        return bool(report(villager.id)) if report is not None else False
 
     def _idle_until(self, tick: int, villager: Villager) -> int:
         """When a villager with nothing to do is asked again: after `idle_ticks`, but next tick
@@ -272,15 +283,18 @@ class Controller:
         return out
 
     def _decide(self, view: View, villager: Villager) -> Decision | None:
+        self._decider = self.child
         if not villager.adult:
             return self.child.decide(view, villager)
         mind = self.minds.get(villager.model) if villager.model is not None else None
+        self._decider = self.adult if mind is None else mind
         if mind is None:
             return self.adult.decide(view, villager)
         try:
             return mind.decide(view, villager)
         except MindFailure:
             self.fallbacks += 1
+            self._decider = self.adult
             return self.adult.decide(view, villager)
 
     def observe(self, state: WorldState, events: Sequence[Event]) -> None:

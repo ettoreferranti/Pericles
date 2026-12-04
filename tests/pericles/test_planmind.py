@@ -1323,3 +1323,31 @@ def test_plan_requests_carry_the_catalog_schema(registry: Registry, make_world: 
     assert props["item"]["anyOf"][0]["enum"] == sorted(registry.items)
     original = Plan.model_json_schema()["$defs"]["Step"]["properties"]
     assert props_at(1)["item"] == original["item"]  # over the limit: the original schema
+
+
+@pytest.mark.req("REQ-SOC-021")
+def test_a_watch_lasts_only_while_the_plan_is_on_its_watch_step(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: the plan mind says when its step is a watch step; a guard who re-plans onto rest
+    has the watch ended, and the mind no longer reports a watch step."""
+    guard = json.dumps(
+        {"goal": "watch", "steps": [{"action": "guard", "target": "b0"}], "reason": "r"}
+    )
+    controller, engine, state, _ = setup(
+        registry, make_world, [guard, REST], triggers=("idle",), routine=OFF
+    )
+    state.buildings["b0"] = Building(
+        "b0", "house", Coord(4, 4), Ownership("communal"), complete=True
+    )
+    mind = mind_of(controller)
+    ada = state.villagers["ada"]
+    for _ in range(12):
+        state, _ = step(controller, engine, state)
+        if ada.watch is not None:
+            break
+    assert ada.watch is not None and mind.on_watch_step("ada")
+    mind.records["ada"].plan = None  # re-plan: the next reply is the rest plan
+    controller.memory["ada"].idle_until = 0
+    state, _ = step(controller, engine, state)
+    assert ada.watch is None and not mind.on_watch_step("ada")

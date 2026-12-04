@@ -12,6 +12,7 @@ from pericles.agents.controller import WATCHED, Mind, failed_event
 from pericles.agents.executor import Progress, advance, begin
 from pericles.agents.memories import Embed, recall
 from pericles.agents.plan import (
+    WATCH_ACTIONS,
     Catalog,
     Plan,
     catalog_for,
@@ -172,6 +173,7 @@ class PlanMind:
         self.reflect_template = load_template(config.reflection_template, REFLECT_PARTS)
         self.records: dict[str, Record] = {}
         self._events: list[tuple[str, dict[str, Any]]] = []
+        self._watch_step: set[str] = set()  # villagers whose decided step is a watch step
         self._talks: dict[str, tuple[str, str]] = {}  # initiator -> (partner, plan goal), this tick
 
     # -- Planner -----------------------------------------------------------------------
@@ -206,9 +208,17 @@ class PlanMind:
 
     def decide(self, view: View, villager: Villager) -> Decision | None:
         record = self.records.get(villager.id)
+        self._watch_step.discard(villager.id)
         if record is None or record.plan is None or view.tick < record.fallback_until:
             return self.fallback.decide(view, villager)
+        if record.plan.steps[record.index].action in WATCH_ACTIONS:
+            self._watch_step.add(villager.id)
         return record.decision
+
+    def on_watch_step(self, vid: str) -> bool:
+        """Whether the plan step behind the last `decide` for `vid` is a watch step: a watch
+        belongs to its step, so the controller ends it when this is False (REQ-SOC-021)."""
+        return vid in self._watch_step
 
     def observe(self, state: WorldState, events: Sequence[Event]) -> None:
         """Note engine failures; the step they hit is judged on its next run (`_run`).

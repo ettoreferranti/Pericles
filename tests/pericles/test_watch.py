@@ -12,7 +12,7 @@ from pericles.agents.executor import Outcome, Progress, advance, begin
 from pericles.agents.memories import MemoryItem
 from pericles.agents.plan import ACTIONS, Plan, Step, catalog_for, check_plan
 from pericles.agents.social import Social
-from pericles.agents.view import Decision, NodeIndex, View
+from pericles.agents.view import Decision, Memory, NodeIndex, View
 from pericles.core.buildings import Building, Ownership
 from pericles.core.calendar import Calendar, Season
 from pericles.core.config import EngineConfig
@@ -687,7 +687,7 @@ def test_a_follower_is_asked_again_next_tick_while_others_idle_longer(
     ctrl = Controller(
         Context.build(registry, default_config()),
         config,
-        Idle(),
+        WatchMind(lambda v: None, on_watch=lambda vid: vid in ("a", "c")),
         Idle(),
     )
     assert ctrl.intents(state) == []
@@ -720,9 +720,8 @@ def test_a_watch_ends_when_the_plan_moves_on_to_rest(life: Registry, make_world:
             return Decision(MoveTo(v.id, Coord(6, 0), keep_watch=True), target="b0")
         return Decision(Wait(v.id))  # a rester with no watch: nothing to send
 
-    ctrl = Controller(
-        Context.build(life, default_config()), AgentConfig(), Script(decide), Script(decide)
-    )
+    mind = WatchMind(decide, on_watch=lambda vid: vid in ("b", "c"))
+    ctrl = Controller(Context.build(life, default_config()), AgentConfig(), mind, mind)
     intents = ctrl.intents(state)
     assert sorted((i.actor, i.kind) for i in intents) == [("a", "wait"), ("c", "move_to")]
     events = engine.step(state, intents)[1]
@@ -731,3 +730,89 @@ def test_a_watch_ends_when_the_plan_moves_on_to_rest(life: Registry, make_world:
     ]
     assert state.villagers["a"].watch is None
     assert state.villagers["b"].watch is not None and state.villagers["c"].watch is not None
+
+
+class WatchMind(Script):
+    """A stub mind that also says whether its current step is a watch step."""
+
+    def __init__(
+        self, make: Callable[[Villager], Decision | None], on_watch: Callable[[str], bool] | bool
+    ) -> None:
+        super().__init__(make)
+        self.on_watch = on_watch
+
+    def on_watch_step(self, vid: str) -> bool:
+        return self.on_watch(vid) if callable(self.on_watch) else self.on_watch
+
+
+def watching_world(life: Registry, make_world: MakeWorld, mode: str) -> tuple[Engine, WorldState]:
+    state = make_world(ROWS, [person("a", "Ana", 9, 4)])
+    house(state)
+    engine = Engine(life)
+    engine.step(state, [StartWatch("a", mode, "b0", 60)])
+    return engine, state
+
+
+def controlled(life: Registry, mind: Script) -> Controller:
+    config = AgentConfig()
+    return Controller(Context.build(life, default_config()), config, mind, mind)
+
+
+@pytest.mark.req("REQ-SOC-021")
+def test_a_redundant_plain_move_still_ends_a_patrol(life: Registry, make_world: MakeWorld) -> None:
+    """AC1: a patroller mid-leg re-plans onto a plain move to the same end tile; the
+    controller drops redundant moves, but the watch must end with reason intent."""
+    engine, state = watching_world(life, make_world, "patrol")
+    leg = Coord(14, 4)
+    engine.step(state, [MoveTo("a", leg, keep_watch=True)])
+    assert state.villagers["a"].path and state.villagers["a"].watch is not None
+
+    def plain(v: Villager) -> Decision | None:
+        return Decision(MoveTo(v.id, leg), target="b0")
+
+    ctrl = controlled(life, WatchMind(plain, on_watch=False))
+    ctrl.memory["a"] = Memory()
+    state.villagers["a"].watch = Watch("patrol", "b0", 99)
+    # urgent, so a walking villager is asked again
+    state.villagers["a"].needs["hunger"] = AgentConfig().urgent_at["eat"]
+    intents = ctrl.intents(state)
+    assert [i.kind for i in intents] == ["move_to"]
+    events = engine.step(state, intents)[1]
+    assert [e.data["reason"] for e in events if e.kind == "watch_ended"] == ["intent"]
+    assert state.villagers["a"].path  # still on its way there
+
+
+@pytest.mark.req("REQ-SOC-021")
+def test_a_plan_with_nothing_to_do_ends_the_watch(life: Registry, make_world: MakeWorld) -> None:
+    """AC1: a guard whose re-plan finishes at once (no decision) has the watch ended by a
+    Wait."""
+    engine, state = watching_world(life, make_world, "guard")
+    ctrl = controlled(life, WatchMind(lambda v: None, on_watch=False))
+    intents = ctrl.intents(state)
+    assert [(i.actor, i.kind) for i in intents] == [("a", "wait")]
+    events = engine.step(state, intents)[1]
+    assert [e.data["reason"] for e in events if e.kind == "watch_ended"] == ["intent"]
+
+
+@pytest.mark.req("REQ-SOC-021")
+def test_a_guard_on_its_step_keeps_the_watch_across_ticks(
+    life: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: regression: a mind on a watch step that carries on (no decision) sends nothing
+    and the watch lasts; a patrol's watch move passes through."""
+    engine, state = watching_world(life, make_world, "guard")
+    ctrl = controlled(life, WatchMind(lambda v: None, on_watch=True))
+    for _ in range(5):
+        assert controller_intents(ctrl, state) == []
+        ctrl.memory["a"].idle_until = 0
+        engine.step(state, [])
+        assert state.villagers["a"].watch is not None
+    patrol = controlled(
+        life,
+        WatchMind(lambda v: Decision(MoveTo(v.id, Coord(12, 4), keep_watch=True)), on_watch=True),
+    )
+    assert [i.kind for i in controller_intents(patrol, state)] == ["move_to"]
+
+
+def controller_intents(ctrl: Controller, state: WorldState) -> list[Intent]:
+    return ctrl.intents(state)
