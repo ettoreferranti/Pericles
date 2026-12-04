@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Mapping
 
-from pericles.core.buildings import Building, building_tiles, near
+from pericles.core.buildings import Building, building_tiles, may_use, near
 from pericles.core.context import Context, knows, reject
 from pericles.core.events import EventSink
 from pericles.core.intents import Craft, Intent, Research, StartAction
@@ -490,10 +490,16 @@ def _finish_research(
 
 
 def record_take(
-    ctx: Context, villager: Villager, building: Building, item: str, qty: int, sink: EventSink
+    ctx: Context,
+    state: WorldState,
+    villager: Villager,
+    building: Building,
+    item: str,
+    qty: int,
+    sink: EventSink,
 ) -> None:
     """Move `qty` of `item` from the store to the villager and report it; a take from a store
-    the villager does not own also emits `take_unowned` (REQ-ECO-001 AC2)."""
+    the villager may not use also emits `take_unowned` (REQ-ECO-001 AC2)."""
     transfer(ctx.registry, building.storage, villager.inventory, item, qty)
     ownership = building.ownership
     sink.emit(
@@ -504,7 +510,7 @@ def record_take(
         qty=qty,
         ownership=ownership.kind,
     )
-    if not ownership.owned_by(villager.id):
+    if not may_use(villager, building, state):
         sink.emit(
             "take_unowned",
             actor=villager.id,
@@ -529,7 +535,7 @@ def _finish_take(
         interrupt(ctx, villager, sink, cause="engine", reason="carry_limit")
         return
     finish(ctx, villager, activity, sink, created={}, skill=None, tools=[])
-    record_take(ctx, villager, building, item, qty, sink)
+    record_take(ctx, state, villager, building, item, qty, sink)
 
 
 _FINISHERS: dict[str, Finisher] = {

@@ -52,7 +52,8 @@ def test_take_from_usable_store_is_instant(econ: Registry, make_world: MakeWorld
 
 @pytest.mark.req("REQ-SOC-011")
 def test_take_from_other_store_is_slow(econ: Registry, make_world: MakeWorld) -> None:
-    """A take from another's store starts, moves nothing for `take_unowned_minutes`, then lands."""
+    """REQ-SOC-011 note (M3b §1): a take from another's store starts, moves nothing for
+    `take_unowned_minutes`, then lands with `item_taken` and `take_unowned`."""
     state, hut = setup(make_world, econ)
     bo = state.villagers["b"]
     engine = Engine(econ)
@@ -125,4 +126,22 @@ def test_partner_of_the_owner_takes_instantly(econ: Registry, make_world: MakeWo
     state.villagers["b"].partner = "a"
     events = Engine(econ).step(state, [Take("b", "b0", "wood", 1)])[1]
     assert "item_taken" in kinds(events) and "take_started" not in kinds(events)
+    assert "take_unowned" not in kinds(events)  # a partner may use the store: not a loss
+    assert hut.storage.items == {"wood": 4}
+
+
+@pytest.mark.req("REQ-SIM-008")
+def test_ex_partner_take_is_slow_and_unowned(econ: Registry, make_world: MakeWorld) -> None:
+    """AC3: once the couple has ended, the ex-partner may not use the store: the take is slow
+    and, on completion, emits `take_unowned`."""
+    state, hut = setup(make_world, econ)
+    state.villagers["a"].partner = "b"
+    state.villagers["b"].partner = "a"
+    state.villagers["a"].partner = None
+    state.villagers["b"].partner = None
+    engine = Engine(econ)
+    first = list(engine.step(state, [Take("b", "b0", "wood", 1)])[1])
+    assert "take_started" in kinds(first) and "item_taken" not in kinds(first)
+    events = first + run(engine, state, [], MINUTES - 1)
+    assert "take_unowned" in kinds(events)
     assert hut.storage.items == {"wood": 4}

@@ -287,5 +287,5 @@ def take(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> No
             owners=list(building.ownership.owners),
         )
         return None
-    record_take(ctx, villager, building, intent.item, intent.qty, sink)
+    record_take(ctx, state, villager, building, intent.item, intent.qty, sink)
     return None

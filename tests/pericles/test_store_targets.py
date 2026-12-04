@@ -46,8 +46,8 @@ def village(registry: Registry, make_world: MakeWorld) -> WorldState:
 
 @pytest.mark.req("REQ-AGT-003")
 def test_take_names_a_store(registry: Registry, make_world: MakeWorld, run: Runner) -> None:
-    """A plan step `take berries` with a visible store as target passes `check_plan`, and the
-    executor walks to that store and takes from it."""
+    """REQ-AGT-003 AC1: a plan step `take berries` with a visible store as target passes
+    `check_plan`, and the executor walks to that store and takes from it."""
     state = village(registry, make_world)
     catalog = catalog_for(view_of(registry, state), state.villagers["ada"])
     assert "h1" in catalog.targets["take"] and "h2" not in catalog.targets["take"]
@@ -67,7 +67,8 @@ def test_take_names_a_store(registry: Registry, make_world: MakeWorld, run: Runn
 
 @pytest.mark.req("REQ-AGT-003")
 def test_old_take_form_still_works(registry: Registry, make_world: MakeWorld) -> None:
-    """The item as the target is still valid, and `normalised` still moves a stray item there."""
+    """REQ-AGT-003 AC1: the item as the target is still valid, and `normalised` still moves a
+    stray item there."""
     state = village(registry, make_world)
     state.buildings["s1"] = Building(
         "s1", "storehouse", Coord(6, 5), Ownership("communal"), complete=True
@@ -82,7 +83,8 @@ def test_old_take_form_still_works(registry: Registry, make_world: MakeWorld) ->
 
 @pytest.mark.req("REQ-AGT-003")
 def test_store_target_rules(registry: Registry, make_world: MakeWorld) -> None:
-    """A store target outside sight is invalid, and `take` from a store needs an item."""
+    """REQ-AGT-003 AC1: a store target outside sight is invalid, and `take` from a store needs
+    an item."""
     state = village(registry, make_world)
     catalog = catalog_for(view_of(registry, state), state.villagers["ada"])
 
@@ -102,7 +104,7 @@ def test_store_target_rules(registry: Registry, make_world: MakeWorld) -> None:
 def test_eat_fetches_from_the_named_store(
     registry: Registry, make_world: MakeWorld, run: Runner
 ) -> None:
-    """`eat` with a store target fetches the food from that store, then eats it."""
+    """REQ-AGT-003 AC1: `eat` with a store target fetches the food from that store, then eats."""
     state = village(registry, make_world)
     ada = state.villagers["ada"]
     ada.pos = Coord(5, 10)
@@ -117,7 +119,7 @@ def test_eat_fetches_from_the_named_store(
 
 @pytest.mark.req("REQ-AGT-003")
 def test_begin_counts_the_named_item(registry: Registry, make_world: MakeWorld) -> None:
-    """A take step measures progress against the item held, not the store id."""
+    """REQ-AGT-003 AC1: a take step measures progress against the item held, not the store id."""
     state = village(registry, make_world)
     ada = state.villagers["ada"]
     ada.inventory = Inventory({"berries": 3})
@@ -134,8 +136,9 @@ def prompt(registry: Registry, state: WorldState, **cfg: object) -> str:
 
 @pytest.mark.req("REQ-AGT-002")
 def test_visible_stores_in_prompt(registry: Registry, make_world: MakeWorld) -> None:
-    """Stores within `store_sight_radius` are listed as plain facts; farther ones are not, and
-    no line speaks of stealing, permission or ownership claims (anti-goal)."""
+    """REQ-AGT-002 AC2: stores within `store_sight_radius` are listed as plain facts;
+    farther ones are not, and no line speaks of stealing, permission or ownership claims
+    (anti-goal)."""
     state = village(registry, make_world)
     text = prompt(registry, state)
     section = text.split("## Stores you can see\n")[1].split("\n\n")[0]
@@ -150,6 +153,7 @@ def test_visible_stores_in_prompt(registry: Registry, make_world: MakeWorld) -> 
 
 @pytest.mark.req("REQ-AGT-002")
 def test_visible_stores_are_sorted_by_distance(registry: Registry, make_world: MakeWorld) -> None:
+    """REQ-AGT-002 AC2: stores in sight come nearest first, with their contents."""
     state = village(registry, make_world)
     view = view_of(registry, state, store_sight_radius=40)
     ada = state.villagers["ada"]
