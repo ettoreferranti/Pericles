@@ -136,6 +136,7 @@ class Controller:
         self.dialogues = dialogues
         self.fallbacks = 0
         self._heard: list[Event] = []  # dialogue notes for the end-of-tick `observe`
+        self._notes: list[tuple[str, dict[str, Any]]] = []  # events of rule-made plans
         self._index: tuple[dict[str, Node], NodeIndex] | None = None
         self._origins = OriginCache()
         self._decider: Mind = adult  # the mind of the last `_decide`
@@ -195,6 +196,8 @@ class Controller:
                 if ending:
                     intents.append(decision.intent)  # a Wait would stop the walk it is on
                 continue
+            if decision.template is not None and memory.job != decision.job:
+                self._note_plan(villager, decision)
             view.remember(villager.id, memory, decision.target, decision.job)
             if isinstance(decision.intent, Wait):
                 memory.idle_until = self._idle_until(state.tick, villager)
@@ -204,6 +207,25 @@ class Controller:
             intents.append(decision.intent)
         intents.extend(self._converse(view, talks))
         return intents
+
+    def _note_plan(self, villager: Villager, decision: Decision) -> None:
+        """`plan_made` for a plan a scripted rule made (REQ-AGT-008 AC3): no model, no ask."""
+        step = {"action": "take", "target": decision.target}
+        self._notes.append(
+            (
+                "plan_made",
+                {
+                    "actor": villager.id,
+                    "triggers": [],
+                    "goal": f"take food from {decision.target}",
+                    "steps": [step],
+                    "reason": "hungry, no food at hand, and no one in sight",
+                    "retries": 0,
+                    "template": decision.template,
+                    "model": None,
+                },
+            )
+        )
 
     def _on_watch_step(self, villager: Villager) -> bool:
         """Whether the mind that just decided for `villager` is on a watch step. Minds that
@@ -280,7 +302,7 @@ class Controller:
 
     def events(self) -> list[tuple[str, dict[str, Any]]]:
         """Agent events since the last call, planner by planner in model-key order."""
-        out: list[tuple[str, dict[str, Any]]] = []
+        out, self._notes = self._notes, []
         for _, planner in self._planners():
             out.extend(planner.take_events())
         if self.dialogues is not None:
@@ -317,6 +339,8 @@ class Controller:
             self.embed,
             calendar=self.ctx.config.calendar,
         )
+        if self.config.scripted.opportunist:
+            self._stopped(state, events)
         for event in events:
             if event.kind not in WATCHED or not failed_event(event):
                 continue
@@ -337,6 +361,14 @@ class Controller:
             for vid in woken() if woken is not None else ():
                 if vid in self.memory:
                     self.memory[vid].idle_until = min(self.memory[vid].idle_until, state.tick)
+
+    def _stopped(self, state: WorldState, events: Sequence[Event]) -> None:
+        """A villager stopped at a store stays off it until the day ends (REQ-AGT-008 AC3)."""
+        per_day = self.ctx.config.calendar.ticks_per_day
+        for event in events:
+            store, memory = event.data.get("store"), self.memory.get(str(event.data.get("target")))
+            if event.kind == "intervened" and store is not None and memory is not None:
+                memory.avoid[str(store)] = (state.tick // per_day + 1) * per_day
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {

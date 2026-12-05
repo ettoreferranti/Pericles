@@ -70,6 +70,7 @@ class Decision:
     intent: Intent
     target: str | None = None
     job: str | None = None
+    template: str | None = None  # a rule-made plan's label, for its `plan_made` (not an LLM plan)
 
 
 def _ring(cx: int, cy: int, r: int) -> Iterator[tuple[int, int]]:

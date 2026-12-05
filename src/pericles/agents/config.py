@@ -156,6 +156,14 @@ class RoutineConfig:
     max_in_row: int = 4  # routine plans before an LLM ask is forced
 
 
+@dataclass(frozen=True)
+class ScriptedConfig:
+    """The scripted mind's optional rules (REQ-AGT-008 AC3)."""
+
+    opportunist: bool = False  # a hungry scripted adult takes from a private store, unseen
+    opportunist_take_qty: int = 2  # food items such a take asks for
+
+
 WITNESSED_ACTS = ("take_unowned", "intervened", "gift")  # acts a witness trusts less or more for
 HEARSAY_ACTS = ("took_from", "broke_promise", "other")  # the claim acts (plan.CLAIM_ACTS)
 VICTIM_ACTS = ("take_unowned",)  # acts whose victim, if present, feels them more
@@ -264,6 +272,8 @@ class AgentConfig:
     reputation: ReputationConfig = field(default_factory=ReputationConfig)
     # Hybrid minds (ADR-0021)
     routine: RoutineConfig = field(default_factory=RoutineConfig)
+    # Scripted minds (REQ-AGT-008)
+    scripted: ScriptedConfig = field(default_factory=ScriptedConfig)
 
     def __post_init__(self) -> None:
         problems = _problems(self)
@@ -442,5 +452,6 @@ def _problems(c: AgentConfig) -> list[str]:
             f"routine.repeatable must be among {PLAN_ACTIONS}",
         ),
         (c.routine.max_in_row >= 1, "routine.max_in_row must be at least 1"),
+        (c.scripted.opportunist_take_qty >= 1, "scripted.opportunist_take_qty must be at least 1"),
     ]
     return [message for ok, message in checks if not ok]

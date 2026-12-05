@@ -5,8 +5,9 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
+from pericles.agents.config import witness_range
 from pericles.agents.view import CONSTRUCT, PLACE, Decision, View
-from pericles.core.buildings import footprint, remaining_cost
+from pericles.core.buildings import Building, footprint, may_use, remaining_cost
 from pericles.core.content.schema import ActionDef
 from pericles.core.geometry import Coord
 from pericles.core.intents import (
@@ -25,9 +26,11 @@ from pericles.core.intents import (
     Wait,
 )
 from pericles.core.inventory import capacity_for
+from pericles.core.life import sleeping
 from pericles.core.state import Villager
 
 EAT, SLEEP, SHELTER = "eat", "sleep", "shelter"
+OPPORTUNIST = "opportunist"  # the label of the opportunist's plans and its job
 Rule = Callable[[View, Villager], Decision | None]
 
 
@@ -151,6 +154,52 @@ def eat(view: View, villager: Villager) -> Decision | None:
     if view.level(villager, EAT) < view.config.act_at[EAT]:
         return None
     return feed(view, villager) or gather(view, villager, view.foods)
+
+
+def unseen(view: View, villager: Villager, store: Building) -> bool:
+    """Whether no awake adult `villager` can see (within `perception_radius`) is close enough
+    to `store` to witness a take there (their `witness_range`)."""
+    radius = view.config.perception_radius
+    return not any(
+        other.id != villager.id
+        and other.adult
+        and not sleeping(other)
+        and other.pos.manhattan(villager.pos) <= radius
+        and other.pos.manhattan(store.origin) <= witness_range(view.config, other)
+        for _, other in sorted(view.state.villagers.items())
+    )
+
+
+def opportunist(view: View, villager: Villager) -> Decision | None:
+    """REQ-AGT-008 AC3: a hungry scripted adult with no food at hand and no usable store holding
+    food goes for the nearest private store it can see holding food, if no one could witness
+    the take. It stays off a store it was stopped at until the day ends (`Memory.avoid`)."""
+    if not view.config.scripted.opportunist or not villager.adult or villager.model is not None:
+        return None
+    if view.level(villager, EAT) < view.config.act_at[EAT]:
+        return None
+    if any(villager.inventory.count(food) for food in view.foods):
+        return None
+    if any(view.held(b).get(food, 0) for b in view.stores(villager) for food in view.foods):
+        return None
+    for building, stock in view.visible_stores(villager):  # nearest first
+        if may_use(villager, building, view.state) or view.avoided(villager, building.id):
+            continue
+        item = next((food for food in view.foods if stock.get(food, 0) > 0), None)
+        if item is None:
+            continue
+        if not unseen(view, villager, building):
+            return None
+        room = capacity_for(
+            view.ctx.registry, villager.inventory, item, view.ctx.config.carry_limit
+        )
+        qty = min(stock[item], view.config.scripted.opportunist_take_qty, room)
+        if qty <= 0:
+            return None
+        step = view.go(villager, view.tiles(building))
+        intent = step if step is not None else Take(villager.id, building.id, item, qty)
+        return Decision(intent, target=building.id, job=OPPORTUNIST, template=OPPORTUNIST)
+    return None
 
 
 def sleep(view: View, villager: Villager) -> Decision | None:
