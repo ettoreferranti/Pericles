@@ -1,9 +1,7 @@
 """Accusation verdicts: analysis-only ground truth (REQ-SOC-012 AC3)."""
 
-import ast
 import json
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -15,8 +13,6 @@ from pericles.core.events import Event
 from pericles.core.geometry import Coord
 from pericles.core.state import Villager, WorldState
 from pericles.experiment.defaults import default_config
-
-SRC = Path(__file__).parents[2] / "src" / "pericles"
 
 
 def theft(
@@ -90,8 +86,8 @@ def test_accusations_lists_each_accused_event_with_its_verdict() -> None:
 @pytest.mark.req("REQ-SOC-012")
 def test_verdicts_never_reach_agent_state(make_world: Callable[..., WorldState]) -> None:
     """AC3: villagers never see the truth value. Agent state and agent events built from a
-    theft and an accusation hold no verdict, and nothing in `pericles.core` or
-    `pericles.agents` imports the analysis."""
+    theft and an accusation hold no verdict (that nothing in core or agents imports the analysis
+    is checked in test_core_boundaries)."""
     state = make_world(
         ["." * 10] * 3,
         [Villager("elin", "Elin", Coord(0, 0)), Villager("bram", "Bram", Coord(1, 0))],
@@ -118,13 +114,3 @@ def test_verdicts_never_reach_agent_state(make_world: Callable[..., WorldState])
     assert "verdict" not in text
     for word in ('"true"', '"false"', '"unverifiable"'):
         assert word not in text
-    for package in ("core", "agents"):
-        for path in sorted((SRC / package).rglob("*.py")):
-            for node in ast.walk(ast.parse(path.read_text())):
-                if isinstance(node, ast.ImportFrom):
-                    names = [node.module or ""]
-                elif isinstance(node, ast.Import):
-                    names = [a.name for a in node.names]
-                else:
-                    continue
-                assert not any("analysis" in n for n in names), path

@@ -164,3 +164,18 @@ def test_losses_discovered_account_for_the_takes_by_amount_store_and_window() ->
     one_owner = [*shared, found(10, "cora", "b1", 2, 0, 10), found(11, "elin", "b1", 2, 0, 10)]
     # each owner accounts for the first take alone: the second take is still missing
     assert metrics(one_owner)["m3b.llama.losses.undiscovered"] == 1.0
+
+
+@pytest.mark.req("REQ-EXP-010")
+def test_m3b_metrics_read_runs_from_before_m3b() -> None:
+    """AC3: a `reported` event of an older run has no act, victim, chain or accusation flag; it
+    counts as a first-hand report of an unverifiable claim, and a plan has no template."""
+    old = [
+        at(1, "plan_made", actor="hugo", goal="g", steps=[], reason="r", retries=0, model="m"),
+        take(2, "hugo", "b1", 1, ["cora"]),
+        at(3, "reported", actor="elin", listener="bram", about="hugo", say="he did it"),
+    ]
+    got = metrics(old)
+    assert got["m3b.mistral.reports.unverifiable"] == 1.0
+    assert got["m3b.mistral.chain.mean"] == 0.0
+    assert got["m3b.llama.thefts.other"] == 1.0

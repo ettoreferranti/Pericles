@@ -258,8 +258,8 @@ def m3b_metrics(
             value[_group_of(groups, d["owner"]), "losses.discovered"] += 1
         elif kind == "reported":
             group = _group_of(groups, d["actor"])
-            chains.setdefault(group, []).append(len(d["chain"]))
-            if not d["accusation"]:
+            chains.setdefault(group, []).append(len(d.get("chain", ())))
+            if not d.get("accusation", False):
                 value[group, f"reports.{verdict(events, event, known)}"] += 1
         elif kind == "accused":
             value[
