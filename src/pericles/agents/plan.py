@@ -266,7 +266,8 @@ def _listing(valid: tuple[str, ...]) -> str:
 
 def _claim_problem(step: Step, i: int, catalog: Catalog) -> str | None:
     """Why the claim fields of `step` are wrong, or None (REQ-SOC-012)."""
-    given = [key for key in CLAIM_FIELDS if getattr(step, key) is not None]
+    # `accusation: false` is what a model writes on every step; it means no claim
+    given = [key for key in CLAIM_FIELDS if getattr(step, key) not in (None, False)]
     if given and step.action not in HAS_TEXT:
         return f"steps[{i}].{given[0]}: only post takes {given[0]}"
     if step.about is not None and step.about not in catalog.villagers:

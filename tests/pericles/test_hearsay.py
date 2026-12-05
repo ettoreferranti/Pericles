@@ -332,3 +332,19 @@ def test_post_step_carries_claim_fields(registry: Registry) -> None:
     props = plan_schema(catalog, 10)["$defs"]["Step"]["properties"]
     assert props["about"]["anyOf"][0] == {"enum": ["cora", "hugo"]}
     assert props["victim"]["anyOf"][0] == {"enum": ["cora", "hugo", "me"]}
+
+
+@pytest.mark.req("REQ-SOC-012")
+def test_accusation_false_on_a_non_post_step_is_ignored() -> None:
+    """AC1: models fill the accusation boolean on every step; false on a step other than post
+    is the same as null, while true there is still invalid."""
+    catalog = Catalog({"gather": ("berries",)}, villagers=("cora",), victims=("cora",))
+
+    def check(**fields: Any) -> str | None:
+        step = Step(action="gather", target="berries", **fields)
+        return check_plan(Plan(goal="g", steps=(step,), reason="r"), catalog, 5)
+
+    assert check(accusation=False) is None
+    assert check(accusation=None) is None
+    assert "accusation" in str(check(accusation=True))
+    assert "about" in str(check(accusation=False, about="cora"))
