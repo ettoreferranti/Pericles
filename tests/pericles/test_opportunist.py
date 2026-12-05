@@ -19,7 +19,7 @@ from pericles.core.intents import Intent, Intervene, Take
 from pericles.core.inventory import Inventory
 from pericles.core.life import SLEEP
 from pericles.core.state import Activity, Villager, WorldState
-from pericles.experiment.defaults import default_config
+from pericles.experiment.defaults import default_config, default_settings_mapping
 from pericles.experiment.settings import agent_config_from_mapping
 
 MakeWorld = Callable[..., WorldState]
@@ -272,3 +272,51 @@ def test_stop_is_remembered_across_a_snapshot(registry: Registry, make_world: Ma
     off.intents(state)
     off.observe(state, [stopped])
     assert off.memory["g"].avoid == {}
+
+
+@pytest.mark.req("REQ-AGT-008")
+def test_opportunist_take_qty_defaults_to_three() -> None:
+    """AC3: the packaged default of `opportunist_take_qty` is 3 (plan Global Constraints)."""
+    assert ScriptedConfig().opportunist_take_qty == 3
+    assert (
+        agent_config_from_mapping(default_settings_mapping()["agents"]).scripted == ScriptedConfig()
+    )
+
+
+def _goes_for_store(registry: Registry, state: WorldState) -> bool:
+    ctx = Context.build(registry, default_config())
+    view = scripted_controller(ctx, ON).view(state)
+    decision = ScriptedMind().decide(view, state.villagers["g"])
+    return decision is not None and decision.template == "opportunist"
+
+
+@pytest.mark.req("REQ-AGT-008")
+def test_opportunist_ignores_a_seen_adult_out_of_the_stores_witness_range(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC3: an awake adult Greta can see (7 away) but who is 13 from the store, beyond its
+    witness range, does not stop the take; the same adult 3 from the store does."""
+    store = Coord(8, 1)
+    far = Villager("w", "Wim", Coord(2, 8))
+    state, greta = world(registry, make_world, far)
+    assert greta.pos.manhattan(far.pos) <= ON.perception_radius
+    assert far.pos.manhattan(store) > ON.witness_radius
+    assert _goes_for_store(registry, state)
+    far.pos = Coord(8, 4)
+    assert not _goes_for_store(registry, state)
+
+
+@pytest.mark.req("REQ-AGT-008")
+def test_opportunist_does_not_count_an_adult_it_cannot_see(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC3: it only counts what it perceives: an adult within the store's witness range but
+    beyond Greta's `perception_radius` is not counted (the controller's perception ruling)."""
+    state, greta = world(registry, make_world, Villager("w", "Wim", Coord(14, 1)))
+    greta.pos = Coord(0, 1)
+    unseen = state.villagers["w"]
+    assert unseen.pos.manhattan(Coord(8, 1)) <= ON.witness_radius
+    assert greta.pos.manhattan(unseen.pos) > ON.perception_radius
+    assert _goes_for_store(registry, state)
+    unseen.pos = Coord(10, 1)  # now within her view
+    assert not _goes_for_store(registry, state)

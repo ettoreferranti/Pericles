@@ -180,7 +180,7 @@ agents:
     max_in_row: 4                       # routine plans in a row before an LLM ask is forced
   scripted:                             # optional rules of the scripted mind (REQ-AGT-008)
     opportunist: false                  # a hungry scripted adult takes from a private store when unseen
-    opportunist_take_qty: 2             # food items such a take asks for
+    opportunist_take_qty: 3             # food items such a take asks for
 
 # LLM gateway (ADR-0017 §9). An experiment adds backends, models and assign.
 llm:

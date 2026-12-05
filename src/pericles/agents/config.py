@@ -161,7 +161,7 @@ class ScriptedConfig:
     """The scripted mind's optional rules (REQ-AGT-008 AC3)."""
 
     opportunist: bool = False  # a hungry scripted adult takes from a private store, unseen
-    opportunist_take_qty: int = 2  # food items such a take asks for
+    opportunist_take_qty: int = 3  # food items such a take asks for
 
 
 WITNESSED_ACTS = ("take_unowned", "intervened", "gift")  # acts a witness trusts less or more for
