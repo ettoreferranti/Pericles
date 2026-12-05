@@ -10,13 +10,27 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
+from pericles.analysis.accusations import UNVERIFIABLE, known_villagers, verdict
 from pericles.analysis.chronicle.load import MINUTES_PER_HOUR, Calendar
+from pericles.analysis.metrics import OPPORTUNIST
 from pericles.core.events import Event
 
-KINDS = ("talk", "trade", "gift", "family", "building", "learning", "promise", "mind", "trouble")
+KINDS = (
+    "talk",
+    "trade",
+    "gift",
+    "family",
+    "building",
+    "learning",
+    "promise",
+    "mind",
+    "trouble",
+    "crime",
+    "board",
+)
 
 DIALOGUE_KINDS = frozenset(
     {"dialogue_started", "dialogue_turn", "dialogue_turn_invalid", "dialogue_ended"}
@@ -108,7 +122,6 @@ ROUTINE_KINDS = frozenset(
         "woke",
         "item_taken",
         "item_deposited",
-        "take_unowned",
         "delivered",
         STEP_KIND,
         "plan_routine",
@@ -123,6 +136,20 @@ ROUTINE_KINDS = frozenset(
         "couple_failed",
     }
 )
+# M3b: thefts, losses, interventions, guarding (kind `crime`) and board posts (kind `board`).
+# Each is told by its own builder below, never counted as routine. `trust_changed` is log-only
+# (REQ-SOC-013): it explains the opinions on a villager's page, and has no story line.
+CRIME_KINDS = frozenset({"take_started", "take_unowned", "loss_discovered", "intervened"})
+WATCH_KINDS = frozenset({"watch_started", "watch_ended"})
+BOARD_KIND = "board_posted"
+IGNORED_KINDS = frozenset({"trust_changed"})
+GUARD_VERBS: Mapping[str, str] = {"guard": "guarded", "patrol": "patrolled"}
+# `accused` events that restate a claim already told by a `reported` or `board_posted` event.
+RESTATED_VIA = frozenset({"dialogue", "board"})
+HOUSE = "house"  # what a store is called when the log never names its building kind
+A_BUILDING = "a building"
+VERDICT_LABEL = "analyst"  # verdicts are analysis, never villager knowledge (REQ-SOC-012 AC3)
+CLAIM_ACTS = ("took_from", "broke_promise")
 STORY_KINDS = (
     DIALOGUE_KINDS
     | FOLDED_KINDS
@@ -133,7 +160,10 @@ STORY_KINDS = (
     | PROMISE_KINDS
     | MIND_KINDS
     | TRADE_KINDS
-    | {CRITICAL_KIND}
+    | CRIME_KINDS
+    | WATCH_KINDS
+    | IGNORED_KINDS
+    | {CRITICAL_KIND, BOARD_KIND}
 )
 # Routine phrases: event kind -> verb phrase taking a "N times" count.
 ROUTINE_PHRASES: Mapping[str, str] = {
@@ -268,6 +298,8 @@ def _first_actor(data: Mapping[str, Any]) -> str:
 class _Ctx:
     calendar: Calendar
     name_of: NameOf
+    # (tick, seq) of a claim event -> its verdict; analysts only, set by `narrate`
+    verdicts: Mapping[tuple[int, int], str] = field(default_factory=dict)
 
     def name(self, vid: str) -> str:
         return self.name_of(vid) if vid else SOMEONE
@@ -277,6 +309,11 @@ class _Ctx:
 
     def day_number(self, tick: int | None) -> str:
         return "?" if tick is None else str(self.calendar.day(tick) + DAY_NUMBER_BASE)
+
+    def analyst(self, event: Event) -> str | None:
+        """The detail line giving an event's verdict, if one was judged for it."""
+        found = self.verdicts.get((event.tick, event.seq))
+        return None if found is None else f"{VERDICT_LABEL}: {found}"
 
     def reason(self, raw: str) -> str:
         """An engine failure reason in words, e.g. `missing:elin:fish` -> 'Elin had no fish'."""
@@ -446,9 +483,70 @@ def _outcome(ctx: _Ctx, event: Event) -> tuple[str | None, str | None]:
     if kind == "help_refused":
         target = ctx.name(_text(data, "target"))
         return None, f"{actor} refused to help {target}: {_text(data, 'reason')}"
+    if kind == "accused" and _text(data, "via") in RESTATED_VIA:
+        return None, None  # the `reported` or `board_posted` event tells it
     about = ctx.name(_text(data, "about"))
     detail = f"{actor} spoke about {about}: {_text(data, 'say')}"
-    return (f"{actor} accused {about}" if _accusation(event) else None), detail
+    return _report_sentence(ctx, event, f"{actor} told {ctx.name(_text(data, 'listener'))}"), detail
+
+
+def _report_sentence(ctx: _Ctx, event: Event, told: str) -> str | None:
+    """The sentence (without its full stop) for a spoken claim, or None for gossip with no claim.
+    `told` is the speaker and listener ('Bram told Dov'); an accusation is 'Bram accused X'."""
+    data = event.data
+    about, act = _text(data, "about"), _text(data, "act")
+    if _accusation(event):
+        speaker = ctx.name(_text(data, "actor"))
+        return (
+            f"{speaker} accused {ctx.name(about)}{_accused_of(ctx, act, data)}{_heard(ctx, data)}"
+        )
+    claim = _claim_phrase(ctx, about, act, data)
+    return f"{told} that {claim}{_heard(ctx, data)}" if claim else None
+
+
+def _victim(ctx: _Ctx, data: Mapping[str, Any]) -> str:
+    return ctx.name(_text(data, "victim"))
+
+
+def _claim_phrase(ctx: _Ctx, about: str, act: str, data: Mapping[str, Any]) -> str | None:
+    """What a claim says happened, e.g. 'Hugo took from Cora's house'; None when it names no act."""
+    if act == "took_from":
+        return f"{ctx.name(about)} took from {_victim(ctx, data)}'s {HOUSE}"
+    if act == "broke_promise":
+        return f"{ctx.name(about)} broke a promise to {_victim(ctx, data)}"
+    return None
+
+
+def _accused_of(ctx: _Ctx, act: str, data: Mapping[str, Any]) -> str:
+    """The charge of an accusation, e.g. ' of taking from Cora's house'; empty for no known act."""
+    if act == "took_from":
+        return f" of taking from {_victim(ctx, data)}'s {HOUSE}"
+    if act == "broke_promise":
+        return f" of breaking a promise to {_victim(ctx, data)}"
+    return ""
+
+
+def _chain(data: Mapping[str, Any]) -> list[str]:
+    chain = data.get("chain")
+    return [c for c in chain if isinstance(c, str)] if isinstance(chain, list) else []
+
+
+def _heard(ctx: _Ctx, data: Mapping[str, Any]) -> str:
+    """' (heard from Elin)': the speaker's own source, the first of the hearsay chain."""
+    chain = _chain(data)
+    return f" (heard from {ctx.name(chain[0])})" if chain else ""
+
+
+def _report_details(ctx: _Ctx, event: Event) -> list[str]:
+    """Detail lines of a spoken claim: its hearsay chain when longer than one, and its verdict."""
+    out: list[str] = []
+    chain = _chain(event.data)
+    if len(chain) > 1:
+        out.append(f"Hearsay chain: {', '.join(ctx.name(c) for c in chain)}")
+    found = ctx.analyst(event)
+    if found is not None:
+        out.append(found)
+    return out
 
 
 def _accusation(event: Event) -> bool:
@@ -466,12 +564,14 @@ def _note_line(ctx: _Ctx, event: Event) -> tuple[str, tuple[str, ...], str, tupl
         details = (f"{n(actor)} said: {reason}",) if reason else ()
         return "talk", _who(actor, target), f"{n(actor)} {verb} {n(target)}.", details
     listener, about = _text(data, "listener"), _text(data, "about")
-    if _accusation(event):
-        text = f"{n(actor)} accused {n(about)} to {n(listener)}."
-    else:
-        text = f"{n(actor)} told {n(listener)} about {n(about)}."
+    told = _report_sentence(ctx, event, f"{n(actor)} told {n(listener)}")
+    if told is None:
+        told = f"{n(actor)} told {n(listener)} about {n(about)}"
+    elif _accusation(event):
+        told = told.replace(f"accused {n(about)}", f"accused {n(about)} to {n(listener)}", 1)
     say = _text(data, "say")
-    return "talk", _who(actor, listener, about), text, (f"{n(actor)} said: {say}",) if say else ()
+    said = [f"{n(actor)} said: {say}"] if say else []
+    return "talk", _who(actor, listener, about), f"{told}.", (*said, *_report_details(ctx, event))
 
 
 def _talk_line(ctx: _Ctx, talk: _Talk, plans: _Plans) -> tuple[int, StoryLine]:
@@ -511,6 +611,8 @@ def _talk_line(ctx: _Ctx, talk: _Talk, plans: _Plans) -> tuple[int, StoryLine]:
                 phrases.append(phrase)
             if detail:
                 details.append(detail)
+            if event.kind in ("reported", "accused"):
+                details.extend(_report_details(ctx, event))
     speakers = [t.speaker for t in transcript if t.speaker]
     initiator = _text(started.data, "initiator") if started else ""
     partner = _text(started.data, "partner") if started else ""
@@ -878,6 +980,244 @@ def _trouble_lines(
     return out, used
 
 
+# -- thefts, losses, board and watches (M3b) ---------------------------------------------------
+
+
+def claim_verdict(events: Sequence[Event], event: Event, known: frozenset[str]) -> str:
+    """The verdict on one claim; a log from before the claim fields existed is unverifiable
+    rather than an error (REQ-EXP-009 AC5)."""
+    try:
+        return verdict(events, event, known)
+    except (KeyError, TypeError):
+        return UNVERIFIABLE
+
+
+def _claim_verdicts(ordered: Sequence[Event]) -> dict[tuple[int, int], str]:
+    """A verdict for every spoken or posted claim that names an act. Used by analysts only."""
+    known = known_villagers(ordered)
+    found: dict[tuple[int, int], str] = {}
+    for event in ordered:
+        spoken = event.kind == "reported"
+        posted = event.kind == BOARD_KIND and event.data.get("accusation") is True
+        if (spoken or posted) and event.data.get("act") is not None:
+            found[event.tick, event.seq] = claim_verdict(ordered, event, known)
+    return found
+
+
+def _owners(data: Mapping[str, Any], key: str = "owners") -> tuple[str, ...]:
+    value = data.get(key)
+    return tuple(v for v in value if isinstance(v, str)) if isinstance(value, list) else ()
+
+
+class _Places:
+    """What the log says about each building: its kind and owners, as of any position.
+
+    Sources are `site_placed` (kind, owners), `building_completed` (kind), `ownership_changed`
+    and the owners named by takes. A building the log never names is told as 'the house'."""
+
+    def __init__(self, ordered: Sequence[Event]) -> None:
+        self._seen: dict[str, list[tuple[int, str | None, tuple[str, ...] | None]]] = {}
+        for pos, event in enumerate(ordered):
+            d, kind = event.data, event.kind
+            if kind == "site_placed":
+                ownership = d.get("ownership")
+                owners = _owners(ownership) if isinstance(ownership, Mapping) else None
+                self._note(pos, _text(d, "building"), _text(d, "kind") or None, owners)
+            elif kind == "building_completed":
+                self._note(pos, _text(d, "building"), _text(d, "kind") or None, None)
+            elif kind == "ownership_changed":
+                self._note(pos, _text(d, "building"), None, _owners(d, "to_owners"))
+            elif kind in ("take_started", "take_unowned"):
+                self._note(pos, _text(d, "store"), None, _owners(d))
+
+    def _note(self, pos: int, building: str, kind: str | None, owners: Any) -> None:
+        if building:
+            self._seen.setdefault(building, []).append((pos, kind, owners))
+
+    def name(self, ctx: _Ctx, building: str, pos: int) -> str:
+        """'Cora's house', 'Cora and Dov's house', 'the house' (owners unknown)."""
+        kind, owners = HOUSE, tuple[str, ...]()
+        for at, found_kind, found_owners in self._seen.get(building, ()):
+            if at > pos:
+                break
+            kind = found_kind or kind
+            owners = found_owners if found_owners is not None else owners
+        what = kind.replace("_", " ")
+        if not building:
+            return A_BUILDING
+        return f"{ctx.names(owners)}'s {what}" if owners else f"the {what}"
+
+    def owners(self, building: str, pos: int) -> tuple[str, ...]:
+        owners: tuple[str, ...] = ()
+        for at, _, found in self._seen.get(building, ()):
+            if at > pos:
+                break
+            owners = found if found is not None else owners
+        return owners
+
+
+def _scripted(plans: _Plans, actor: str, pos: int) -> str:
+    """' (scripted)' when the villager's latest plan before `pos` is the opportunist's, the same
+    rule as the M3b metrics' thefts split."""
+    made = plans.latest_made(actor, pos)
+    return " (scripted)" if made is not None and made[1].data.get("template") == OPPORTUNIST else ""
+
+
+def _loss_window(ctx: _Ctx, data: Mapping[str, Any]) -> str:
+    since, until = _int(data, "since_tick"), _int(data, "until_tick")
+    if since is None or until is None:
+        return ""
+    if ctx.calendar.day(since) == ctx.calendar.day(until):
+        return f" (between {ctx.calendar.clock(since)} and {ctx.calendar.clock(until)})"
+    first = f"day {ctx.day_number(since)} {ctx.calendar.clock(since)}"
+    last = f"day {ctx.day_number(until)} {ctx.calendar.clock(until)}"
+    return f" (between {first} and {last})"
+
+
+def _crime_lines(
+    ctx: _Ctx, ordered: Sequence[Event], plans: _Plans, places: _Places
+) -> list[tuple[int, StoryLine]]:
+    """Completed takes, takes stopped by someone, other stopped work and discovered losses."""
+    out: list[tuple[int, StoryLine]] = []
+    open_takes: dict[str, Event] = {}  # thief -> the take they have started
+    n = ctx.name
+
+    def add(pos: int, event: Event, who: tuple[str, ...], text: str, *details: str) -> None:
+        line = StoryLine(ctx.calendar.day(event.tick), event.tick, "crime", who, text, details)
+        out.append((pos, line))
+
+    for pos, event in enumerate(ordered):
+        data, kind = event.data, event.kind
+        if kind == "take_started":
+            open_takes[_text(data, "actor")] = event
+        elif kind == "take_unowned":
+            thief, store = _text(data, "actor"), _text(data, "store")
+            open_takes.pop(thief, None)
+            what = f"{_int(data, 'qty') or 0} {_text(data, 'item') or 'goods'}"
+            text = f"{n(thief)} took {what} from {places.name(ctx, store, pos)}"
+            text += f"{_scripted(plans, thief, pos)}."
+            add(pos, event, _who(thief, *_owners(data)), text)
+        elif kind == "intervened":
+            actor, target = _text(data, "actor"), _text(data, "target")
+            store = _text(data, "store")
+            if store:
+                begun = open_takes.pop(target, None)
+                text = f"{n(target)} tried to take from {places.name(ctx, store, pos)}"
+                text += f"{_scripted(plans, target, pos)} but was stopped by {n(actor)}."
+                meant: tuple[str, ...] = ()
+                if begun is not None:
+                    meant = (
+                        f"Started at {ctx.calendar.clock(begun.tick)}, meaning to take "
+                        f"{_int(begun.data, 'qty') or 0} {_text(begun.data, 'item') or 'goods'}",
+                    )
+                add(pos, event, _who(target, actor, *places.owners(store, pos)), text, *meant)
+            else:
+                work = _text(data, "ident") or _text(data, "work") or "work"
+                text = f"{n(actor)} stopped {n(target)}'s {work.replace('_', ' ')}."
+                add(pos, event, _who(actor, target), text)
+        elif kind == "loss_discovered":
+            owner, store = _text(data, "owner"), _text(data, "store")
+            text = f"{n(owner)} found {_items(data.get('items'))} missing from "
+            text += f"{places.name(ctx, store, pos)}{_loss_window(ctx, data)}."
+            add(pos, event, _who(owner), text)
+    return out
+
+
+def _board_lines(ctx: _Ctx, ordered: Sequence[Event]) -> list[tuple[int, StoryLine]]:
+    """Board posts; an accusation post is one sentence naming who is accused of what."""
+    out: list[tuple[int, StoryLine]] = []
+    for pos, event in enumerate(ordered):
+        if event.kind != BOARD_KIND:
+            continue
+        data = event.data
+        actor, about = _text(data, "actor"), _text(data, "about")
+        post = _text(data, "text")
+        if data.get("accusation") is True and about:
+            charge = _accused_of(ctx, _text(data, "act"), data)
+            text = f"{ctx.name(actor)} accused {ctx.name(about)} on the board{charge}."
+            who = _who(actor, about, _text(data, "victim"))
+        else:
+            text = f"{ctx.name(actor)} posted on the board: {_quote(post)}"
+            who = _who(actor)
+        details = [f"{ctx.name(actor)} posted: {post}"] if post else []
+        details.extend(_report_details(ctx, event))
+        line = StoryLine(
+            ctx.calendar.day(event.tick), event.tick, "board", who, text, tuple(details)
+        )
+        out.append((pos, line))
+    return out
+
+
+@dataclass(frozen=True)
+class _Watch:
+    pos: int
+    start: int
+    end: int
+    villager: str
+    mode: str
+    target: str
+
+
+def _watches(ordered: Sequence[Event]) -> list[_Watch]:
+    """Every watch from its `watch_started` to its `watch_ended`, or to the next `watch_started`
+    of the same villager, or to their death, or, if they lived, to the run's last tick (the
+    rule `metrics.m3b_metrics` uses for guard hours)."""
+    open_watch: dict[str, tuple[int, int, str, str]] = {}
+    done: list[_Watch] = []
+
+    def close(vid: str, tick: int) -> None:
+        pos, start, mode, target = open_watch.pop(vid)
+        done.append(_Watch(pos, start, tick, vid, mode, target))
+
+    for pos, event in enumerate(ordered):
+        vid = _text(event.data, "actor") or _text(event.data, "villager")
+        if event.kind == "watch_started" and vid:
+            if vid in open_watch:
+                close(vid, event.tick)
+            open_watch[vid] = (
+                pos,
+                event.tick,
+                _text(event.data, "mode"),
+                _text(event.data, "target"),
+            )
+        elif event.kind in ("watch_ended", "died") and vid in open_watch:
+            close(vid, event.tick)
+    for vid in sorted(open_watch):
+        close(vid, ordered[-1].tick)
+    return sorted(done, key=lambda w: w.pos)
+
+
+def _hours(ticks: int, calendar: Calendar) -> str:
+    return f"{round(ticks * calendar.tick_minutes / MINUTES_PER_HOUR, 1):g} h"
+
+
+def _watch_lines(
+    ctx: _Ctx, ordered: Sequence[Event], places: _Places
+) -> list[tuple[int, StoryLine]]:
+    """Guarding and patrolling, one line per villager, day, mode and building: 'Fenn guarded
+    Cora's house 3 times (5 h)'. Following and keeping watch are not told."""
+    groups: dict[tuple[int, str, str, str], list[_Watch]] = {}
+    for watch in _watches(ordered):
+        if watch.mode in GUARD_VERBS:
+            key = (ctx.calendar.day(watch.start), watch.villager, watch.mode, watch.target)
+            groups.setdefault(key, []).append(watch)
+    out: list[tuple[int, StoryLine]] = []
+    for (day, vid, mode, target), group in groups.items():
+        first = group[0]
+        total = sum(w.end - w.start for w in group)
+        store = places.name(ctx, target, first.pos)
+        text = f"{ctx.name(vid)} {GUARD_VERBS[mode]} {store} {_times(len(group))} "
+        text += f"({_hours(total, ctx.calendar)})."
+        details = tuple(
+            f"{ctx.calendar.clock(w.start)} to {ctx.calendar.clock(w.end)} "
+            f"({_hours(w.end - w.start, ctx.calendar)})"
+            for w in group
+        )
+        who = _who(vid, *places.owners(target, first.pos))
+        out.append((first.pos, StoryLine(day, first.start, "crime", who, text, details)))
+    return out
+
+
 # -- routine -----------------------------------------------------------------------------------
 
 
@@ -951,9 +1291,10 @@ def narrate(events: Sequence[Event], calendar: Calendar, name_of: NameOf) -> lis
     """Days 0..last of story lines in time order, with each villager's routine summary."""
     if not events:
         return []
-    ctx = _Ctx(calendar, name_of)
     ordered = sorted(events, key=lambda e: (e.tick, e.seq))
+    ctx = _Ctx(calendar, name_of, _claim_verdicts(ordered))
     plans = _Plans(ordered)
+    places = _Places(ordered)
     talks, used = _dialogue_groups(ordered)
     lines = [_talk_line(ctx, talk, plans) for talk in talks.values()]
     lines += _gift_lines(ctx, ordered, used, plans)
@@ -961,11 +1302,17 @@ def narrate(events: Sequence[Event], calendar: Calendar, name_of: NameOf) -> lis
     lines += trouble
     lines += _reflection_lines(ctx, ordered)
     lines += _building_lines(ctx, ordered)
+    lines += _crime_lines(ctx, ordered, plans, places)
+    lines += _watch_lines(ctx, ordered, places)
+    lines += _board_lines(ctx, ordered)
     promises = {_text(e.data, "id"): e.data for e in ordered if e.kind == "promise_made"}
     routine = _Routine(ctx)
     for pos, event in enumerate(ordered):
         if pos in used or pos in failures or event.kind in BUILDING_KINDS:
             continue
+        restated = event.kind == "accused" and _text(event.data, "via") in RESTATED_VIA
+        if restated or event.kind in CRIME_KINDS | WATCH_KINDS | IGNORED_KINDS | {BOARD_KIND}:
+            continue  # told by a builder above, or not told at all
         told = _note_line(ctx, event) if event.kind in NOTE_KINDS else _single(ctx, event, promises)
         if told is not None:
             kind, who, text, details = told

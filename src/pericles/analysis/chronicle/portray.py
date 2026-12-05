@@ -8,12 +8,14 @@ Day indexes are 0-based like `Day.index`; sentences count days from 1.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from pericles.analysis.accusations import FALSE, TRUE, UNVERIFIABLE, known_villagers
 from pericles.analysis.chronicle.load import RunRecord
-from pericles.analysis.chronicle.story import Day, StoryLine
+from pericles.analysis.chronicle.story import Day, StoryLine, claim_verdict
 
 DIED_KIND = "died"
 UNKNOWN_CAUSE = "unknown cause"
@@ -37,6 +39,19 @@ class Memory:
 
 
 @dataclass(frozen=True)
+class Verdicts:
+    """Accusations judged true, false or unverifiable: analysis, never villager knowledge."""
+
+    true: int = 0
+    false: int = 0
+    unverifiable: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.true + self.false + self.unverifiable
+
+
+@dataclass(frozen=True)
 class VillagerPage:
     id: str
     name: str
@@ -51,6 +66,10 @@ class VillagerPage:
     memories: tuple[Memory, ...]  # last snapshot, newest first
     lines: tuple[StoryLine, ...]
     stage: str | None = None  # life stage from the latest snapshot; None when not recorded
+    stolen_from: int = 0  # `take_unowned` events from a store the villager owns
+    losses_discovered: int = 0  # `loss_discovered` events with the villager as owner
+    accusations_made: Verdicts = Verdicts()
+    accusations_received: Verdicts = Verdicts()
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -109,6 +128,36 @@ def _fate(day_number: int, cause: str) -> str:
     return f"died on day {day_number}: {cause or UNKNOWN_CAUSE}"
 
 
+def _tallies(
+    record: RunRecord,
+) -> tuple[Counter[str], Counter[str], dict[str, Counter[str]], dict[str, Counter[str]]]:
+    """Per villager: times stolen from, losses discovered, and verdict counts of the accusations
+    they made and received. Old events with missing fields count what they can."""
+    stolen: Counter[str] = Counter()
+    lost: Counter[str] = Counter()
+    made: dict[str, Counter[str]] = {}
+    received: dict[str, Counter[str]] = {}
+    known = known_villagers(record.events)
+    for event in record.events:
+        data = event.data
+        if event.kind == "take_unowned":
+            owners = data.get("owners")
+            if isinstance(owners, list):
+                stolen.update(o for o in owners if isinstance(o, str))
+        elif event.kind == "loss_discovered":
+            lost[_text(data.get("owner"))] += 1
+        elif event.kind == "accused":
+            result = claim_verdict(record.events, event, known)
+            made.setdefault(_text(data.get("actor")), Counter())[result] += 1
+            received.setdefault(_text(data.get("about")), Counter())[result] += 1
+    return stolen, lost, made, received
+
+
+def _verdicts(counts: Counter[str] | None) -> Verdicts:
+    counts = counts or Counter()
+    return Verdicts(counts[TRUE], counts[FALSE], counts[UNVERIFIABLE])
+
+
 def portray(record: RunRecord, days: Sequence[Day]) -> list[VillagerPage]:
     """One page per villager seen in a snapshot or as an event actor, sorted by id."""
     profile: dict[str, dict[str, Any]] = {}  # latest static facts per villager
@@ -158,6 +207,7 @@ def portray(record: RunRecord, days: Sequence[Day]) -> list[VillagerPage]:
             for vid in line.who:
                 profile.setdefault(vid, {})
 
+    stolen, lost, made, received = _tallies(record)
     partners = _mapping(last_social.get("partners"))
     pages = []
     for vid in sorted(profile):
@@ -178,6 +228,10 @@ def portray(record: RunRecord, days: Sequence[Day]) -> list[VillagerPage]:
                 goals=tuple(sorted(goals.get(vid, {}).items())),
                 opinions=tuple(sorted(opinions.get(vid, {}).items())),
                 memories=memories.get(vid, ()),
+                stolen_from=stolen[vid],
+                losses_discovered=lost[vid],
+                accusations_made=_verdicts(made.get(vid)),
+                accusations_received=_verdicts(received.get(vid)),
                 lines=tuple(
                     line for story_day in days for line in story_day.lines if vid in line.who
                 ),

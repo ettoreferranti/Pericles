@@ -95,3 +95,25 @@ def test_cli_write_error_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert main(["chronicle", str(run), "--out", str(out)]) == EXIT_ERROR
     err = capsys.readouterr().err
     assert err.startswith("pericles: ") and str(out) in err
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_m3a_run_still_renders(tmp_path: Path) -> None:
+    """AC5: a run with only M3a event kinds (a report with no act or chain, an accusation with
+    no `via`) renders, with no crime lines and no analyst verdicts."""
+    people = [
+        {"id": "ada", "name": "Ada", "pos": [0, 0]},
+        {"id": "bo", "name": "Bo", "pos": [1, 1]},
+    ]
+    events: list[tuple[int, str, dict[str, Any]]] = [
+        (1, "moved", {"actor": "ada", "to": [1, 0]}),
+        (2, "reported", {"actor": "ada", "listener": "bo", "about": "cora", "say": "Hm.",
+                         "accusation": False}),
+        (3, "accused", {"actor": "bo", "listener": "ada", "about": "cora", "say": "No."}),
+        (4, "building_completed", {"building": "b1", "kind": "mill", "destroyed": {}}),
+    ]  # fmt: skip
+    page = write_chronicle(make_run(tmp_path, events, {0: villager_snapshot(0, people)}))
+    html = page.read_text(encoding="utf-8")
+    assert "Ada told Bo about cora." in html and "Bo accused cora to Ada." in html
+    assert "k-crime" not in html.replace(".k-crime", "")  # no crime line (the CSS rule aside)
+    assert "analyst:" not in html.split('<section id="villagers">')[0]  # no verdict in the story

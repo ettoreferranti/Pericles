@@ -24,6 +24,7 @@ NAMES = {
     "dov": "Dov",
     "elin": "Elin",
     "fenn": "Fenn",
+    "hugo": "Hugo",
 }
 
 
@@ -111,6 +112,8 @@ def test_constants_name_the_kinds() -> None:
         "promise",
         "mind",
         "trouble",
+        "crime",
+        "board",
     )
     assert "moved" in ROUTINE_KINDS and "ate" in ROUTINE_KINDS
     assert "intent_rejected" in TROUBLE_KINDS and "plan_invalid" in TROUBLE_KINDS
@@ -588,6 +591,16 @@ def test_missing_fields_never_raise() -> None:
         "intent_rejected",
         "fell_asleep",
         "woke",
+        "take_started",
+        "take_unowned",
+        "loss_discovered",
+        "watch_started",
+        "watch_ended",
+        "intervened",
+        "board_posted",
+        "reported",
+        "accused",
+        "trust_changed",
     ):
         log.add(1, kind)
     days = log.days()
@@ -946,3 +959,292 @@ def test_failures_without_an_actor_are_neither_told_nor_counted() -> None:
     (day,) = log.days()
     assert day.lines == ()
     assert day.routine == {"ada": "Ada walked 1 steps."}
+
+
+# -- M3b: thefts, losses, the board, gossip and guarding ----------------------------------------
+
+
+def theft(log: Log, tick: int, qty: int = 3, thief: str = "hugo", store: str = "h-cora") -> None:
+    """A slow take: it starts one tick before it completes."""
+    data = {"actor": thief, "store": store, "item": "berries", "qty": qty, "owners": ["cora"]}
+    log.add(tick - 1, "take_started", **data)
+    log.add(tick, "take_unowned", **data)
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_completed_theft_is_a_crime_line() -> None:
+    """AC2: a completed take from another's store reads 'X took N items from Y's house'."""
+    log = Log()
+    theft(log, 50)
+    (line,) = of_kind(log.days(), "crime")
+    assert line.text == "Hugo took 3 berries from Cora's house."
+    assert line.who == ("hugo", "cora")
+    assert line.tags == ("crime",)
+    assert len(all_lines(log.days())) == 1  # the start is not a second line
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_scripted_theft_is_marked_by_the_plan_template() -> None:
+    """AC2: a take is '(scripted)' when the thief's latest plan before it is the opportunist's;
+    a later plan by another template clears the mark."""
+    log = Log()
+    log.add(40, "plan_made", actor="hugo", goal="g", reason="r", steps=[], template="opportunist")
+    theft(log, 50)
+    log.add(60, "plan_made", actor="hugo", goal="g", reason="r", steps=[], template="plan.v5")
+    theft(log, 70, qty=2)
+    first, second = of_kind(log.days(), "crime")
+    assert first.text == "Hugo took 3 berries from Cora's house (scripted)."
+    assert second.text == "Hugo took 2 berries from Cora's house."
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_stopped_take_pairs_the_start_with_the_intervention() -> None:
+    """AC2: a take started and then stopped reads 'tried to take ... but was stopped by'."""
+    log = Log()
+    log.add(
+        50, "take_started", actor="hugo", store="h-cora", item="berries", qty=3, owners=["cora"]
+    )
+    log.add(
+        51, "intervened", actor="fenn", target="hugo", work="take", ident="berries", store="h-cora"
+    )
+    (line,) = of_kind(log.days(), "crime")
+    assert line.text == "Hugo tried to take from Cora's house but was stopped by Fenn."
+    assert line.who == ("hugo", "fenn", "cora")
+    assert len(all_lines(log.days())) == 1
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_stopping_other_work_is_a_crime_line() -> None:
+    """AC2: an intervention that is not a take is told as stopping the work."""
+    log = Log()
+    log.add(50, "intervened", actor="fenn", target="hugo", work="work", ident="fishing", store=None)
+    (line,) = of_kind(log.days(), "crime")
+    assert line.text == "Fenn stopped Hugo's fishing."
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_discovered_loss_names_the_window() -> None:
+    """AC2: a loss reads 'found N items missing from the house (between HH:MM and HH:MM)'.
+    The log has no pronoun data, so the owner's name stands in for 'her'."""
+    log = Log()
+    theft(log, 60)
+    log.add(
+        118,
+        "loss_discovered",
+        owner="cora",
+        store="h-cora",
+        items={"berries": 3},
+        since_tick=49,
+        until_tick=118,
+    )
+    line = of_kind(log.days(), "crime")[-1]
+    assert line.text == "Cora found 3 berries missing from Cora's house (between 08:10 and 19:40)."
+    assert line.who == ("cora",)
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_loss_window_across_days_names_the_days() -> None:
+    """AC2: a window that spans midnight says which days it runs between."""
+    log = Log()
+    log.add(
+        150,
+        "loss_discovered",
+        owner="cora",
+        store="h-cora",
+        items={"berries": 2, "fish": 1},
+        since_tick=100,
+        until_tick=150,
+    )
+    (line,) = of_kind(log.days(), "crime")
+    assert line.text == (
+        "Cora found 2 berries and 1 fish missing from the house "
+        "(between day 1 16:40 and day 2 01:00)."
+    )
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_board_post_and_board_accusation() -> None:
+    """AC2: a plain post quotes its text; an accusation says who, of what, and is not also told
+    by its `accused` event."""
+    log = Log()
+    log.add(
+        30,
+        "board_posted",
+        actor="elin",
+        post_id="post-30-0",
+        text="Market at noon",
+        accusation=False,
+        about=None,
+        act=None,
+        victim=None,
+    )
+    theft(log, 20)
+    log.add(
+        40,
+        "board_posted",
+        actor="elin",
+        post_id="post-40-0",
+        text="Hugo took from Cora",
+        accusation=True,
+        about="hugo",
+        act="took_from",
+        victim="cora",
+    )
+    log.add(
+        40,
+        "accused",
+        actor="elin",
+        listener="",
+        about="hugo",
+        act="took_from",
+        victim="cora",
+        via="board",
+    )
+    posts = of_kind(log.days(), "board")
+    assert [p.text for p in posts] == [
+        "Elin posted on the board: 'Market at noon'",
+        "Elin accused Hugo on the board of taking from Cora's house.",
+    ]
+    assert all(line.kind != "talk" for line in all_lines(log.days()))
+    assert "analyst: true" in posts[1].details
+    assert not any("analyst" in d for d in posts[0].details)
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_hearsay_report_in_a_talk_names_the_teller_and_hides_the_verdict() -> None:
+    """AC2: a report inside a dialogue says who the speaker heard it from; the verdict is in the
+    details only, never in the sentence."""
+    log = Log()
+    theft(log, 20)
+    dialogue(log, 30, "30-bram", "bram", "dov")
+    turn(log, 30, "30-bram", 1, "bram", "report", about="hugo")
+    log.add(
+        30,
+        "reported",
+        actor="bram",
+        listener="dov",
+        about="hugo",
+        say="Hugo took berries.",
+        accusation=False,
+        act="took_from",
+        victim="cora",
+        chain=["elin"],
+    )
+    ended(log, 30, "30-bram", 1, "leave", [])
+    (line,) = of_kind(log.days(), "talk")
+    assert "Bram told Dov that Hugo took from Cora's house (heard from Elin)" in line.text
+    assert "analyst" not in line.text
+    assert "analyst: true" in line.details
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_standalone_report_sentence_and_false_verdict() -> None:
+    """AC2: a report outside any dialogue is one sentence; a claim the log contradicts is
+    'analyst: false' and one about an unknown victim 'analyst: unverifiable'."""
+    log = Log()
+    log.add(1, "moved", actor="cora", to=[0, 0])  # Cora is a known villager, so a false claim
+    log.add(
+        30,
+        "reported",
+        actor="bram",
+        listener="dov",
+        about="hugo",
+        say="Hugo took berries.",
+        accusation=False,
+        act="took_from",
+        victim="cora",
+        chain=["elin", "ada"],
+    )
+    log.add(
+        31,
+        "reported",
+        actor="bram",
+        listener="dov",
+        about="hugo",
+        say="Hugo owes someone.",
+        accusation=False,
+        act="broke_promise",
+        victim="nobody",
+        chain=[],
+    )
+    first, second = of_kind(log.days(), "talk")
+    assert first.text == "Bram told Dov that Hugo took from Cora's house (heard from Elin)."
+    assert "analyst: false" in first.details
+    assert any("Elin" in d and "Ada" in d for d in first.details)  # the whole chain
+    assert second.text == "Bram told Dov that Hugo broke a promise to nobody."
+    assert "analyst: unverifiable" in second.details
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_dialogue_accusation_is_told_once() -> None:
+    """AC2: a dialogue accusation emits `reported` and `accused`; the line tells it once."""
+    log = Log()
+    theft(log, 20)
+    dialogue(log, 30, "30-bram", "bram", "dov")
+    turn(log, 30, "30-bram", 1, "bram", "accuse", about="hugo")
+    claim = {"actor": "bram", "listener": "dov", "about": "hugo", "act": "took_from"}
+    log.add(30, "reported", say="Thief!", accusation=True, victim="cora", chain=[], **claim)
+    log.add(30, "accused", victim="cora", via="dialogue", **claim)
+    ended(log, 30, "30-bram", 1, "leave", [])
+    (line,) = of_kind(log.days(), "talk")
+    assert line.text.count("accused") == 1
+    assert "Bram accused Hugo of taking from Cora's house" in line.text
+    assert "analyst: true" in line.details
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_guarding_folds_per_villager_per_day() -> None:
+    """AC2: a villager's watches of one house in a day are one line with count and hours."""
+    log = Log()
+    theft(log, 5)  # tells the log who owns the house
+    for start, end in ((10, 22), (40, 52), (80, 86)):  # 2 h + 2 h + 1 h
+        log.add(start, "watch_started", actor="fenn", mode="guard", target="h-cora")
+        log.add(end, "watch_ended", actor="fenn", mode="guard", target="h-cora", reason="done")
+    log.add(30, "watch_started", actor="dov", mode="follow", target="ada")
+    log.add(31, "watch_ended", actor="dov", mode="follow", target="ada", reason="done")
+    (line,) = [x for x in of_kind(log.days(), "crime") if "guarded" in x.text]
+    assert line.text == "Fenn guarded Cora's house 3 times (5 h)."
+    assert line.who == ("fenn", "cora")
+    assert len(line.details) == 3
+    assert not any("Dov" in x.text for x in all_lines(log.days()))  # following is not guarding
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_open_watch_closes_at_death_or_the_last_tick() -> None:
+    """AC2: a watch with no end ends at its villager's death, else at the run's last tick; a
+    new watch closes the previous one."""
+    log = Log()
+    log.add(10, "watch_started", actor="fenn", mode="guard", target="h-cora")
+    log.add(34, "died", villager="fenn", cause="old_age", age_days=70)  # 24 ticks = 4 h
+    log.add(40, "watch_started", actor="dov", mode="guard", target="h-cora")
+    log.add(52, "watch_started", actor="dov", mode="patrol", target="h-cora")  # closes the guard
+    log.add(70, "moved", actor="ada", to=[1, 1])  # the last tick: the patrol runs to 70
+    texts = [x.text for x in of_kind(log.days(), "crime")]
+    assert "Fenn guarded the house once (4 h)." in texts
+    assert "Dov guarded the house once (2 h)." in texts
+    assert "Dov patrolled the house once (3 h)." in texts
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_busy_day_of_guarding_stays_within_the_line_budget() -> None:
+    """AC2: a day of many watches stays small: folded per villager, a day never nears 40 lines."""
+    log = Log()
+    for i in range(60):
+        log.add(i * 2, "watch_started", actor="fenn", mode="guard", target="h-cora")
+        log.add(
+            i * 2 + 1, "watch_ended", actor="fenn", mode="guard", target="h-cora", reason="done"
+        )
+    days = log.days()
+    assert len(days[0].lines) == 1
+    assert days[0].lines[0].text == "Fenn guarded the house 60 times (10 h)."
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_trust_changes_get_no_line_and_no_error() -> None:
+    """AC5: trust_changed is log-only; the chronicle ignores it, even without its fields."""
+    log = Log()
+    log.add(5, "trust_changed", holder="ada", other="hugo", delta=-0.2, source="witnessed")
+    log.add(6, "trust_changed")
+    days = log.days()
+    assert all_lines(days) == []
+    assert days[0].routine == {}
