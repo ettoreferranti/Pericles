@@ -11,7 +11,7 @@ from pericles.agents.dialogue import Dialogues
 from pericles.agents.planmind import plan_minds
 from pericles.agents.scripted import scripted_controller
 from pericles.agents.social import Social
-from pericles.analysis.metrics import daily_survival, llm_usage
+from pericles.analysis.metrics import daily_survival, llm_usage, m3b_metrics
 from pericles.core.engine import Engine
 from pericles.core.state import WorldState
 from pericles.experiment.config import Experiment, build_world, experiment_from_mapping
@@ -141,6 +141,9 @@ def reopen(out: Path) -> Session:
     return Session(run_dir, experiment, engine, state, controller, gateway)
 
 
+SCRIPTED = "scripted"  # the metrics group of a villager with no model
+
+
 def advance(session: Session, days: int | None = None) -> WorldState:
     """Run until `days` in-game days in total (default: run.days); then rewrite the metrics.
 
@@ -168,8 +171,16 @@ def _write_metrics(session: Session) -> None:
     log = session.run_dir.event_log
     last = log.last_tick()
     through = 0 if last is None else last + 1
-    rows = daily_survival(session.run_dir.config, log.events(), through)
+    events = list(log.events())
+    rows = daily_survival(session.run_dir.config, events, through)
     if session.gateway.calls is not None:
         per_day = session.experiment.engine.calendar.ticks_per_day
         rows += llm_usage(rows, session.gateway.calls.records(), per_day)
+    calendar = session.experiment.engine.calendar
+    state = session.state
+    groups = {vid: d.model or SCRIPTED for vid, d in state.dead.items()}
+    groups.update((vid, v.model or SCRIPTED) for vid, v in state.villagers.items())
+    rows += m3b_metrics(
+        events, groups, per_day=calendar.ticks_per_day, tick_minutes=calendar.tick_minutes
+    )
     session.run_dir.write_metrics(rows)
