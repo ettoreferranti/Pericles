@@ -3,7 +3,7 @@ from collections.abc import Callable, Sequence
 
 import pytest
 
-from pericles.agents.config import AgentConfig, ticks_for_hours
+from pericles.agents.config import AgentConfig, ReputationConfig, ticks_for_hours
 from pericles.agents.controller import Controller
 from pericles.agents.memories import MemoryItem
 from pericles.agents.planmind import PlanMind, plan_minds, seed_for
@@ -403,13 +403,19 @@ def test_reflection_about_the_dead_drops_that_update(
 @pytest.mark.req("REQ-SOC-010")
 def test_trust_delta_beyond_the_cap_is_clamped(registry: Registry, make_world: MakeWorld) -> None:
     """AC2: a reflection's trust change is capped at `opinion_max_delta`."""
-    config = AgentConfig(opinion_max_delta=0.25)
+    # a lower cap needs reputation weights that fit under it (REQ-SOC-013)
+    small = ReputationConfig(
+        witnessed={"take_unowned": -0.1, "intervened": 0.1, "gift": 0.1},
+        hearsay={"took_from": -0.2, "broke_promise": -0.2, "other": 0.0},
+    )
+    config = AgentConfig(opinion_max_delta=0.25, reputation=small)
     social = Social()
     planner = mind(
         registry,
         social,
         [reply(updates=[("bram", 5.0, "a hero"), ("kid", -5.0, "a menace")])],
         opinion_max_delta=0.25,
+        reputation=small,
     )
     state = village(make_world)
     planner.reflect(view_of(registry, state, config), [state.villagers["ada"]])

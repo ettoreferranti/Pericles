@@ -238,13 +238,18 @@ def _opinions(opinions: Sequence[tuple[str, str, Opinion]]) -> Section:
 
 
 def involved(view: View, villager: Villager, plan: Plan | None, radius: int) -> frozenset[str]:
-    """The living villagers in perception, the family, and those the plan names."""
+    """The living villagers in perception, the family, those the plan names, and those named in
+    the board section the villager sees (poster and accused)."""
     villagers = view.state.villagers
     found = {vid for vid, other in villagers.items() if villager.pos.manhattan(other.pos) <= radius}
     found.update(p for p in (villager.partner, *villager.parents) if p is not None)
     found.update(vid for vid, other in villagers.items() if villager.id in other.parents)
     if plan is not None:
         found.update(s.target for s in plan.steps if s.target is not None)
+    for post in view.board_for(villager):
+        found.add(post.actor)
+        if post.about is not None:
+            found.add(post.about)
     return frozenset(vid for vid in found if vid in villagers and vid != villager.id)
 
 

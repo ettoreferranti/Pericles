@@ -150,7 +150,9 @@ class Controller:
     def intents(self, state: WorldState) -> list[Intent]:
         self.memory = {vid: m for vid, m in self.memory.items() if vid in state.villagers}
         self.social.see(state)
-        self.social.visit_square(state, self.ctx, self.config, self.embed)
+        self.social.visit_square(
+            state, self.ctx, self.config, self.embed, calendar=self.ctx.config.calendar
+        )
         view = self.view(state)
         due: list[Villager] = []
         for vid in sorted(state.villagers):

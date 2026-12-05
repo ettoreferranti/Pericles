@@ -163,6 +163,16 @@ agents:
     item_deposited: 2
     work_done: 2
     delivered: 2
+  reputation:                           # how trust moves (REQ-SOC-013); weight x factor <= opinion_max_delta
+    witnessed:                          # trust change of a witness, by act kind
+      take_unowned: -0.2                # saw someone take from a store they may not use
+      intervened: 0.1                   # saw someone stop a take from the witness's own store
+      gift: 0.1
+    victim_factor: 1.5                  # a witnessing victim feels a theft this much more
+    hearsay:                            # trust change from a claim, times credence in the teller
+      took_from: -0.3                   # credence = (trust in the teller + 1) / 2
+      broke_promise: -0.2
+      other: 0.0
   routine:                              # rule-made plans that skip the LLM (ADR-0021 §1)
     enabled: true                       # false: every plan is asked of the LLM
     needs: [eat, sleep]                 # needs the routine tier answers once past act_at

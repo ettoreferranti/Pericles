@@ -231,7 +231,7 @@ def discovered(event: Event, state: WorldState, calendar: Calendar) -> tuple[str
     return str(d["owner"]), text
 
 
-def _store(building: Building, names: Mapping[str, str]) -> str:
+def store_name(building: Building, names: Mapping[str, str]) -> str:
     """The store as named in a memory, from its ownership: whose it is, and what kind."""
     ownership = building.ownership
     if ownership.kind == COMMUNAL:
@@ -255,7 +255,7 @@ def witnessed(event: Event, names: Mapping[str, str], state: WorldState) -> tupl
         return None
     if kind == "delivered":
         return f"{who} brought {d['qty']} {d['item']} to the {building.kind} site.", actor
-    store = _store(building, names)
+    store = store_name(building, names)
     amount = f"{d['qty']} {d['item']}"
     if kind == "item_taken":
         return f"{who} took {amount} from {store}.", actor

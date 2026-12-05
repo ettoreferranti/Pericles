@@ -10,7 +10,7 @@ from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 
-from pericles.agents.config import AgentConfig, RoutineConfig
+from pericles.agents.config import AgentConfig, ReputationConfig, RoutineConfig
 from pericles.core.calendar import Calendar, Season
 from pericles.core.config import EngineConfig
 from pericles.core.content.loader import ContentError, read_yaml
@@ -106,14 +106,15 @@ def engine_config_from_mapping(data: object, where: str = "engine") -> EngineCon
 
 def agent_config_from_mapping(data: object, where: str = "agents") -> AgentConfig:
     agents = as_mapping(data, where)
-    values = values_for(AgentConfig, agents, where, nested={"routine"})
-    if "routine" in agents:
-        at = f"{where}.routine"
-        routine = values_for(RoutineConfig, as_mapping(agents["routine"], at), at, set())
-        try:
-            values["routine"] = RoutineConfig(**routine)
-        except ValueError as error:
-            raise SettingsError(f"{where}: {error}") from None
+    values = values_for(AgentConfig, agents, where, nested={"routine", "reputation"})
+    for name, cls in (("routine", RoutineConfig), ("reputation", ReputationConfig)):
+        if name in agents:
+            at = f"{where}.{name}"
+            part = values_for(cls, as_mapping(agents[name], at), at, set())
+            try:
+                values[name] = cls(**part)
+            except ValueError as error:
+                raise SettingsError(f"{where}: {error}") from None
     try:
         return AgentConfig(**values)
     except ValueError as error:

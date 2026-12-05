@@ -69,6 +69,7 @@ PLAN_ACTIONS = (
 MINUTES_PER_HOUR = 60  # a unit, not a parameter
 HOURS_PER_DAY = 24  # a unit, not a parameter
 MAX_IMPORTANCE = 10  # the scale of memory importance (spec §5.2)
+FLOAT_DIGITS = 9  # products of weights are compared to caps after rounding off float noise
 MAX_TRUST_DELTA = 2.0  # trust spans [-1, 1], so one change cannot exceed its whole width
 
 
@@ -155,6 +156,29 @@ class RoutineConfig:
     max_in_row: int = 4  # routine plans before an LLM ask is forced
 
 
+WITNESSED_ACTS = ("take_unowned", "intervened", "gift")  # acts a witness trusts less or more for
+HEARSAY_ACTS = ("took_from", "broke_promise", "other")  # the claim acts (plan.CLAIM_ACTS)
+VICTIM_ACTS = ("take_unowned",)  # acts whose victim, if present, feels them more
+
+
+def _witnessed() -> dict[str, float]:
+    return {"take_unowned": -0.2, "intervened": 0.1, "gift": 0.1}
+
+
+def _hearsay() -> dict[str, float]:
+    return {"took_from": -0.3, "broke_promise": -0.2, "other": 0.0}
+
+
+@dataclass(frozen=True)
+class ReputationConfig:
+    """How trust moves (REQ-SOC-013): by act kind for what a villager saw, by claim act for what
+    they were told, the latter times their trust in the teller (mapped to 0..1)."""
+
+    witnessed: dict[str, float] = field(default_factory=_witnessed)
+    victim_factor: float = 1.5  # the victim of a witnessed act feels its weight this much more
+    hearsay: dict[str, float] = field(default_factory=_hearsay)
+
+
 @dataclass(frozen=True)
 class AgentConfig:
     # Need levels at which a villager acts, and at which it drops its work (ADR-0016 §2-§3)
@@ -236,6 +260,8 @@ class AgentConfig:
     # a hearsay memory has `hearsay_importance` (1..10)
     hearsay_chain_max: int = 4
     hearsay_importance: int = 5
+    # Reputation (M3b, REQ-SOC-013)
+    reputation: ReputationConfig = field(default_factory=ReputationConfig)
     # Hybrid minds (ADR-0021)
     routine: RoutineConfig = field(default_factory=RoutineConfig)
 
@@ -243,6 +269,32 @@ class AgentConfig:
         problems = _problems(self)
         if problems:
             raise ValueError("; ".join(problems))
+
+
+def _reputation_checks(c: AgentConfig) -> list[tuple[bool, str]]:
+    r, cap = c.reputation, c.opinion_max_delta
+    return [
+        (
+            set(r.witnessed) <= set(WITNESSED_ACTS),
+            f"reputation.witnessed keys must be among {WITNESSED_ACTS}",
+        ),
+        (
+            set(r.hearsay) == set(HEARSAY_ACTS),
+            f"reputation.hearsay must give a weight for each of {HEARSAY_ACTS}",
+        ),
+        (r.victim_factor >= 1, "reputation.victim_factor must be at least 1"),
+        (
+            all(
+                round(abs(w) * (r.victim_factor if act in VICTIM_ACTS else 1), FLOAT_DIGITS) <= cap
+                for act, w in r.witnessed.items()
+            ),
+            "reputation.witnessed: a weight (times victim_factor, for a victim) exceeds the cap",
+        ),
+        (
+            all(round(abs(w), FLOAT_DIGITS) <= cap for w in r.hearsay.values()),
+            "reputation.hearsay: a weight exceeds opinion_max_delta",
+        ),
+    ]
 
 
 def _problems(c: AgentConfig) -> list[str]:
@@ -383,6 +435,7 @@ def _problems(c: AgentConfig) -> list[str]:
             all(1 <= v <= MAX_IMPORTANCE for v in c.witness_importance.values()),
             f"witness_importance values must be in 1..{MAX_IMPORTANCE}",
         ),
+        *_reputation_checks(c),
         (set(c.routine.needs) <= set(RELIEFS), f"routine.needs must be among {RELIEFS}"),
         (
             set(c.routine.repeatable) <= set(PLAN_ACTIONS),

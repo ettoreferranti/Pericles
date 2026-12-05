@@ -14,9 +14,10 @@ from pericles.agents.memories import (
     claim_text,
     discovered,
     notable,
+    store_name,
     witnessed,
 )
-from pericles.agents.opinions import Opinions
+from pericles.agents.opinions import MAX_TRUST, Opinions
 from pericles.core.board import POSTED, on_square
 from pericles.core.calendar import Calendar
 from pericles.core.context import Context
@@ -160,10 +161,13 @@ class Social:
         ctx: Context,
         config: AgentConfig | None = None,
         embed: Embed | None = None,
+        *,
+        calendar: Calendar | None = None,
     ) -> None:
         """Note each adult within `square_radius` of a complete board as a visitor this tick.
         With a `config`, a visitor reads the posts they see: each accusation post not read
-        before becomes one hearsay memory, the poster as source (REQ-SOC-012)."""
+        before becomes one hearsay memory, the poster as source (REQ-SOC-012); with a `calendar`, it
+        also moves the reader's trust in the accused (REQ-SOC-013)."""
         visitors = [
             vid
             for vid, v in sorted(state.villagers.items())
@@ -188,6 +192,8 @@ class Social:
         self.ensure_vectors((item.text for _, item in added), state.tick, embed)
         for vid, item in added:
             self.memories.add(vid, item, config.memory_max)
+            if calendar is not None:
+                self._trust_hearsay(vid, item, config, names, calendar)
 
     @staticmethod
     def _post_hearsay(
@@ -258,6 +264,10 @@ class Social:
         for vid, item in added:
             self.memories.add(vid, item, config.memory_max)
         self._apply_opinion_rules(events, config, calendar)
+        for vid, item in added:
+            self._trust_hearsay(vid, item, config, names, calendar)
+        for event in events:
+            self._trust_witnessed(state, event, config, names, calendar)
         self._events.extend((ACCUSED, _board_accusation(e.data)) for e in events if _accuses(e))
         self.board.extend(
             Post(
@@ -310,6 +320,76 @@ class Social:
             self.opinions.adjust(holder, other, delta, note, config)
             if mutual:
                 self.opinions.adjust(other, holder, delta, note, config)
+
+    def _trust_witnessed(
+        self,
+        state: WorldState,
+        event: Event,
+        config: AgentConfig,
+        names: Mapping[str, str],
+        calendar: Calendar,
+    ) -> None:
+        """Move each witness's trust by the weight of the act they saw (REQ-SOC-013 AC1). A theft
+        weighs `victim_factor` times as much to its victim. The one acted on, if any, learns
+        nothing here; a lost store names no one."""
+        rep = config.reputation
+        d = event.data
+        if event.kind == "take_unowned":
+            actor, owners, store = str(d["actor"]), {str(o) for o in d["owners"]}, str(d["store"])
+        elif event.kind == "intervened" and d["store"] is not None:
+            building = state.buildings.get(str(d["store"]))
+            if building is None:
+                return
+            actor, owners, store = str(d["actor"]), set(building.ownership.owners), str(d["store"])
+        elif event.kind == "gift":
+            actor, owners, store = str(d["giver"]), set(), ""
+        else:
+            return
+        weight = rep.witnessed.get(event.kind, 0.0)
+        building = state.buildings.get(store)
+        where = "" if building is None else store_name(building, names)
+        who = names.get(actor, actor)
+        day, _ = day_and_year(calendar, event.tick)
+        notes = {
+            "take_unowned": f"saw {who} take from {where}, day {day}",
+            "intervened": f"saw {who} stop a take from {where}, day {day}",
+            "gift": f"saw {who} give a gift, day {day}",
+        }
+        for vid in self._onlookers(state, actor, config):
+            if event.kind == "intervened" and vid not in owners:
+                continue
+            victim = event.kind == "take_unowned" and vid in owners
+            delta = weight * (rep.victim_factor if victim else 1.0)
+            self.opinions.adjust(vid, actor, delta, notes[event.kind], config)
+
+    def _trust_hearsay(
+        self,
+        listener: str,
+        item: MemoryItem,
+        config: AgentConfig,
+        names: Mapping[str, str],
+        calendar: Calendar,
+    ) -> None:
+        """Move the listener's trust in the one accused by what they were told: the claim's
+        weight times credence in the teller, `(trust + 1) / 2`. Nothing moves when the teller is
+        fully distrusted, the claim weighs nothing, the listener is the accused, or the listener
+        was already in the chain (it is their own word coming back)."""
+        if item.source != HEARSAY or item.claim is None or not item.chain or not item.about:
+            return
+        act, victim = item.claim
+        about, source = item.about[0], item.chain[0]
+        if about == listener or source == listener or listener in item.chain:
+            return
+        known = self.opinions.get(listener, source)
+        trust = known.trust if known else 0.0
+        credence = (trust + MAX_TRUST) / (MAX_TRUST + MAX_TRUST)
+        delta = config.reputation.hearsay.get(act, 0.0) * credence
+        if delta == 0:
+            return
+        day, _ = day_and_year(calendar, item.tick)
+        what = _said(about, act, victim, listener, names)
+        note = f"heard from {names.get(source, source)} that {what}, day {day}"
+        self.opinions.adjust(listener, about, delta, note, config)
 
     def ensure_vectors(self, texts: Iterable[str], tick: int, embed: Embed | None) -> None:
         """Embed the texts we hold no vector for, in one call.
