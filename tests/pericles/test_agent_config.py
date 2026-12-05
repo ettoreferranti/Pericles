@@ -206,7 +206,7 @@ def test_dialogue_and_exchange_defaults() -> None:
     """REQ-SOC-001 AC1, REQ-SOC-011 AC1: dialogue, exchange and witnessing defaults (ADR-0020)."""
     c = AgentConfig()
     assert (c.max_dialogue_turns, c.dialogue_turn_minutes, c.dialogues_per_day) == (6, 5, 2)
-    assert c.dialogue_template == "dialogue.v2"
+    assert c.dialogue_template == "dialogue.v3"
     assert c.witness_radius == 6
     assert c.witness_importance == {
         "item_taken": 3,

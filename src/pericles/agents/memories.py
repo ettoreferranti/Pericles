@@ -35,19 +35,26 @@ class MemoryItem:
     importance: int
     about: tuple[str, ...]  # sorted villager ids
     source: str
+    chain: tuple[str, ...] = ()  # hearsay: who told whom, the teller first (REQ-SOC-012)
+    claim: tuple[str, str | None] | None = None  # hearsay: (act, victim)
 
     def sort_key(self) -> tuple[int, str, str, int, tuple[str, ...]]:
         """Chronological, ties by text, then the rest, so a list's order is fully determined."""
         return (self.tick, self.text, self.source, self.importance, self.about)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "tick": self.tick,
             "text": self.text,
             "importance": self.importance,
             "about": list(self.about),
             "source": self.source,
         }
+        if self.chain:
+            data["chain"] = list(self.chain)
+        if self.claim is not None:
+            data["claim"] = list(self.claim)
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> MemoryItem:
@@ -57,7 +64,25 @@ class MemoryItem:
             importance=int(data["importance"]),
             about=tuple(str(a) for a in data["about"]),
             source=str(data["source"]),
+            chain=tuple(str(c) for c in data.get("chain", ())),
+            claim=_claim(data.get("claim")),
         )
+
+
+def _claim(raw: Sequence[Any] | None) -> tuple[str, str | None] | None:
+    if raw is None:
+        return None
+    return str(raw[0]), None if raw[1] is None else str(raw[1])
+
+
+def claim_text(act: str, victim: str | None) -> str:
+    """What the accused is said to have done, for a hearsay memory; `victim` is how the
+    listener would name them."""
+    if act == "took_from":
+        return f"took something from {victim}" if victim else "took something"
+    if act == "broke_promise":
+        return f"broke a promise to {victim}" if victim else "broke a promise"
+    return f"wronged {victim}" if victim else "did wrong"
 
 
 def _pair(data: Mapping[str, Any]) -> list[str]:

@@ -27,7 +27,7 @@ FAILURES = ("intent_rejected", "move_failed")
 INTERRUPTED, ENGINE_CAUSE = "work_interrupted", "engine"
 WATCHED = frozenset((*FAILURES, INTERRUPTED))  # the only kinds `failed_event` can accept
 ACTION, CONSTRUCTION, TAKE = "action", "construction", "take"
-HEARD = ("help_refused", "dialogue_declined")  # dialogue notes the parties remember
+HEARD = ("help_refused", "dialogue_declined", "reported")  # dialogue notes the parties remember
 
 
 class MindFailure(Exception):
@@ -150,7 +150,7 @@ class Controller:
     def intents(self, state: WorldState) -> list[Intent]:
         self.memory = {vid: m for vid, m in self.memory.items() if vid in state.villagers}
         self.social.see(state)
-        self.social.visit_square(state, self.ctx)
+        self.social.visit_square(state, self.ctx, self.config, self.embed)
         view = self.view(state)
         due: list[Villager] = []
         for vid in sorted(state.villagers):
@@ -283,6 +283,7 @@ class Controller:
             out.extend(planner.take_events())
         if self.dialogues is not None:
             out.extend(self.dialogues.take_events())
+        out.extend(self.social.take_events())
         return out
 
     def _decide(self, view: View, villager: Villager) -> Decision | None:

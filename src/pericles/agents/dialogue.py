@@ -15,8 +15,8 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field
 
 from pericles.agents.config import AgentConfig, ticks_for_hours
-from pericles.agents.memories import Embed, recall
-from pericles.agents.plan import nullable_enum
+from pericles.agents.memories import Embed, MemoryItem, recall
+from pericles.agents.plan import CLAIM_ACTS, ClaimAct, nullable_enum
 from pericles.agents.planmind import SEED_SPACE, Complete, seed_for
 from pericles.agents.prompt import (
     ALWAYS,
@@ -70,6 +70,8 @@ Intent = Literal[
 ]
 NEEDS_TERMS = frozenset({"offer", "promise"})
 NEEDS_ABOUT = frozenset({"teach", "report", "accuse"})
+CLAIMS = frozenset({"report", "accuse"})  # turns that say who did what to whom (REQ-SOC-012)
+__all__ = ["CLAIM_ACTS"]
 PROPOSALS = frozenset({"offer", "promise", "teach"})
 MAX_SAY = 400
 
@@ -103,11 +105,19 @@ class Turn(BaseModel):
     intent: Intent
     terms: Terms | None = None
     about: str | None = None
+    act: ClaimAct | None = None  # for report and accuse: what `about` did
+    victim: str | None = None  # for report and accuse: to whom
 
 
-def turn_schema(items: Sequence[str], about: Sequence[str], limit: int) -> dict[str, Any]:
-    """`Turn`'s JSON schema with the trade items and `about` limited to the given ids
-    (ADR-0021 §2); `check_turn` stays the authority on ownership and knowledge."""
+def turn_schema(
+    items: Sequence[str],
+    about: Sequence[str],
+    limit: int,
+    victims: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """`Turn`'s JSON schema with the trade items, `about` and `victim` limited to the given ids
+    (ADR-0021 §2; `victims` defaults to `about`); `check_turn` stays the authority on
+    ownership and knowledge."""
     schema = copy.deepcopy(Turn.model_json_schema())
     terms = schema["$defs"]["Terms"]["properties"]
     for side in ("give", "get"):
@@ -119,6 +129,9 @@ def turn_schema(items: Sequence[str], about: Sequence[str], limit: int) -> dict[
             }
     props = schema["properties"]
     props["about"] = nullable_enum(sorted(about), limit, props["about"])
+    props["victim"] = nullable_enum(
+        sorted(about if victims is None else victims), limit, props["victim"]
+    )
     return schema
 
 
@@ -145,9 +158,7 @@ def _listener(talk: Talk, speaker: str) -> str:
     return talk.partner if speaker == talk.initiator else talk.initiator
 
 
-def _known_villager(view: View, talk: Talk, ident: str) -> bool:
-    if ident in (talk.initiator, talk.partner):
-        return False
+def _known_villager(view: View, ident: str) -> bool:
     return ident in view.state.villagers or ident in view.state.dead
 
 
@@ -233,12 +244,13 @@ def check_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> str | None:
         if problem is not None:
             return problem
     about = turn.about
-    if (
-        intent in ("report", "accuse")
-        and about is not None
-        and not _known_villager(view, talk, about)
-    ):
-        return f"about: '{about}' is not a villager you know"
+    if intent in CLAIMS and about is not None:
+        if about == speaker or not _known_villager(view, about):
+            return f"about: '{about}' is not a villager you know"
+        if turn.act is None:
+            return f"act: {intent} needs act, one of {', '.join(CLAIM_ACTS)}"
+        if turn.victim is not None and not _known_villager(view, turn.victim):
+            return f"victim: '{turn.victim}' is not a villager you know"
     if intent == "teach" and about is not None:
         teacher = view.state.villagers.get(speaker)
         if teacher is None or not knows(view.state, teacher, about):
@@ -290,14 +302,22 @@ def apply_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> None:
         data = {"actor": speaker, "target": listener, "reason": _one_line(turn.say)}
         talk.notes.append(("help_refused", data))
     elif intent in ("report", "accuse"):
+        chain = _chain(view, speaker, turn)
         reported: dict[str, Any] = {
             "actor": speaker,
             "listener": listener,
             "about": turn.about,
             "say": _one_line(turn.say),
             "accusation": intent == "accuse",
+            "act": turn.act,
+            "victim": turn.victim,
+            "chain": list(chain),
         }
         talk.notes.append(("reported", reported))
+        if intent == "accuse":
+            claim = {k: reported[k] for k in ("actor", "listener", "about")}
+            claim |= {"act": turn.act, "victim": turn.victim, "via": "dialogue"}
+            talk.notes.append(("accused", claim))
     elif intent == "leave":
         if first_reply:
             talk.ended = ENDED_DECLINED
@@ -307,6 +327,19 @@ def apply_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> None:
             talk.ended = ENDED_LEAVE
     if talk.ended is None and len(talk.turns) >= view.config.max_dialogue_turns:
         talk.ended = ENDED_MAX_TURNS
+
+
+def _chain(view: View, speaker: str, turn: Turn) -> tuple[str, ...]:
+    """Who the speaker had this claim from: the chain of their latest hearsay memory of the
+    same `about`, `act` and `victim`; empty when they tell it first-hand."""
+    if view.social is None or turn.about is None or turn.act is None:
+        return ()
+    held = [
+        m
+        for m in view.social.memories.of(speaker)
+        if m.source == "hearsay" and m.about == (turn.about,) and m.claim == (turn.act, turn.victim)
+    ]
+    return max(held, key=MemoryItem.sort_key).chain if held else ()
 
 
 def _one_line(text: str) -> str:
@@ -500,9 +533,11 @@ class Dialogues:
 
     def _schema(self, view: View, speaker: Villager, talk: Talk) -> dict[str, Any]:
         state = view.state
-        about = {*speaker.knowledge, *state.village_knowledge}
-        about |= {other for other in state.villagers if other not in (talk.initiator, talk.partner)}
-        return turn_schema(sorted(view.ctx.registry.items), sorted(about), self.max_enum_values)
+        known = {*state.villagers, *state.dead}
+        about = {*speaker.knowledge, *state.village_knowledge, *(known - {speaker.id})}
+        return turn_schema(
+            sorted(view.ctx.registry.items), sorted(about), self.max_enum_values, sorted(known)
+        )
 
     def _settle(self, view: View, run: _Run, result: Result) -> None:
         talk, request = run.talk, result.request

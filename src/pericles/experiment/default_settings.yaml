@@ -148,13 +148,15 @@ agents:
   max_dialogue_turns: 6                 # turns of one dialogue, at least 2
   dialogue_turn_minutes: 5              # minutes each turn charges the initiator
   dialogues_per_day: 2                  # dialogues a villager may start per day
-  dialogue_template: dialogue.v2
+  dialogue_template: dialogue.v3
   witness_radius: 6                     # Manhattan distance within which an awake adult witnesses
   watch_radius: 12                      # the same for a guard or patroller; must exceed witness_radius
   watch_minutes: 120                    # how long a guard, patrol, follow or keep_watch lasts
   patrol_radius: 4                      # a patrol walks a loop this far from its building
   board_visible_posts: 5                # latest posts a recent square visitor sees
   board_recall_days: 2                  # days a square visit keeps the board in view
+  hearsay_chain_max: 4                  # names of who told whom kept on a passed-on report
+  hearsay_importance: 5                 # 1..10, of a memory told by another villager
   follow_distance: 2                    # a follower hops closer once the target is this far away
   witness_importance:                   # 1..10, by witnessed event kind
     item_taken: 3

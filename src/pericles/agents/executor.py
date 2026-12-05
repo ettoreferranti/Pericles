@@ -561,7 +561,10 @@ def _post(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
             return fail("could not reach the town-square board")
         return act(Decision(move))
     p.issued = True
-    return act(Decision(Post(villager.id, str(step.text))))
+    claim = Post(
+        villager.id, str(step.text), bool(step.accusation), step.about, step.act, step.victim
+    )
+    return act(Decision(claim))
 
 
 def _start_watch(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:

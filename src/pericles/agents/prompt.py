@@ -29,6 +29,7 @@ RECIPES, NEARBY, MEMORIES, OPINIONS, STORES, FAMILY, BELONGINGS = 1, 2, 3, 4, 5,
 TEACHABLE, SAID = 1, 4
 # How a memory that was not witnessed is marked, by its source.
 MARKED = {"hearsay": " (heard)", "reflection": " (your thought)"}
+HEARD_FROM = "heard from"
 # What relieves a need, by its relief; eating works only from `act_at["eat"]` (the executor).
 RELIEVED_BY = {
     "eat": "eat relieves it, once it is {act_at:.0f} or more",
@@ -205,6 +206,15 @@ def _days_ago(days: int) -> str:
     return "yesterday" if days == 1 else f"{days} days ago"
 
 
+def _mark(view: View, item: MemoryItem) -> str:
+    """ " (heard from Bram, who heard from Elin)" for hearsay with a chain; else its source mark."""
+    if item.source != "hearsay" or not item.chain:
+        return MARKED.get(item.source, "")
+    first, *rest = (_name(view, vid) for vid in item.chain)
+    through = "".join(f", who {HEARD_FROM} {name}" for name in rest)
+    return f" ({HEARD_FROM} {first}{through})"
+
+
 def _memories(
     view: View, memories: Sequence[MemoryItem], title: str = "What you remember"
 ) -> Section:
@@ -214,7 +224,7 @@ def _memories(
     for item in memories:
         when = calendar.time_of(item.tick)
         hour = when.minute_of_day // MINUTES_PER_HOUR
-        mark = MARKED.get(item.source, "")
+        mark = _mark(view, item)
         lines.append(f"- {_days_ago(today - when.day)}, hour {hour}: {item.text}{mark}")
     return Section(title, tuple(lines), MEMORIES)
 

@@ -220,7 +220,7 @@ class AgentConfig:
     max_dialogue_turns: int = 6
     dialogue_turn_minutes: int = 5
     dialogues_per_day: int = 2
-    dialogue_template: str = "dialogue.v2"
+    dialogue_template: str = "dialogue.v3"
     witness_radius: int = 6
     witness_importance: dict[str, int] = field(default_factory=_witness_importance)
     # Watching (M3b): guards and patrollers witness from `watch_radius`; each watch lasts
@@ -232,6 +232,10 @@ class AgentConfig:
     # The town-square board (M3b): visitors within `board_recall_days` see the latest posts
     board_visible_posts: int = 5
     board_recall_days: int = 2
+    # Hearsay (M3b): a report passes on at most `hearsay_chain_max` names of who told whom, and
+    # a hearsay memory has `hearsay_importance` (1..10)
+    hearsay_chain_max: int = 4
+    hearsay_importance: int = 5
     # Hybrid minds (ADR-0021)
     routine: RoutineConfig = field(default_factory=RoutineConfig)
 
@@ -370,6 +374,11 @@ def _problems(c: AgentConfig) -> list[str]:
         (c.follow_distance >= 1, "follow_distance must be at least 1"),
         (c.board_visible_posts >= 1, "board_visible_posts must be at least 1"),
         (c.board_recall_days >= 1, "board_recall_days must be at least 1"),
+        (c.hearsay_chain_max >= 1, "hearsay_chain_max must be at least 1"),
+        (
+            1 <= c.hearsay_importance <= MAX_IMPORTANCE,
+            f"hearsay_importance must be in 1..{MAX_IMPORTANCE}",
+        ),
         (
             all(1 <= v <= MAX_IMPORTANCE for v in c.witness_importance.values()),
             f"witness_importance values must be in 1..{MAX_IMPORTANCE}",
