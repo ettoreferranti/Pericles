@@ -32,6 +32,7 @@ WITNESSED = "witnessed"
 HEARSAY = "hearsay"
 REPORTED = "reported"
 ACCUSED = "accused"
+TRUST_CHANGED = "trust_changed"  # log-only: why trust moved (witnessed or hearsay), for analysis
 BUILDING_COMPLETED = "building_completed"
 
 # Opinion rules: event kind -> (who holds the opinion, whom it is about, whether the other
@@ -360,7 +361,8 @@ class Social:
                 continue
             victim = event.kind == "take_unowned" and vid in owners
             delta = weight * (rep.victim_factor if victim else 1.0)
-            self.opinions.adjust(vid, actor, delta, notes[event.kind], config)
+            moved = self.opinions.adjust(vid, actor, delta, notes[event.kind], config)
+            self._log_trust(vid, actor, WITNESSED, event.kind, moved)
 
     def _trust_hearsay(
         self,
@@ -389,7 +391,14 @@ class Social:
         day, _ = day_and_year(calendar, item.tick)
         what = _said(about, act, victim, listener, names)
         note = f"heard from {names.get(source, source)} that {what}, day {day}"
-        self.opinions.adjust(listener, about, delta, note, config)
+        moved = self.opinions.adjust(listener, about, delta, note, config)
+        self._log_trust(listener, about, HEARSAY, act, moved)
+
+    def _log_trust(self, holder: str, other: str, source: str, act: str, moved: float) -> None:
+        """Note a trust change for the event log (analysis only: never perceived or remembered)."""
+        if moved != 0:
+            data = {"holder": holder, "other": other, "source": source, "act": act, "delta": moved}
+            self._events.append((TRUST_CHANGED, data))
 
     def ensure_vectors(self, texts: Iterable[str], tick: int, embed: Embed | None) -> None:
         """Embed the texts we hold no vector for, in one call.

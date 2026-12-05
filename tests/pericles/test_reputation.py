@@ -278,3 +278,70 @@ def test_involved_includes_those_named_on_the_board(world: WorldState, registry:
     assert {"hugo", "cora"} <= involved(view, elin, None, 1)
     away = involved(view, world.villagers["bram"], None, 1)  # no square visit: no board
     assert "far" not in away
+
+
+def trust_events(social: Social) -> list[dict[str, Any]]:
+    return [d for kind, d in social.take_events() if kind == "trust_changed"]
+
+
+@pytest.mark.req("REQ-SOC-013")
+def test_trust_changes_are_logged_with_their_source(world: WorldState) -> None:
+    """AC1: each witnessed change and each hearsay change is logged once, with holder, other,
+    source, act and the effective delta; a distrusted source moves, and logs, nothing."""
+    world.villagers["bram"].activity = Activity("sleep", "sleep", None, 1.0, 0.0, 1.0)
+    social = Social()
+    observe(social, world, theft())
+    logged = trust_events(social)
+    assert sorted((d["holder"], d["other"]) for d in logged) == [("cora", "hugo"), ("elin", "hugo")]
+    by_holder = {d["holder"]: d for d in logged}
+    assert by_holder["elin"]["source"] == "witnessed"
+    assert by_holder["elin"]["act"] == "take_unowned"
+    assert by_holder["elin"]["delta"] == pytest.approx(-0.2)
+    assert by_holder["cora"]["delta"] == pytest.approx(-0.3)
+    heard = Social()
+    tell(heard, world, 1.0)
+    (hearsay,) = trust_events(heard)
+    assert hearsay == {
+        "holder": "bram",
+        "other": "hugo",
+        "source": "hearsay",
+        "act": "took_from",
+        "delta": pytest.approx(-0.3),
+    }
+    silent = Social()
+    tell(silent, world, -1.0)
+    assert trust_events(silent) == []
+
+
+@pytest.mark.req("REQ-SOC-013")
+def test_logged_delta_is_the_effective_one(world: WorldState) -> None:
+    """AC1: after the per-update cap and the clamp at -1, the event carries what really moved
+    (and nothing is logged once trust cannot fall further)."""
+    social = Social()
+    social.opinions.held["elin"] = {"hugo": Opinion(-0.9, "")}
+    observe(social, world, theft())
+    delta = {d["holder"]: d["delta"] for d in trust_events(social)}
+    assert delta["elin"] == pytest.approx(-0.1)
+    social.opinions.held["elin"] = {"hugo": Opinion(-1.0, "")}
+    observe(social, world, theft())
+    assert "elin" not in {d["holder"] for d in trust_events(social)}
+
+
+@pytest.mark.req("REQ-SOC-013")
+def test_trust_changed_is_log_only(world: WorldState) -> None:
+    """AC1: an agent event of this kind fed back as an event forms no memory and moves no trust."""
+    social = Social()
+    event = Event(
+        5,
+        0,
+        "trust_changed",
+        {
+            "holder": "elin",
+            "other": "hugo",
+            "source": "witnessed",
+            "act": "take_unowned",
+            "delta": -0.2,
+        },
+    )
+    assert observe(social, world, event) == []
+    assert social.opinions.held == {}
