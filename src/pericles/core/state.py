@@ -16,6 +16,7 @@ from pericles.core.modifiers import Modifier
 from pericles.core.nodes import Node
 
 if TYPE_CHECKING:
+    from pericles.core.laws import Law
     from pericles.core.lessons import Lesson
     from pericles.core.promises import Promise
 
@@ -269,6 +270,13 @@ class WorldState:
     # counts, and the tick of that view; see `pericles.core.inspection`.
     store_seen: dict[str, dict[str, dict[str, int]]] = field(default_factory=dict)
     store_seen_at: dict[str, dict[str, int]] = field(default_factory=dict)
+    # Laws (M3c): the laws in force, every superseded or repealed version, the tick each repealed
+    # law was repealed, who knows which version (villager -> law id -> version), and the id counter.
+    laws: dict[str, Law] = field(default_factory=dict)
+    law_history: list[Law] = field(default_factory=list)
+    law_repealed: dict[str, int] = field(default_factory=dict)
+    law_knowledge: dict[str, dict[str, int]] = field(default_factory=dict)
+    next_law: int = 0
 
     @classmethod
     def new(
@@ -323,10 +331,19 @@ class WorldState:
                 owner: dict(sorted(ticks.items()))
                 for owner, ticks in sorted(self.store_seen_at.items())
             },
+            "laws": [self.laws[k].to_dict() for k in sorted(self.laws)],
+            "law_history": [law.to_dict() for law in self.law_history],
+            "law_repealed": dict(sorted(self.law_repealed.items())),
+            "law_knowledge": {
+                villager: dict(sorted(known.items()))
+                for villager, known in sorted(self.law_knowledge.items())
+            },
+            "next_law": self.next_law,
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> WorldState:
+        from pericles.core.laws import Law
         from pericles.core.lessons import Lesson
         from pericles.core.promises import Promise
 
@@ -360,6 +377,14 @@ class WorldState:
                 str(owner): {str(store): int(tick) for store, tick in ticks.items()}
                 for owner, ticks in data.get("store_seen_at", {}).items()
             },
+            laws={law.id: law for law in (Law.from_dict(x) for x in data.get("laws", ()))},
+            law_history=[Law.from_dict(x) for x in data.get("law_history", ())],
+            law_repealed={str(k): int(v) for k, v in data.get("law_repealed", {}).items()},
+            law_knowledge={
+                str(villager): {str(law): int(v) for law, v in known.items()}
+                for villager, known in data.get("law_knowledge", {}).items()
+            },
+            next_law=int(data.get("next_law", 0)),
         )
 
     def digest(self) -> str:

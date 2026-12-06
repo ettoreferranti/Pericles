@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, fields
 from pericles.core.calendar import Calendar, Season
 
 MODEL_RULES = ("inherit", "fixed")
+LAW_AWARENESS = ("known", "universal")
 
 
 def _neutral_calendar() -> Calendar:
@@ -73,6 +74,9 @@ class EngineConfig:
     )
     square_radius: int = 4
     board_post_max_chars: int = 200
+    # Laws (M3c): the longest law text, and whether every adult knows each law at once
+    law_text_max_chars: int = 200
+    law_awareness: str = "known"
     # Experiment guard (ADR-0017 §9): a typo in map size must not hang map generation
     max_map_tiles: int = 1_048_576
 
@@ -128,6 +132,8 @@ def _problems(c: EngineConfig) -> list[str]:
         (c.intervene_reach >= 1, "intervene_reach must be at least 1"),
         (c.square_radius >= 1, "square_radius must be at least 1"),
         (c.board_post_max_chars >= 1, "board_post_max_chars must be at least 1"),
+        (c.law_text_max_chars >= 1, "law_text_max_chars must be at least 1"),
+        (c.law_awareness in LAW_AWARENESS, f"law_awareness must be one of {LAW_AWARENESS}"),
         (c.max_map_tiles >= 1, "max_map_tiles must be at least 1"),
     ]
     return [message for ok, message in checks if not ok]

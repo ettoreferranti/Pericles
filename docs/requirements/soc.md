@@ -84,6 +84,7 @@ Must · M3 · Accepted
 Must · M3 · Implemented
 - AC1: Trust in a villager is updated by acts witnessed (by a weight per act kind) and by hearsay received (weighted by trust in the source).
 - AC2: Reputation-relevant memories about the villagers involved are prioritised in prompt retrieval.
+- Note (M3c): a repeated identical claim (same holder; same about, act, victim and law) moves trust once.
 
 ### REQ-SOC-014: Sanctions
 Must · M3 · Accepted
