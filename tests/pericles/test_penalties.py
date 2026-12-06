@@ -417,3 +417,51 @@ def test_bad_detection_settings_fail(kwargs: dict[str, Any], message: str) -> No
 
 def test_report_window_default() -> None:
     assert EngineConfig().report_window_hours == 24.0
+
+
+@pytest.mark.req("REQ-SOC-015")
+def test_claim_naming_any_rightful_user_fires(registry: Registry, make_world: MakeWorld) -> None:
+    """AC2: a true took_from claim may name any owner of the store or an owner's partner, not
+    only the first owner; the beneficiary victim stays the first owner."""
+    for who in ("p", "o2"):
+        engine, state = setup(registry, make_world, "on_detection", FAR)
+        state.buildings["b0"].ownership = Ownership("shared", ("o", "o2"))
+        state.villagers["o2"] = Villager("o2", "Ona", Coord(7, 3))
+        steal_exactly(engine, state)
+        (pending,) = state.pending_detection
+        assert pending.victim == "o"
+        if who == "p":
+            continue  # `p` is not an owner of this shared store; covered below
+        events = run(engine, state, [claim("t", victim=who)], 1)
+        assert len(of(events, "penalty_applied")) == 1
+    engine, state = setup(registry, make_world, "on_detection", FAR)
+    steal_exactly(engine, state)
+    events = run(engine, state, [claim("t", victim="p")], 1)  # Olu's partner
+    assert len(of(events, "penalty_applied")) == 1
+
+
+@pytest.mark.req("REQ-SOC-015")
+def test_board_accusation_names_the_law(registry: Registry, make_world: MakeWorld) -> None:
+    """AC2: an accusation board post with act broke_law fires with the violated law's id."""
+    engine, state = setup(registry, make_world, "on_detection", FAR)
+    steal_exactly(engine, state)
+    for law_id in (None, "law-9"):
+        sink = EventSink(state.tick)
+        sink.emit(
+            "board_posted", accusation=True, about="t", act="broke_law", victim=None, law_id=law_id
+        )
+        penalties.settle(engine.context, state, sink)
+        assert not of(sink.events, "penalty_applied")
+    sink = EventSink(state.tick)
+    sink.emit(
+        "board_posted", accusation=True, about="t", act="broke_law", victim=None, law_id="law-1"
+    )
+    penalties.settle(engine.context, state, sink)
+    assert len(of(sink.events, "penalty_applied")) == 1
+
+
+def test_post_carries_a_law_id() -> None:
+    from pericles.core.intents import Post
+
+    assert Post("a", "text", True, "t", "broke_law", None, "law-1").law_id == "law-1"
+    assert Post("a", "text").law_id is None

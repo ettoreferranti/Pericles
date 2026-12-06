@@ -71,6 +71,7 @@ def test_adult_posts_on_square(registry: Registry, make_world: MakeWorld) -> Non
         "about": None,
         "act": None,
         "victim": None,
+        "law_id": None,
     }
     assert rejections(engine.step(state, [PostIntent("b", "hello")])[1]) == ["not_on_square"]
     assert rejections(engine.step(state, [PostIntent("k", "hello")])[1]) == ["too_young"]

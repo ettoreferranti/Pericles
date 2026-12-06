@@ -52,4 +52,5 @@ def post(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> No
         about=intent.about,
         act=intent.act,
         victim=intent.victim,
+        law_id=intent.law_id,
     )

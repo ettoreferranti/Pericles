@@ -219,6 +219,13 @@ def _check_engine(engine: EngineConfig, registry: Registry) -> None:
         raise ExperimentError(f"engine.board_building: unknown building {kind!r}")
 
 
+def _check_witness_radii(engine: EngineConfig, agents: AgentConfig) -> None:
+    """The engine's detection radii copy the agents' witness radii: they must not disagree."""
+    for name in ("witness_radius", "watch_radius"):
+        if getattr(engine, name) != getattr(agents, name):
+            raise ExperimentError(f"engine.{name} must equal agents.{name}")
+
+
 def _check_agents(agents: AgentConfig, registry: Registry) -> None:
     for name, attribute in (("house_building", "housing"), ("store_building", "storage")):
         kind = getattr(agents, name)
@@ -362,6 +369,7 @@ def experiment_from_mapping(raw: object, base_dir: Path) -> Experiment:
         llm = _llm_paths(llm_config_from_mapping(merged("llm", raw.get("llm")), "llm"), base_dir)
         _check_agents(agents, registry)
         _check_engine(engine, registry)
+        _check_witness_radii(engine, agents)
         params = _map(raw["map"], registry, engine)
         population = _population(raw["population"], registry, engine)
         _check_models(population, engine, llm)

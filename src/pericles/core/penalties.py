@@ -40,6 +40,7 @@ class Pending:
     version: int
     act: str
     victim: str | None
+    victims: list[str]
     tick: int
     deadline: int
     witnessed: bool
@@ -51,6 +52,7 @@ class Pending:
             "version": self.version,
             "act": self.act,
             "victim": self.victim,
+            "victims": list(self.victims),
             "tick": self.tick,
             "deadline": self.deadline,
             "witnessed": self.witnessed,
@@ -65,6 +67,7 @@ class Pending:
             version=int(data["version"]),
             act=str(data["act"]),
             victim=None if victim is None else str(victim),
+            victims=[str(v) for v in data.get("victims", [] if victim is None else [victim])],
             tick=int(data["tick"]),
             deadline=int(data["deadline"]),
             witnessed=bool(data["witnessed"]),
@@ -93,6 +96,20 @@ def _victim(actor: str, act: str, building: Building | None) -> str | None:
         return None
     owners = [owner for owner in building.ownership.owners if owner != actor]
     return owners[0] if owners else None
+
+
+def _rightful_users(
+    state: WorldState, actor: str, act: str, building: Building | None
+) -> list[str]:
+    """Everyone a true `took_from` claim may name as the one taken from: whoever may use the
+    store (its owners and their partners), other than the taker, by id."""
+    if act != "take" or building is None:
+        return []
+    return [
+        vid
+        for vid, other in sorted(state.villagers.items())
+        if vid != actor and may_use(other, building, state)
+    ]
 
 
 def record(
@@ -129,6 +146,7 @@ def record(
             law.version,
             act,
             victim,
+            _rightful_users(state, actor_id, act, building),
             state.tick,
             state.tick + window,
             _witnessed(ctx, state, state.villagers[actor_id]),
@@ -159,7 +177,8 @@ def _matches(pending: Pending, claim: Mapping[str, Any]) -> bool:
     if claim.get("about") != pending.actor:
         return False
     if claim.get("act") == TOOK_FROM:
-        return pending.act == "take" and claim.get("victim") == pending.victim
+        named = claim.get("victim")
+        return pending.act == "take" and (named in pending.victims or named == pending.victim)
     return claim.get("act") == BROKE_LAW and claim.get("law_id") == pending.law_id
 
 

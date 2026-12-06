@@ -140,6 +140,7 @@ class Post(Intent):
     about: str | None = None
     act: str | None = None
     victim: str | None = None
+    law_id: str | None = None
     kind: ClassVar[str] = "post"
 
 
