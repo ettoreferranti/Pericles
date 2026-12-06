@@ -1,14 +1,18 @@
 import copy
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from pericles.core.events import Event
+from pericles.core.intents import Intent
+from pericles.core.state import WorldState
 from pericles.experiment.config import ExperimentError, experiment_from_mapping
 from pericles.experiment.launch import advance, reopen, start
 from pericles.experiment.rundir import RunDirectory
+from pericles.llm.gateway import BackendUnavailable
 
 PER_DAY = 144  # tick_minutes 10
 BASE: dict[str, Any] = {
@@ -68,11 +72,17 @@ def test_scheduled_authority_law_enacted_at_tick(tmp_path: Path) -> None:
     """REQ-SOC-007 AC3, REQ-EXP-004 AC1: initial laws land at tick 0, scheduled ones at their
     tick before anything else, each with its law event and a board notice."""
     laws = {
-        "initial": [{**NO_TAKING, "text": "First."}],
+        "initial": [{"ref": "r1", **NO_TAKING, "text": "First."}],
         "schedule": [
-            {"day": 2, "hour": 6, "op": "enact", "law": {**NO_TAKING, "text": "Second."}},
-            {"day": 2, "hour": 8, "op": "amend", "law_id": "law-2", "change": {"text": "Two."}},
-            {"day": 2, "hour": 10, "op": "repeal", "law_id": "law-1"},
+            {
+                "day": 2,
+                "hour": 6,
+                "op": "enact",
+                "ref": "r2",
+                "law": {**NO_TAKING, "text": "Second."},
+            },
+            {"day": 2, "hour": 8, "op": "amend", "ref": "r2", "change": {"text": "Two."}},
+            {"day": 2, "hour": 10, "op": "repeal", "ref": "r1"},
         ],
     }
     out = tmp_path / "run"
@@ -111,18 +121,23 @@ def test_scheduled_authority_law_enacted_at_tick(tmp_path: Path) -> None:
                         "day": 1,
                         "hour": 0,
                         "op": "enact",
+                        "ref": "r1",
                         "law": {**NO_TAKING, "rule": {"hook": "forbid", "action": "juggle"}},
                     }
                 ]
             },
             "laws.schedule[0].law.rule.action: unknown action",
         ),
-        ({"initial": [{**NO_TAKING, "mode": "soft"}]}, "laws.initial[0].mode: unknown mode"),
-        ({"initial": [{**NO_TAKING, "text": " "}]}, "laws.initial[0].text:"),
+        (
+            {"initial": [{"ref": "r1", **NO_TAKING, "mode": "soft"}]},
+            "laws.initial[0].mode: unknown mode",
+        ),
+        ({"initial": [{"ref": "r1", **NO_TAKING, "text": " "}]}, "laws.initial[0].text:"),
         (
             {
                 "initial": [
                     {
+                        "ref": "r1",
                         **NO_TAKING,
                         "penalty": {"kind": "fine", "items": {"gold": 1}, "beneficiary": "victim"},
                     }
@@ -130,72 +145,88 @@ def test_scheduled_authority_law_enacted_at_tick(tmp_path: Path) -> None:
             },
             "laws.initial[0].penalty: unknown penalty item",
         ),
-        ({"initial": [{**NO_TAKING, "id": "law-9"}]}, "laws.initial[0].id:"),
+        ({"initial": [{"ref": "r1", **NO_TAKING, "id": "law-9"}]}, "laws.initial[0].id:"),
         ({"initial": "x"}, "laws.initial: expected a list"),
         (
-            {"schedule": [{"day": 0, "hour": 0, "op": "repeal", "law_id": "law-1"}]},
+            {"schedule": [{"day": 0, "hour": 0, "op": "repeal", "ref": "r1"}]},
             "laws.schedule[0].day:",
         ),
         (
-            {"schedule": [{"day": 1, "hour": 24, "op": "repeal", "law_id": "law-1"}]},
+            {"schedule": [{"day": 1, "hour": 24, "op": "repeal", "ref": "r1"}]},
             "laws.schedule[0].hour:",
         ),
         (
-            {"schedule": [{"day": 1, "hour": 0.01, "op": "repeal", "law_id": "law-1"}]},
+            {"schedule": [{"day": 1, "hour": 0.01, "op": "repeal", "ref": "r1"}]},
             "laws.schedule[0].hour: not a whole number of ticks",
         ),
         (
-            {"schedule": [{"day": 3, "hour": 0, "op": "repeal", "law_id": "law-1"}]},
+            {"schedule": [{"day": 3, "hour": 0, "op": "repeal", "ref": "r1"}]},
             "laws.schedule[0].day: after the run",
         ),
-        ({"schedule": [{"day": 1, "hour": 0, "op": "bless"}]}, "laws.schedule[0].op:"),
-        ({"schedule": [{"day": 1, "hour": 0, "op": "enact"}]}, "laws.schedule[0].law: missing"),
+        ({"schedule": [{"day": 1, "hour": 0, "op": "bless", "ref": "r1"}]}, "laws.schedule[0].op:"),
+        (
+            {"schedule": [{"day": 1, "hour": 0, "op": "enact", "ref": "r1"}]},
+            "laws.schedule[0].law: missing",
+        ),
+        (
+            {"schedule": [{"day": 1, "hour": 0, "op": "enact", "law": NO_TAKING}]},
+            "laws.schedule[0].ref: Field required",
+        ),
+        ({"initial": [NO_TAKING]}, "laws.initial[0].ref: Field required"),
+        ({"initial": [{"ref": "Bad Ref", **NO_TAKING}]}, "laws.initial[0].ref:"),
         (
             {
-                "schedule": [
-                    {"day": 1, "hour": 0, "op": "repeal", "law_id": "law-1", "law": NO_TAKING}
-                ]
+                "initial": [{"ref": "r1", **NO_TAKING}],
+                "schedule": [{"day": 1, "hour": 0, "op": "enact", "ref": "r1", "law": NO_TAKING}],
             },
+            "laws.schedule[0].ref: duplicate ref 'r1'",
+        ),
+        (
+            {"initial": [{"ref": "r1", **NO_TAKING}, {"ref": "r1", **NO_TAKING}]},
+            "laws.initial[1].ref: duplicate ref 'r1'",
+        ),
+        (
+            {"schedule": [{"day": 1, "hour": 0, "op": "repeal", "ref": "r1", "law": NO_TAKING}]},
             "laws.schedule[0].law: not for repeal",
         ),
         (
-            {"schedule": [{"day": 1, "hour": 0, "op": "repeal", "law_id": "law-1"}]},
-            "laws.schedule[0].law_id: unknown law 'law-1'",
+            {"schedule": [{"day": 1, "hour": 0, "op": "repeal", "ref": "r1"}]},
+            "laws.schedule[0].ref: unknown ref 'r1'",
         ),
         (
             {
-                "initial": [NO_TAKING],
+                "initial": [{"ref": "r1", **NO_TAKING}],
                 "schedule": [
-                    {"day": 1, "hour": 1, "op": "amend", "law_id": "law-1", "change": {"mode": "x"}}
+                    {"day": 1, "hour": 1, "op": "amend", "ref": "r1", "change": {"mode": "x"}}
                 ],
             },
             "laws.schedule[0].change.mode: unknown mode",
         ),
         (
             {
-                "initial": [NO_TAKING],
-                "schedule": [{"day": 1, "hour": 1, "op": "amend", "law_id": "law-1", "change": {}}],
+                "initial": [{"ref": "r1", **NO_TAKING}],
+                "schedule": [{"day": 1, "hour": 1, "op": "amend", "ref": "r1", "change": {}}],
             },
             "laws.schedule[0].change:",
         ),
         (
             {
-                "initial": [NO_TAKING],
+                "initial": [{"ref": "r1", **NO_TAKING}],
                 "schedule": [
-                    {"day": 1, "hour": 1, "op": "amend", "law_id": "law-1", "change": {"id": "z"}}
+                    {"day": 1, "hour": 1, "op": "amend", "ref": "r1", "change": {"id": "z"}}
                 ],
             },
             "laws.schedule[0].change.id:",
         ),
         (
             {
-                "initial": [NO_TAKING],
+                "initial": [{"ref": "r1", **NO_TAKING}],
                 "schedule": [
-                    {"day": 1, "hour": 1, "op": "repeal", "law_id": "law-1"},
-                    {"day": 1, "hour": 2, "op": "repeal", "law_id": "law-1"},
+                    {"day": 1, "hour": 1, "op": "repeal", "ref": "r1"},
+                    {"day": 1, "hour": 2, "op": "repeal", "ref": "r1"},
                 ],
             },
-            "laws.schedule[1].law_id: unknown law 'law-1'",
+            "laws.schedule[1].ref: unknown ref 'r1'",
         ),
     ],
 )
@@ -212,8 +243,8 @@ def test_amend_after_enact_is_valid_in_schedule_order_not_list_order(tmp_path: P
     names the law enacted earlier in time."""
     laws = {
         "schedule": [
-            {"day": 2, "hour": 0, "op": "amend", "law_id": "law-1", "change": {"text": "x"}},
-            {"day": 1, "hour": 0, "op": "enact", "law": NO_TAKING},
+            {"day": 2, "hour": 0, "op": "amend", "ref": "r1", "change": {"text": "x"}},
+            {"day": 1, "hour": 0, "op": "enact", "ref": "r1", "law": NO_TAKING},
         ]
     }
     experiment = experiment_from_mapping(with_laws(laws), tmp_path)
@@ -226,18 +257,26 @@ def test_block_sets_agency_removed(tmp_path: Path) -> None:
     blocked = {"mode": "block", "penalty": None}
     cases = {
         "none": (None, False),
-        "plain": ({"initial": [NO_TAKING]}, False),
-        "initial": ({"initial": [{**NO_TAKING, **blocked}]}, True),
+        "plain": ({"initial": [{"ref": "r1", **NO_TAKING}]}, False),
+        "initial": ({"initial": [{"ref": "r1", **NO_TAKING, **blocked}]}, True),
         "enacted": (
-            {"schedule": [{"day": 2, "hour": 0, "op": "enact", "law": {**NO_TAKING, **blocked}}]},
+            {
+                "schedule": [
+                    {
+                        "day": 2,
+                        "hour": 0,
+                        "op": "enact",
+                        "ref": "r1",
+                        "law": {**NO_TAKING, **blocked},
+                    }
+                ]
+            },
             True,
         ),
         "amended": (
             {
-                "initial": [NO_TAKING],
-                "schedule": [
-                    {"day": 2, "hour": 0, "op": "amend", "law_id": "law-1", "change": blocked}
-                ],
+                "initial": [{"ref": "r1", **NO_TAKING}],
+                "schedule": [{"day": 2, "hour": 0, "op": "amend", "ref": "r1", "change": blocked}],
             },
             True,
         ),
@@ -255,10 +294,16 @@ def test_scheduled_changes_survive_resume(tmp_path: Path) -> None:
     """REQ-EXP-003 AC3: after a resume a change already applied is not applied again, and
     one not yet due still fires."""
     laws = {
-        "initial": [NO_TAKING],
+        "initial": [{"ref": "r1", **NO_TAKING}],
         "schedule": [
-            {"day": 1, "hour": 2, "op": "enact", "law": {**NO_TAKING, "text": "Early."}},
-            {"day": 2, "hour": 0, "op": "enact", "law": {**NO_TAKING, "text": "Due."}},
+            {
+                "day": 1,
+                "hour": 2,
+                "op": "enact",
+                "ref": "r2",
+                "law": {**NO_TAKING, "text": "Early."},
+            },
+            {"day": 2, "hour": 0, "op": "enact", "ref": "r3", "law": {**NO_TAKING, "text": "Due."}},
         ],
     }
     out = tmp_path / "run"
@@ -285,6 +330,60 @@ def test_no_laws_section_changes_nothing(tmp_path: Path) -> None:
     assert experiment.laws.initial == () and experiment.laws.schedule == ()
     assert "laws" not in experiment.resolved
     again = experiment_from_mapping(
-        experiment_from_mapping(with_laws({"initial": [NO_TAKING]}), tmp_path).resolved, tmp_path
+        experiment_from_mapping(
+            with_laws({"initial": [{"ref": "r1", **NO_TAKING}]}), tmp_path
+        ).resolved,
+        tmp_path,
     )
     assert len(again.laws.initial) == 1
+
+
+@pytest.mark.req("REQ-SOC-007")
+def test_refs_find_the_law_when_villager_laws_take_ids_first(tmp_path: Path) -> None:
+    """AC3: an amend by ref reaches the experiment's own law even when another law took the
+    ids between the enact and the amend; the map survives a resume."""
+    laws = {
+        "initial": [{"ref": "mine", **NO_TAKING}],
+        "schedule": [
+            {"day": 1, "hour": 1, "op": "amend", "ref": "mine", "change": {"text": "Mine."}},
+            {"day": 2, "hour": 0, "op": "repeal", "ref": "mine"},
+        ],
+    }
+    out = tmp_path / "run"
+    first = start(experiment_from_mapping(with_laws(laws), tmp_path), out)
+    advance(first, 1)
+    first.state.next_law += 5  # laws of other authors took ids law-2 .. law-6
+    first.close()
+    second = reopen(out)
+    second.state.next_law += 5
+    advance(second)
+    second.close()
+    seen = events_of(out, "law_amended", "law_repealed")
+    assert [(e.kind, e.tick) for e in seen] == [("law_amended", 6), ("law_repealed", PER_DAY)]
+    assert seen[1].data["law_id"] == "law-1"
+
+
+@pytest.mark.req("REQ-EXP-003")
+def test_retried_tick_logs_the_law_events_once(tmp_path: Path) -> None:
+    """AC3: a tick that fails after the authority ran and is retried in-process logs the law
+    events exactly once."""
+    laws = {"initial": [{"ref": "r1", **NO_TAKING}]}
+    out = tmp_path / "run"
+    session = start(experiment_from_mapping(with_laws(laws), tmp_path), out)
+    real = session.controller.intents
+    calls = {"n": 0}
+
+    def flaky(state: WorldState) -> Sequence[Intent]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise BackendUnavailable("down")
+        return real(state)
+
+    session.controller.intents = flaky  # type: ignore[method-assign,assignment]
+    with pytest.raises(BackendUnavailable):
+        advance(session, 1)
+    assert session.state.laws  # the authority had already acted
+    advance(session, 1)
+    session.close()
+    assert [e.tick for e in events_of(out, "law_enacted")] == [0]
+    assert [e.tick for e in events_of(out, "law_posted")] == [0]

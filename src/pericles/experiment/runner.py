@@ -11,7 +11,7 @@ from pericles.core.engine import Engine
 from pericles.core.events import Event, EventSink
 from pericles.core.intents import Intent
 from pericles.core.state import WorldState
-from pericles.experiment.config import LawsSpec
+from pericles.experiment.config import LawChange, LawsSpec
 from pericles.experiment.rundir import RunDirectory, RunDirectoryError
 
 IntentSource = Callable[[WorldState], Sequence[Intent]]
@@ -70,33 +70,65 @@ class Authority:
     def __init__(self, spec: LawsSpec) -> None:
         self.spec = spec
         self._done: tuple[int, list[Event]] | None = None
+        self.ids: dict[str, str] = {}  # ref -> the id the engine gave the law
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"ids": dict(self.ids)}
+
+    def load(self, data: Mapping[str, Any]) -> None:
+        self.ids = {str(k): str(v) for k, v in data.get("ids", {}).items()}
+        self._done = None
 
     def apply(self, ctx: Context, state: WorldState) -> list[Event]:
         tick = state.tick
         if self._done is not None and self._done[0] == tick:
-            return []
+            return list(self._done[1])  # a retried tick: the state has them, the log may not
         sink = EventSink(tick)
         if tick == 0:
-            for law in self.spec.initial:
-                self._check(laws.enact(ctx, state, law, "authority", None, sink), "initial law")
+            for initial in self.spec.initial:
+                problem = laws.enact(ctx, state, initial.law, "authority", None, sink)
+                self._check(problem, "initial law")
+                self._remember(initial.ref, sink)
         for change in self.spec.schedule:
             if change.tick == tick:
                 self._check(self._change(ctx, state, change, sink), f"{change.op} at tick {tick}")
         self._done = (tick, sink.events)
         return sink.events
 
-    @staticmethod
-    def _change(ctx: Context, state: WorldState, change: Any, sink: EventSink) -> str | None:
+    def _remember(self, ref: str, sink: EventSink) -> None:
+        enacted = next(e for e in reversed(sink.events) if e.kind == "law_enacted")
+        self.ids[ref] = enacted.data["law"]["id"]
+
+    def _change(
+        self, ctx: Context, state: WorldState, change: LawChange, sink: EventSink
+    ) -> str | None:
         if change.op == "enact":
-            return laws.enact(ctx, state, change.law, "authority", None, sink)
+            assert change.law is not None
+            problem = laws.enact(ctx, state, change.law, "authority", None, sink)
+            if problem is None:
+                self._remember(change.ref, sink)
+            return problem
+        law_id = self.ids[change.ref]
         if change.op == "amend":
-            return laws.amend(ctx, state, change.law_id, change.change, "authority", None, sink)
-        return laws.repeal(ctx, state, change.law_id, "authority", None, sink)
+            assert change.change is not None
+            return laws.amend(ctx, state, law_id, change.change, "authority", None, sink)
+        return laws.repeal(ctx, state, law_id, "authority", None, sink)
 
     @staticmethod
     def _check(problem: str | None, what: str) -> None:
         if problem is not None:
             raise LawChangeError(f"{what}: {problem}")
+
+
+AUTHORITY_KEY = "authority"
+
+
+def _blob(agents: Agents, authority: Authority | None) -> dict[str, Any]:
+    """What a snapshot keeps of the agents, and of the authority's refs beside them."""
+    blob = agents.to_dict()
+    if authority is not None:
+        blob[AUTHORITY_KEY] = authority.to_dict()
+    return blob
 
 
 def run(
@@ -116,10 +148,10 @@ def run(
         raise ValueError(f"until_tick {until_tick} is before the current tick {state.tick}")
     log = run_dir.event_log
     if state.tick % snapshot_every == 0 and state.tick not in run_dir.snapshot_ticks():
-        run_dir.save_snapshot(state, agents.to_dict())
+        run_dir.save_snapshot(state, _blob(agents, authority))
     while state.tick < until_tick:
         if stop_when_extinct and not state.villagers:
-            run_dir.save_snapshot(state, agents.to_dict())
+            run_dir.save_snapshot(state, _blob(agents, authority))
             break
         tick = state.tick
         imposed = [] if authority is None else authority.apply(engine.context, state)
@@ -128,7 +160,7 @@ def run(
         agents.observe(state, events)
         log.append_tick(tick, [*events, *agent_events(tick, len(events), agents.events())])
         if state.tick % snapshot_every == 0:
-            run_dir.save_snapshot(state, agents.to_dict())
+            run_dir.save_snapshot(state, _blob(agents, authority))
     return state
 
 

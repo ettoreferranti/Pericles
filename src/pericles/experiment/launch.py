@@ -17,7 +17,7 @@ from pericles.core.state import WorldState
 from pericles.experiment.config import Experiment, build_world, experiment_from_mapping
 from pericles.experiment.llm import build_backends, open_gateway, replay_source, run_meta
 from pericles.experiment.rundir import RunDirectory
-from pericles.experiment.runner import Authority, resume, run
+from pericles.experiment.runner import AUTHORITY_KEY, Authority, resume, run
 from pericles.llm.backend import Backend
 from pericles.llm.cache import CacheMiss
 from pericles.llm.gateway import BackendUnavailable, Gateway, check_models
@@ -138,7 +138,7 @@ def reopen(out: Path) -> Session:
         backends = _backends(experiment)
         gateway = open_gateway(experiment.llm, backends, run_dir)
         controller = _controller(experiment, engine, gateway)
-        state, _ = resume(run_dir, controller.load)
+        state, blob = resume(run_dir, controller.load)
         if gateway.calls is not None:
             gateway.calls.truncate_after(state.tick - 1)
     except BaseException:
@@ -146,7 +146,9 @@ def reopen(out: Path) -> Session:
             gateway.close()
         run_dir.close()
         raise
-    return Session(run_dir, experiment, engine, state, controller, gateway)
+    session = Session(run_dir, experiment, engine, state, controller, gateway)
+    session.authority.load(blob.get(AUTHORITY_KEY, {}))
+    return session
 
 
 SCRIPTED = "scripted"  # the metrics group of a villager with no model

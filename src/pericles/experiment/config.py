@@ -132,6 +132,10 @@ class LawSpec(_Spec):
     rule: RuleSpec | None = None
 
 
+class InitialLawSpec(LawSpec):
+    ref: Annotated[StrictStr, Field(pattern=ID)]
+
+
 class ChangeSpec(_Spec):
     """An amendment: any of the law's text, mode, penalty and rule; `null` clears the last two."""
 
@@ -145,40 +149,50 @@ class ScheduledLawSpec(_Spec):
     day: Annotated[StrictInt, Field(ge=1)]  # 1-based, like the chronicle's "Day 1"
     hour: Annotated[StrictInt | StrictFloat, Field(ge=0, lt=24)]
     op: Literal["enact", "amend", "repeal"]
+    ref: Annotated[StrictStr, Field(pattern=ID)]  # enact: the name given; else the law named
     law: LawSpec | None = None
-    law_id: StrictStr | None = None
     change: ChangeSpec | None = None
 
 
 class LawsSection(_Spec):
-    initial: tuple[LawSpec, ...] = ()
+    initial: tuple[InitialLawSpec, ...] = ()
     schedule: tuple[ScheduledLawSpec, ...] = ()
 
 
 @dataclass(frozen=True)
 class LawChange:
-    """One scheduled authority change, due at the start of `tick`."""
+    """One scheduled authority change, due at the start of `tick`. `ref` is the experimenter's
+    name for the law: given by an enact, looked up by an amend or repeal."""
 
     tick: int
     op: str
+    ref: str
     law: Law | None = None
-    law_id: str | None = None
     change: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class InitialLaw:
+    ref: str
+    law: Law
 
 
 @dataclass(frozen=True)
 class LawsSpec:
     """The authority's laws: `initial` are enacted at tick 0, then `schedule` (in tick order,
-    ties in file order) as each tick comes. Law ids are assigned by the engine in order of
-    enactment, initial laws first, so `law-1` is the first initial law."""
+    ties in file order) as each tick comes. The engine assigns law ids, so the experiment names
+    its laws by `ref`, unique across the file; an amend or repeal names a ref enacted earlier."""
 
-    initial: tuple[Law, ...] = ()
+    initial: tuple[InitialLaw, ...] = ()
     schedule: tuple[LawChange, ...] = ()
 
     @property
     def agency_removed(self) -> bool:
         """Whether any law of the authority blocks acts (mode `block`)."""
-        enacted = [*self.initial, *(c.law for c in self.schedule if c.law is not None)]
+        enacted = [
+            *(i.law for i in self.initial),
+            *(c.law for c in self.schedule if c.law is not None),
+        ]
         amended = [c.change for c in self.schedule if c.change is not None]
         return any(law.mode == "block" for law in enacted) or any(
             change.get("mode") == "block" for change in amended
@@ -456,7 +470,7 @@ def _law_error(where: str, problem: str) -> ExperimentError:
 
 
 def _law_of(spec: LawSpec) -> Law:
-    body = spec.model_dump(exclude_none=True)
+    body = spec.model_dump(exclude_none=True, exclude={"ref"})
     return Law.from_dict({**body, "author": "authority"})
 
 
@@ -482,66 +496,71 @@ def _laws(data: object, ctx: Context, engine: EngineConfig, days: int) -> LawsSp
             if data.get(key) is not None:
                 _list(data[key], f"laws.{key}")
     section: LawsSection = _pydantic(LawsSection, data, "laws")
-    live: dict[str, Law] = {}
+    refs: set[str] = set()
+
+    def define(ref: str, where: str) -> None:
+        if ref in refs:
+            raise ExperimentError(f"{where}.ref: duplicate ref {ref!r}")
+        refs.add(ref)
+
+    initial = []
     for i, spec in enumerate(section.initial):
+        define(spec.ref, f"laws.initial[{i}]")
         law = _law_of(spec)
         problem = law_problem(ctx, law)
         if problem:
             raise _law_error(f"laws.initial[{i}]", problem)
-        live[f"law-{len(live) + 1}"] = law
-    enacted = len(live)
+        initial.append(InitialLaw(spec.ref, law))
     changes: list[LawChange] = []
     for i, entry in enumerate(section.schedule):
         where = f"laws.schedule[{i}]"
-        changes.append(_scheduled(entry, where, _at_tick(entry, where, engine, days)))
-    order = sorted(range(len(changes)), key=lambda i: (changes[i].tick, i))
-    for i in order:
+        change = _scheduled(entry, where, _at_tick(entry, where, engine, days))
+        if change.op == "enact":
+            define(change.ref, where)
+        changes.append(change)
+    live = {i.ref: i.law for i in initial}
+    for i in sorted(range(len(changes)), key=lambda i: (changes[i].tick, i)):
         change, where = changes[i], f"laws.schedule[{i}]"
         if change.op == "enact":
             assert change.law is not None
             problem = law_problem(ctx, change.law)
             if problem:
                 raise _law_error(f"{where}.law", problem)
-            enacted += 1
-            live[f"law-{enacted}"] = change.law
+            live[change.ref] = change.law
             continue
-        assert change.law_id is not None
-        current = live.get(change.law_id)
+        current = live.get(change.ref)
         if current is None:
             raise ExperimentError(
-                f"{where}.law_id: unknown law {change.law_id!r}; ids are assigned in order of"
-                " enactment (law-1, law-2, ...), initial laws first"
+                f"{where}.ref: unknown ref {change.ref!r}; an amend or repeal names a law"
+                " enacted earlier (initial, or earlier in time) and not yet repealed"
             )
         if change.op == "repeal":
-            del live[change.law_id]
+            del live[change.ref]
             continue
         assert change.change is not None
         merged_law = Law.from_dict({**current.to_dict(), **change.change})
         problem = law_problem(ctx, merged_law)
         if problem:
             raise _law_error(f"{where}.change", problem)
-        live[change.law_id] = merged_law
-    initial = tuple(_law_of(spec) for spec in section.initial)
-    return LawsSpec(initial, tuple(sorted(changes, key=lambda c: c.tick)))
+        live[change.ref] = merged_law
+    return LawsSpec(tuple(initial), tuple(sorted(changes, key=lambda c: c.tick)))
 
 
 def _scheduled(entry: ScheduledLawSpec, where: str, tick: int) -> LawChange:
-    needs = {"enact": "law", "amend": "law_id", "repeal": "law_id"}[entry.op]
-    given = {"law": entry.law, "law_id": entry.law_id, "change": entry.change}
-    wanted = {needs, "change"} if entry.op == "amend" else {needs}
-    for name in wanted:
-        if given[name] is None:
-            raise ExperimentError(f"{where}.{name}: missing for {entry.op}")
+    wanted = {"enact": {"law"}, "amend": {"change"}, "repeal": set()}[entry.op]
+    given = {"law": entry.law, "change": entry.change}
     for name, value in given.items():
+        if value is None and name in wanted:
+            raise ExperimentError(f"{where}.{name}: missing for {entry.op}")
         if value is not None and name not in wanted:
             raise ExperimentError(f"{where}.{name}: not for {entry.op}")
     if entry.change is not None:
         change = entry.change.model_dump(exclude_unset=True)
         if not change:
             raise ExperimentError(f"{where}.change: empty change; give one of {CHANGE_KEYS}")
-        return LawChange(tick, entry.op, None, entry.law_id, change)
+        return LawChange(tick, entry.op, entry.ref, None, change)
     law = None if entry.law is None else _law_of(entry.law)
-    return LawChange(tick, entry.op, law, entry.law_id)
+    return LawChange(tick, entry.op, entry.ref, law)
 
 
 def experiment_from_mapping(raw: object, base_dir: Path) -> Experiment:
