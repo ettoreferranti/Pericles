@@ -143,7 +143,7 @@ def test_first_tick_plans_on_idle_and_records_the_trigger(
     state, notes = step(controller, engine, state)
     assert len(backend.calls) == 1
     made = dict(notes)["plan_made"]
-    assert made["triggers"] == ["idle"] and made["model"] == "m" and made["template"] == "plan.v5"
+    assert made["triggers"] == ["idle"] and made["model"] == "m" and made["template"] == "plan.v6"
     assert made["steps"][0] == {"action": "gather", "target": "berries", "item": None, "qty": 2}
     assert backend.calls[0].seed == seed_for(7, "ada", 0)
 
@@ -790,7 +790,7 @@ def test_events_carry_their_full_payloads(registry: Registry, make_world: MakeWo
         ],
         "reason": "hungry",
         "retries": 0,
-        "template": "plan.v5",
+        "template": "plan.v6",
     }
     steps = [d for k, d in notes if k == "plan_step"]
     assert steps[:2] == [
@@ -943,7 +943,7 @@ def test_requests_name_kind_villager_tick_seed_and_template(
     (request,) = seen
     assert (request.kind, request.villager, request.tick, request.model) == ("plan", "ada", 5, "m")
     assert (request.seed, request.output, request.attempt) == (seed_for(7, "ada", 5), Plan, 0)
-    assert request.template == "plan.v5"
+    assert request.template == "plan.v6"
 
 
 def test_decide_without_a_record_uses_the_fallback(

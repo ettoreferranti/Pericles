@@ -58,3 +58,10 @@ Should · M3 · Implemented
 - AC1: A lean-village experiment (`experiments/lean-village.yaml` for llama, `lean-village-mistral.yaml` for mistral) has eight villagers, private houses built from tick 0, less starting food and scarcer berries so that most adults are hungry by day 2, and the opportunist on for two scripted adults.
 - AC2: A scripted-only run of it has nobody starve before day 3.
 - AC3: A live check of three days on each model reports the M3b metrics and calls per adult per day (at most 30), and renders both chronicles; it states whether any LLM villager stole unprompted.
+
+### REQ-EXP-011: Lean law demo experiment
+Should · M3 · Accepted
+- AC1: Lean law experiments (`experiments/lean-village-law.yaml` for llama, `lean-village-law-mistral.yaml` for mistral) are the lean village with a town hall built from tick 0, and differ only in the model.
+- AC2: A scripted-only run of each has nobody starve before day 3, and no meeting is held.
+- AC3: A variant (`experiments/lean-village-imposed.yaml` and a mistral twin) adds an authority law, "no taking from a store you may not use", with an `on_detection` fine, enacted by an intervention from day 2.
+- AC4: A live check of three days on each model reports the M3c metrics (meetings, laws by author, violations with their tags, trials, compliance by author) and calls per adult per day (at most 30, shown per day), renders both chronicles, and states whether any meeting or law came from an LLM villager unprompted.

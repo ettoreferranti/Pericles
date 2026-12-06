@@ -27,5 +27,6 @@ Format: Michael Nygard. New ADRs get the next number. Superseded ADRs stay, with
 | [0021](0021-hybrid-minds.md) | Hybrid minds: routine decisions, per-call schemas and model roles | Accepted |
 | [0022](0022-run-chronicle.md) | Run chronicle: a self-contained HTML story of a finished run | Accepted |
 | [0023](0023-information-and-reputation.md) | Information and reputation: households, board, hearsay, watching, loss discovery | Accepted |
+| [0024](0024-meetings-and-laws.md) | Meetings, laws and trials | Accepted |
 
 Template: copy any ADR and keep the sections Context / Decision / Consequences.

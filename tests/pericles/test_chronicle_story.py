@@ -1212,6 +1212,20 @@ def test_guarding_folds_per_villager_per_day() -> None:
 
 
 @pytest.mark.req("REQ-EXP-009")
+def test_self_guard_reads_their_house() -> None:
+    """AC2: a villager guarding a house they own reads 'their house', not their own name."""
+    log = Log()
+    data = {"actor": "hugo", "store": "h-elin", "item": "berries", "qty": 1, "owners": ["elin"]}
+    log.add(4, "take_started", **data)
+    log.add(5, "take_unowned", **data)
+    for start, end in ((10, 22), (40, 46)):  # 2 h + 1 h
+        log.add(start, "watch_started", actor="elin", mode="guard", target="h-elin")
+        log.add(end, "watch_ended", actor="elin", mode="guard", target="h-elin", reason="done")
+    (line,) = [x for x in of_kind(log.days(), "crime") if "guarded" in x.text]
+    assert line.text == "Elin guarded their house 2 times (3 h)."
+
+
+@pytest.mark.req("REQ-EXP-009")
 def test_open_watch_closes_at_death_or_the_last_tick() -> None:
     """AC2: a watch with no end ends at its villager's death, else at the run's last tick; a
     new watch closes the previous one."""

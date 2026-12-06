@@ -226,7 +226,7 @@ class AgentConfig:
     prompt_budget_tokens: int = 2000
     chars_per_token: float = 4.0
     triggers: tuple[str, ...] = DEFAULT_TRIGGERS
-    plan_template: str = "plan.v5"  # M3b template; v4 stays pinned
+    plan_template: str = "plan.v6"  # v6 names who accuses whom; v5 and v4 stay pinned
     steering_phrases: tuple[str, ...] = STEERING
     drawn_traits: int = 0
     # Memory and recall (ADR-0019)

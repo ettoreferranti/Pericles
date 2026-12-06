@@ -13,6 +13,7 @@ from pericles.agents.config import MINUTES_PER_HOUR, RELIEFS, day_and_year
 from pericles.agents.memories import MemoryItem
 from pericles.agents.opinions import Opinion
 from pericles.agents.plan import Catalog, Plan
+from pericles.agents.social import Post
 from pericles.agents.view import View
 from pericles.core.buildings import COMMUNAL, Building, remaining_cost
 from pericles.core.lifecycle import age_days
@@ -30,6 +31,7 @@ TEACHABLE, SAID = 1, 4
 # How a memory that was not witnessed is marked, by its source.
 MARKED = {"hearsay": " (heard)", "reflection": " (your thought)"}
 HEARD_FROM = "heard from"
+ACCUSERS_FROM = 6  # the first plan template version whose board names who accuses whom
 # What relieves a need, by its relief; eating works only from `act_at["eat"]` (the executor).
 RELIEVED_BY = {
     "eat": "eat relieves it, once it is {act_at:.0f} or more",
@@ -387,13 +389,37 @@ def _watchers(view: View, villager: Villager) -> Section:
     return Section("Who could see you", lines, NEARBY)
 
 
-def _board(view: View, villager: Villager) -> Section:
-    """The latest posts as plain facts: author, when, text; newest first."""
-    lines = tuple(
-        f"- {_name(view, post.actor)} ({_when(view, post.tick)}): {post.text}"
-        for post in view.board_for(villager)
-    )
-    return Section("Town-square board", lines, NEARBY)
+def _charge(view: View, post: Post) -> str:
+    """What a post accuses of, as plain words: ' accuses Dov of taking from Ada's house'."""
+    victim = None if post.victim is None else _name(view, post.victim)
+    if post.act == "took_from":
+        what = f"taking from {victim}'s house" if victim else "taking something"
+    elif post.act == "broke_promise":
+        what = f"breaking a promise to {victim}" if victim else "breaking a promise"
+    else:
+        what = f"wronging {victim}" if victim else "doing wrong"
+    return f" accuses {_name(view, str(post.about))} of {what}"
+
+
+def _board(view: View, villager: Villager, *, accusers: bool = False) -> Section:
+    """The latest posts as plain facts: author, when, text; newest first. With `accusers`
+    (plan.v6 and later) an accusation post says whom it accuses of what."""
+    lines = []
+    for post in view.board_for(villager):
+        named = accusers and post.accusation and post.about is not None and post.act is not None
+        if named:
+            who = f"{_name(view, post.actor)}{_charge(view, post)}"
+            lines.append(f"- {who}: {post.text} ({_when(view, post.tick)})")
+        else:
+            lines.append(f"- {_name(view, post.actor)} ({_when(view, post.tick)}): {post.text}")
+    return Section("Town-square board", tuple(lines), NEARBY)
+
+
+def names_accusations(version: str) -> bool:
+    """Whether the plan template `version` (plan.vN) shows who accuses whom on the board: from
+    plan.v6; plan.v5 and earlier keep their pinned prompts."""
+    head, _, number = version.rpartition(".v")
+    return head == "plan" and number.isdigit() and int(number) >= ACCUSERS_FROM
 
 
 def _when(view: View, tick: int) -> str:
@@ -475,12 +501,17 @@ def _actions(catalog: Catalog) -> Section:
 
 
 def sections(
-    view: View, villager: Villager, situation: Situation, catalog: Catalog
+    view: View,
+    villager: Villager,
+    situation: Situation,
+    catalog: Catalog,
+    *,
+    accusers: bool = False,
 ) -> list[Section]:
     remembered = situation.recall
     goals = _goals(remembered.goals)
     promises = _promises(view, villager)
-    board = _board(view, villager)
+    board = _board(view, villager, accusers=accusers)
     return [
         _you(view, villager),
         _traits(view, villager),
@@ -510,7 +541,7 @@ def plan_messages(
     frame = template.user.substitute(sections="")
     fixed = len(system) + 1 + len(frame)  # the joining newline as estimate_tokens counts it
     kept = fit(
-        sections(view, villager, situation, catalog),
+        sections(view, villager, situation, catalog, accusers=names_accusations(template.version)),
         config.prompt_budget_tokens,
         config.chars_per_token,
         fixed,

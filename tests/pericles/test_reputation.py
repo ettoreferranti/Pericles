@@ -220,6 +220,54 @@ def test_board_accusation_moves_trust_once(world: WorldState, registry: Registry
     assert trust(social, "bram", "hugo") == pytest.approx(-0.3)
 
 
+def board_post(n: int, **kw: Any) -> Event:
+    data = {
+        "actor": "elin",
+        "post_id": f"p{n}",
+        "text": f"notice {n}",
+        "accusation": True,
+        "about": "hugo",
+        "act": "took_from",
+        "victim": "cora",
+    }
+    data.update(kw)
+    return Event(4, n, "board_posted", data)
+
+
+@pytest.mark.req("REQ-SOC-013")
+def test_repeated_claim_moves_trust_once(world: WorldState, registry: Registry) -> None:
+    """AC1: two board posts and a dialogue accusation with one claim, read by one holder, give
+    one trust change; a claim with another victim moves trust again; the memory is kept and the
+    set survives a save and an old snapshot without it."""
+    world.buildings["sq"] = Building(
+        "sq", "board", Coord(2, 1), Ownership("communal"), complete=True
+    )
+    social = Social()
+    social.opinions.held["bram"] = {"elin": Opinion(1.0, "")}
+    observe(social, world, board_post(0), board_post(1))
+    world.tick = 5
+    world.villagers["bram"].pos = Coord(2, 1)
+    ctx = Context.build(registry, default_config())
+    social.visit_square(world, ctx, AgentConfig(), None, calendar=CALENDAR)
+    assert trust(social, "bram", "hugo") == pytest.approx(-0.3)
+    assert len(social.memories.of("bram")) == 2  # both posts are remembered
+    tell(social, world, 1.0)  # the same claim, said to Bram
+    assert len(social.memories.of("bram")) == 3
+    assert trust(social, "bram", "hugo") == pytest.approx(-0.3)
+    assert (
+        len([e for k, e in social.take_events() if k == "trust_changed" and e["holder"] == "bram"])
+        == 1
+    )
+    saved = Social.from_dict(social.to_dict())
+    tell(saved, world, 1.0)
+    assert trust(saved, "bram", "hugo") == pytest.approx(-0.3)
+    tell(social, world, 1.0, victim="dov")
+    assert trust(social, "bram", "hugo") == pytest.approx(-0.6)
+    old = social.to_dict()
+    old.pop("claims_weighed", None)
+    assert Social.from_dict(old).opinions.get("bram", "hugo") is not None
+
+
 @pytest.mark.req("REQ-SOC-013")
 def test_reputation_weights_validated() -> None:
     """AC1: a weight times the victim factor above the opinion cap, or a hearsay weight above

@@ -1288,7 +1288,10 @@ def _watch_lines(
     for (day, vid, mode, target), group in groups.items():
         first = group[0]
         total = sum(w.end - w.start for w in group)
-        store = places.name(ctx, target, first.pos)
+        owners = places.owners(target, first.pos)
+        store = (
+            places.own(target, first.pos) if vid in owners else places.name(ctx, target, first.pos)
+        )
         text = f"{ctx.name(vid)} {GUARD_VERBS[mode]} {store} {_times(len(group))} "
         text += f"({_hours(total, ctx.calendar)})."
         details = tuple(
@@ -1296,7 +1299,7 @@ def _watch_lines(
             f"({_hours(w.end - w.start, ctx.calendar)})"
             for w in group
         )
-        who = _who(vid, *places.owners(target, first.pos))
+        who = _who(vid, *owners)
         out.append((first.pos, StoryLine(day, first.start, "crime", who, text, details)))
     return out
 

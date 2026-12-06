@@ -51,6 +51,10 @@ OPINION_RULES: dict[str, tuple[str, str, bool, str]] = {
 }
 
 
+# What a claim is, whoever tells it: (about, act, victim, law_id); law_id is None until M3c laws.
+ClaimKey = tuple[str, str, str | None, str | None]
+
+
 def _you(vid: str, listener: str, names: Mapping[str, str]) -> str:
     return "you" if vid == listener else names.get(vid, vid)
 
@@ -87,6 +91,10 @@ def _party(event: Event, key: str) -> str:
     name, _, index = key.partition("/")
     value = event.data[name]
     return str(value[int(index)] if index else value)
+
+
+def _opt(value: Any) -> str | None:
+    return None if value is None else str(value)
 
 
 @dataclass(frozen=True)
@@ -142,6 +150,9 @@ class Social:
         self.square_visits: dict[str, int] = {}  # villager -> last tick spent on the square
         # (reader, post_id) pairs already turned into hearsay (REQ-SOC-012)
         self.read_posts: set[tuple[str, str]] = set()
+        # (holder, claim key) pairs whose trust effect has been spent: a claim, however many
+        # memories carry it, moves a holder's trust once (REQ-SOC-013)
+        self.claims_weighed: set[tuple[str, ClaimKey]] = set()
         self._events: list[tuple[str, dict[str, Any]]] = []  # agent events for the controller
         # By text: memories and recall queries alike; rebuilt on resume, never saved.
         self.vectors: dict[str, Vector] = {}
@@ -287,6 +298,7 @@ class Social:
         for vid in [v for v in self.square_visits if v not in state.villagers]:
             del self.square_visits[vid]
         self.read_posts = {(v, p) for v, p in self.read_posts if v in state.villagers}
+        self.claims_weighed = {(v, c) for v, c in self.claims_weighed if v in state.villagers}
         self.memories.prune(state.villagers)
         self.opinions.prune(state.villagers)
         for vid in [v for v in self.goals if v not in state.villagers]:
@@ -375,12 +387,16 @@ class Social:
         """Move the listener's trust in the one accused by what they were told: the claim's
         weight times credence in the teller, `(trust + 1) / 2`. Nothing moves when the teller is
         fully distrusted, the claim weighs nothing, the listener is the accused, or the listener
-        was already in the chain (it is their own word coming back)."""
+        was already in the chain (it is their own word coming back). A claim the listener has
+        already weighed, from any memory, moves nothing more."""
         if item.source != HEARSAY or item.claim is None or not item.chain or not item.about:
             return
         act, victim = item.claim
         about, source = item.about[0], item.chain[0]
         if about == listener or source == listener or listener in item.chain:
+            return
+        key = (listener, (about, act, victim, None))
+        if key in self.claims_weighed:
             return
         known = self.opinions.get(listener, source)
         trust = known.trust if known else 0.0
@@ -388,6 +404,7 @@ class Social:
         delta = config.reputation.hearsay.get(act, 0.0) * credence
         if delta == 0:
             return
+        self.claims_weighed.add(key)
         day, _ = day_and_year(calendar, item.tick)
         what = _said(about, act, victim, listener, names)
         note = f"heard from {names.get(source, source)} that {what}, day {day}"
@@ -479,6 +496,10 @@ class Social:
         }
         if self.read_posts:
             out["read_posts"] = [list(pair) for pair in sorted(self.read_posts)]
+        if self.claims_weighed:
+            out["claims_weighed"] = sorted(
+                [holder, *claim] for holder, claim in self.claims_weighed
+            )
         return out
 
     def replace_with(self, other: Social) -> None:
@@ -486,7 +507,7 @@ class Social:
         self.memories, self.opinions, self.goals = other.memories, other.opinions, other.goals
         self.positions, self.partners, self.vectors = other.positions, other.partners, other.vectors
         self.board, self.square_visits = other.board, other.square_visits
-        self.read_posts = other.read_posts
+        self.read_posts, self.claims_weighed = other.read_posts, other.claims_weighed
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Social:
@@ -501,4 +522,8 @@ class Social:
         social.board = [Post.from_dict(p) for p in data.get("board", [])]
         social.square_visits = {str(v): int(t) for v, t in data.get("square_visits", {}).items()}
         social.read_posts = {(str(v), str(p)) for v, p in data.get("read_posts", [])}
+        social.claims_weighed = {
+            (str(h), (str(a), str(act), _opt(v), _opt(law)))
+            for h, a, act, v, law in data.get("claims_weighed", [])
+        }
         return social
