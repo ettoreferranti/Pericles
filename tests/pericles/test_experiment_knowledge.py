@@ -8,7 +8,9 @@ from pericles.core.buildings import Building, Ownership
 from pericles.core.construction import site_problem
 from pericles.core.context import Context
 from pericles.core.engine import Engine
+from pericles.core.events import EventSink
 from pericles.core.geometry import Coord
+from pericles.core.inspection import inspect_store
 from pericles.core.intents import (
     Construct,
     Converse,
@@ -359,3 +361,44 @@ def test_reopening_a_run_keeps_restricted_knowledge_and_the_starting_mint(tmp_pa
     assert again.experiment.restricted == {"mint_coins"}
     assert again.state.buildings["b0"].kind == "mint"
     again.close()
+
+
+STOCKED = [{"kind": "house", "ownership": "personal", "owner": "ada", "stock": {"berries": 5}}]
+
+
+@pytest.mark.req("REQ-EXP-010")
+def test_a_starting_building_can_be_stocked() -> None:
+    """AC1: a building's `stock` lands in its storage at tick 0."""
+    state = build_world(experiment(buildings=STOCKED))
+    assert state.buildings["b0"].storage.totals() == {"berries": 5}
+
+
+@pytest.mark.req("REQ-EXP-010")
+@pytest.mark.parametrize(
+    ("stock", "message"),
+    [
+        ({"nope": 1}, "buildings[0].stock: unknown item 'nope'"),
+        ({"berries": 0}, "buildings[0].stock"),
+        ({"berries": 999}, "buildings[0].stock: more than the building holds"),
+    ],
+)
+def test_a_bad_stock_is_rejected_by_path(stock: dict[str, int], message: str) -> None:
+    """AC1: unknown items, a zero quantity and an overfull store are config errors."""
+    entry = {**STOCKED[0], "stock": stock}
+    with pytest.raises(ExperimentError, match=message.replace("[", r"\[").replace("]", r"\]")):
+        experiment(buildings=[entry])
+
+
+@pytest.mark.req("REQ-EXP-010")
+def test_the_owner_baseline_includes_the_starting_stock() -> None:
+    """AC1: the first view is seeded after stocking: no false loss, real loss found."""
+    state = build_world(experiment(buildings=STOCKED))
+    house = state.buildings["b0"]
+    quiet = EventSink(0)
+    inspect_store(state, "ada", house, quiet)
+    assert [e for e in quiet.events if e.kind == "loss_discovered"] == []
+    house.storage.remove("berries", 3)
+    found = EventSink(1)
+    inspect_store(state, "ada", house, found)
+    losses = [e for e in found.events if e.kind == "loss_discovered"]
+    assert len(losses) == 1 and losses[0].data["items"] == {"berries": 3}

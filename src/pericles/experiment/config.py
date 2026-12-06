@@ -94,6 +94,7 @@ class BuildingSpec(_Spec):
     kind: Annotated[StrictStr, Field(pattern=ID)]
     ownership: Literal["communal", "personal"]
     owner: Annotated[StrictStr, Field(pattern=ID)] | None = None
+    stock: dict[StrictStr, Annotated[StrictInt, Field(gt=0)]] = Field(default_factory=dict)
 
 
 class RunSpec(_Spec):
@@ -295,6 +296,11 @@ def _buildings(
         spec: BuildingSpec = _pydantic(BuildingSpec, entry, where)
         if spec.kind not in registry.buildings:
             raise ExperimentError(f"{where}.kind: unknown building {spec.kind!r}")
+        for item in spec.stock:
+            if item not in registry.items:
+                raise ExperimentError(f"{where}.stock: unknown item {item!r}")
+        if sum(spec.stock.values()) > registry.buildings[spec.kind].storage:
+            raise ExperimentError(f"{where}.stock: more than the building holds")
         if spec.ownership == "personal":
             if spec.owner is None:
                 raise ExperimentError(f"{where}.owner: a personal building needs an owner")
@@ -463,7 +469,7 @@ def _place_buildings(experiment: Experiment, state: WorldState, centre: Coord) -
         owners = (spec.owner,) if spec.owner is not None else ()
         ident = f"b{state.next_building}"
         state.next_building += 1
-        state.buildings[ident] = Building(
+        building = Building(
             ident,
             spec.kind,
             origin,
@@ -471,4 +477,7 @@ def _place_buildings(experiment: Experiment, state: WorldState, centre: Coord) -
             work_done=float(definition.build_work),  # as construction leaves a finished building
             complete=True,
         )
-    inspection.seed_views(state)
+        for item, qty in spec.stock.items():
+            building.storage.add(experiment.registry, item, qty)
+        state.buildings[ident] = building
+    inspection.seed_views(state)  # after stocking, so the owners' first views include it
