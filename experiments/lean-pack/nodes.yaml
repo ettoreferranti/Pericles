@@ -1,0 +1,4 @@
+# Lean village (REQ-EXP-010): berries are scarcer and regrow slower than in the base pack
+# (base: density 0.03, stock 20, regrowth 4). This entry replaces the base node of the same id.
+nodes:
+  - {id: berry_bush, yields: berries, terrains: [grass, fertile_soil], density: 0.012, stock: 8, regrowth_per_day: 1}
