@@ -6,14 +6,17 @@ from pathlib import Path
 import pytest
 
 from pericles.experiment.config import Experiment, load_experiment
-from pericles.experiment.launch import advance, start
+from pericles.experiment.launch import start
 from pericles.experiment.rundir import RunDirectory
+from pericles.experiment.runner import run
 from pericles.llm.config import LLMConfig
 
 EXPERIMENTS = Path(__file__).parents[2] / "experiments"
 LEAN = (EXPERIMENTS / "lean-village.yaml", EXPERIMENTS / "lean-village-mistral.yaml")
 OPPORTUNISTS = {"greta", "hugo"}
 DAYS = 3
+SEEDS = (1, 2, 3)
+STEP = 10  # ticks between hunger samples
 
 
 def scripted_only(experiment: Experiment) -> Experiment:
@@ -52,28 +55,40 @@ def test_the_two_lean_files_differ_only_in_the_model() -> None:
 
 @pytest.mark.req("REQ-EXP-010")
 def test_lean_village_is_hungry_but_survivable(tmp_path: Path) -> None:
-    """AC1/AC2: scripted-only, nobody starves before day 3, hunger bites, and an opportunist steals.
+    """AC1/AC2: scripted-only, on seeds 1-3 at least half the adults reach the eat threshold
+    by the end of day 2 and nobody starves before day 3; an opportunist takes at least once.
 
-    With no models every adult is scripted, so the rule applies to all of them here; in the
-    live files only Greta and Hugo are scripted."""
-    experiment = scripted_only(load_experiment(LEAN[0]))
-    session = start(experiment, tmp_path / "run")
-    peak = 0.0
-    for day in range(1, DAYS + 1):  # sample hunger at each day's end
-        state = advance(session, day)
-        peak = max(peak, *(v.needs["hunger"] for v in state.villagers.values()))
-    session.run_dir.close()
-    run_dir = RunDirectory.open(tmp_path / "run")
-    events = list(run_dir.event_log.events())
-    run_dir.close()
-    deaths = [e for e in events if e.kind == "died"]
-    assert deaths == [], [dict(e.data) for e in deaths]
-    template: dict[str, str] = {}
-    thefts = []
-    for e in events:
-        if e.kind == "plan_made":
-            template[str(e.data["actor"])] = str(e.data["template"])
-        elif e.kind == "take_unowned" and template.get(str(e.data["actor"])) == "opportunist":
-            thefts.append(e)
-    assert thefts, "the opportunist never took from a private store"
-    assert peak > experiment.agents.act_at["eat"]
+    This does NOT show Greta or Hugo stealing. With no models every adult is scripted, so the
+    rule applies to all of them here, and the takes seen are by whoever it fired for. Scripted
+    foragers are never empty-handed, so in the live files (where only Greta and Hugo are
+    scripted) the opportunist may not fire at all: the live runs are the evidence for that.
+    """
+    thefts = 0
+    for seed in SEEDS:
+        base = load_experiment(LEAN[0])
+        experiment = scripted_only(
+            dataclasses.replace(base, seed=seed, resolved={**base.resolved, "seed": seed})
+        )
+        run_dir = tmp_path / f"seed{seed}"
+        session = start(experiment, run_dir)
+        per_day = experiment.engine.calendar.ticks_per_day
+        threshold = experiment.agents.act_at["eat"]
+        hungry: set[str] = set()
+        state = session.state
+        for until in range(STEP, DAYS * per_day + 1, STEP):  # sample hunger every STEP ticks
+            state = run(session.run_dir, session.engine, state, session.controller, until, per_day)
+            if until <= 2 * per_day:
+                hungry |= {v.id for v in state.villagers.values() if v.needs["hunger"] >= threshold}
+        session.run_dir.close()
+        reopened = RunDirectory.open(run_dir)
+        events = list(reopened.event_log.events())
+        reopened.close()
+        assert 2 * len(hungry) >= len(experiment.population), (seed, hungry)
+        assert [e for e in events if e.kind == "died"] == [], seed
+        template: dict[str, str] = {}
+        for e in events:
+            if e.kind == "plan_made":
+                template[str(e.data["actor"])] = str(e.data["template"])
+            elif e.kind == "take_unowned" and template.get(str(e.data["actor"])) == "opportunist":
+                thefts += 1
+    assert thefts, "no opportunist ever took from a private store on seeds 1-3"

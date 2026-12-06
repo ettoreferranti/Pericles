@@ -34,14 +34,14 @@ buildings:
   # No starting storehouse: a communal store holding food would stop the opportunist (it only
   # acts when no store it may use holds food), and villagers can still build one.
   - {kind: board, ownership: communal}
-  - {kind: house, ownership: personal, owner: ada}
-  - {kind: house, ownership: personal, owner: bram}
-  - {kind: house, ownership: personal, owner: cora}
-  - {kind: house, ownership: personal, owner: dov}
-  - {kind: house, ownership: personal, owner: elin}
-  - {kind: house, ownership: personal, owner: fenn}
-  - {kind: house, ownership: personal, owner: greta}
-  - {kind: house, ownership: personal, owner: hugo}
+  - {kind: house, ownership: personal, owner: ada, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: bram, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: cora, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: dov, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: elin, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: fenn, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: greta, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: hugo, stock: {berries: 4}}
 agents:
   drawn_traits: 2
   house_ownership: personal
