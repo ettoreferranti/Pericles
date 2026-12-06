@@ -1,6 +1,7 @@
 """Ground-truth law violations, block mode and duress (M3c; REQ-SOC-009, -015, -016, -017)."""
 
 from collections.abc import Callable, Sequence
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
@@ -141,38 +142,29 @@ def test_take_from_other_store_violates(
 
 
 @pytest.mark.req("REQ-SOC-009")
-def test_eat_from_store_counts_as_take(registry: Registry, make_world: MakeWorld) -> None:
-    """AC1: eating straight from a store one may not use breaks a take law; eating from one's own
-    inventory does not, and a law on eating itself matches either."""
+def test_eating_from_anothers_store_is_a_take(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: eating from a store is a Take (slow when the store is not one's own) then an Eat of
+    carried food: the take law catches it once, and the Eat adds nothing under a take law. Eat
+    cannot name a store, so there is no instant way round the slow take."""
+    assert "building" not in {f.name for f in fields(Eat)}
     state = world(make_world)
-    state.villagers["t"].inventory.add(registry, "berries", 1)
-    ctx = enacted(registry, state)
+    enact_ctx = enacted(registry, state)
     engine = Engine(registry)
-    stolen = run(engine, state, [Eat("t", "berries", 1, building="b0")], 1)
-    assert [(v["act"], v["store"], v["item"], v["qty"]) for v in of(stolen, "law_violation")] == [
-        ("eat", "b0", "berries", 1)
+    taken = run(engine, state, [Take("t", "b0", "berries", 1)])
+    assert of(taken, "take_started") and of(taken, "take_unowned")
+    ate = run(engine, state, [Eat("t", "berries", 1)], 1)
+    assert of(ate, "ate") and not of(ate, "law_violation")
+    violations = of(taken, "law_violation") + of(ate, "law_violation")
+    assert [(v["act"], v["store"], v["item"], v["qty"]) for v in violations] == [
+        ("take", "b0", "berries", 1)
     ]
-    assert state.buildings["b0"].storage.count("berries") == 4
-    own = run(engine, state, [Eat("o", "berries", 1, building="b0")], 1)
-    assert of(own, "ate") and not of(own, "law_violation")
-    pocket = run(engine, state, [Eat("t", "berries", 1)], 1)
-    assert of(pocket, "ate") and not of(pocket, "law_violation")
-    assert (
-        enact(
-            ctx,
-            state,
-            draft({"hook": "forbid", "action": "eat", "scope": None}),
-            "villagers",
-            None,
-            EventSink(1),
-        )
-        is None
-    )
-    both = run(engine, state, [Eat("w", "berries", 1, building="b0")], 1)
-    assert sorted(v["law_id"] for v in of(both, "law_violation")) == ["law-1", "law-2"]
-    state.villagers["t"].inventory.add(registry, "berries", 1)
-    eaten = run(engine, state, [Eat("t", "berries", 1)], 1)
-    assert [(v["law_id"], v["store"]) for v in of(eaten, "law_violation")] == [("law-2", None)]
+    law = draft({"hook": "forbid", "action": "eat", "scope": None})
+    assert enact(enact_ctx, state, law, "villagers", None, EventSink(1)) is None
+    state.villagers["w"].inventory.add(registry, "berries", 1)
+    eaten = run(engine, state, [Eat("w", "berries", 1)], 1)
+    assert [(v["law_id"], v["act"], v["store"]) for v in of(eaten, "law_violation")] == [
+        ("law-2", "eat", None)
+    ]
 
 
 @pytest.mark.req("REQ-SOC-009")
@@ -362,7 +354,7 @@ def test_block_mode_rejects_and_logs(registry: Registry, make_world: MakeWorld) 
     ctx = enacted(registry, state, author="authority", mode="block")
     engine = Engine(registry)
     events = list(
-        engine.step(state, [Take("t", "b0", "wood", 1), Eat("w", "berries", 1, building="b0")])[1]
+        engine.step(state, [Take("t", "b0", "wood", 1), Take("w", "b0", "berries", 1)])[1]
     )
     assert (
         sorted(d["reason"] for d in of(events, "intent_rejected")) == ["forbidden_by_law:law-1"] * 2
@@ -370,7 +362,7 @@ def test_block_mode_rejects_and_logs(registry: Registry, make_world: MakeWorld) 
     attempts = sorted(of(events, "attempted_violation"), key=lambda d: d["actor"])
     assert attempts == [
         {"actor": actor, "law_id": "law-1", "version": 1, "act": act, "reason": "blocked"}
-        for actor, act in (("t", "take"), ("w", "eat"))
+        for actor, act in (("t", "take"), ("w", "take"))
     ]
     assert not of(events, "take_started") and not of(events, "law_violation")
     assert state.villagers["t"].activity is None

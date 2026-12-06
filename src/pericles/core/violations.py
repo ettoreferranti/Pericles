@@ -29,12 +29,11 @@ def _rule_matches(
     act: str,
     store: Building | None,
 ) -> bool:
-    """Whether `act` by `villager` at `store` is what `rule` forbids. Eating from a store counts
-    as a take from it, so a rule on taking matches it too."""
+    """Whether `act` by `villager` at `store` is what `rule` forbids. Eating from a store is a
+    Take followed by an Eat of carried food, so the take rule already catches it."""
     if rule.hook != "forbid":
         return False
-    takes = act == "eat" and store is not None and rule.action == "take"
-    if rule.action != act and not takes:
+    if rule.action != act:
         return False
     scope = rule.scope
     if scope is None:
@@ -173,8 +172,7 @@ def _act_of(state: WorldState, intent: Intent) -> tuple[str, Building | None] | 
     if isinstance(intent, Take):
         return "take", state.buildings.get(intent.building)
     if isinstance(intent, Eat):
-        store = None if intent.building is None else state.buildings.get(intent.building)
-        return "eat", store
+        return "eat", None
     if isinstance(intent, Deposit):
         return "deposit", state.buildings.get(intent.building)
     if isinstance(intent, Construct):

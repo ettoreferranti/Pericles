@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
-from pericles.core import inspection, violations
-from pericles.core.buildings import building_tiles, near, near_footprint, storage_capacity
+from pericles.core import violations
+from pericles.core.buildings import near_footprint
 from pericles.core.content.schema import NeedDef
 from pericles.core.context import Context, reject
 from pericles.core.events import EventSink
@@ -204,20 +204,9 @@ def eat(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> Non
         return reject(sink, intent, "not_food")
     if intent.qty <= 0:
         return reject(sink, intent, "bad_quantity")
-    store = None
-    source = villager.inventory
-    if intent.building is not None:
-        store = state.buildings.get(intent.building)
-        if store is None:
-            return reject(sink, intent, "unknown_building")
-        if storage_capacity(registry, store) == 0:
-            return reject(sink, intent, "no_storage")
-        if not near(villager.pos, building_tiles(store, registry)):
-            return reject(sink, intent, "not_at_location")
-        source = store.storage
-    if source.count(item.id) < intent.qty:
+    if villager.inventory.count(item.id) < intent.qty:
         return reject(sink, intent, "missing_items")
-    source.remove(item.id, intent.qty)
+    villager.inventory.remove(item.id, intent.qty)
     relief = item.nutrition * intent.qty
     for need_id in sorted(registry.needs):
         if registry.needs[need_id].relief == "eat":
@@ -230,9 +219,7 @@ def eat(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> Non
         nutrition=relief,
         destroyed={item.id: intent.qty},
     )
-    violations.check_act(ctx, state, villager.id, "eat", store, item.id, intent.qty, sink)
-    if store is not None:
-        inspection.moved(state, villager.id, store, item.id, -intent.qty, sink)
+    violations.check_act(ctx, state, villager.id, "eat", None, item.id, intent.qty, sink)
     return None
 
 

@@ -101,11 +101,8 @@ class Research(Intent):
 
 @dataclass(frozen=True)
 class Eat(Intent):
-    """Eat from the inventory, or straight from the store `building` when one is named."""
-
     item: str
     qty: int = 1
-    building: str | None = None
     kind: ClassVar[str] = "eat"
 
 
