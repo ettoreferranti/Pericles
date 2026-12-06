@@ -28,26 +28,33 @@ CHANGE_KEYS = ("text", "mode", "penalty", "rule")
 @dataclass(frozen=True)
 class Scope:
     """Where a rule applies: one building kind, one building tag, or places the actor may not
-    use. At most one field is set."""
+    use (`not_may_use` true). Exactly one field must be set; `law_problem` enforces it, and
+    to_dict/from_dict keep whatever was given so a malformed scope is never silently changed."""
 
     building_type: str | None = None
     building_tag: str | None = None
-    not_may_use: bool = False
+    not_may_use: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {}
         if self.building_type is not None:
-            return {"building_type": self.building_type}
+            data["building_type"] = self.building_type
         if self.building_tag is not None:
-            return {"building_tag": self.building_tag}
-        return {"not_may_use": True}
+            data["building_tag"] = self.building_tag
+        if self.not_may_use is not None:
+            data["not_may_use"] = self.not_may_use
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Scope:
-        if "building_type" in data:
-            return cls(building_type=str(data["building_type"]))
-        if "building_tag" in data:
-            return cls(building_tag=str(data["building_tag"]))
-        return cls(not_may_use=bool(data.get("not_may_use", False)))
+        building_type = data.get("building_type")
+        building_tag = data.get("building_tag")
+        flag = data.get("not_may_use")
+        return cls(
+            None if building_type is None else str(building_type),
+            None if building_tag is None else str(building_tag),
+            None if flag is None else bool(flag),
+        )
 
 
 @dataclass(frozen=True)
@@ -184,6 +191,13 @@ def _rule_problem(ctx: Context, rule: Rule) -> str | None:
     scope = rule.scope
     if scope is None:
         return None
+    named = [
+        v for v in (scope.building_type, scope.building_tag, scope.not_may_use) if v is not None
+    ]
+    if len(named) != 1:
+        return "scope must name exactly one of building_type, building_tag, not_may_use"
+    if scope.not_may_use is False:
+        return "scope not_may_use can only be true"
     if scope.building_type is not None and scope.building_type not in ctx.registry.buildings:
         return f"unknown building type {scope.building_type!r}"
     if scope.building_tag is not None and not any(
@@ -257,6 +271,8 @@ def amend(
     current = state.laws.get(law_id)
     if current is None:
         return "unknown law"
+    if not change:
+        return "empty change"
     unknown = sorted(set(change) - set(CHANGE_KEYS))
     if unknown:
         return f"unknown change {unknown[0]!r}"

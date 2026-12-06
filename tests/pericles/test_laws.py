@@ -279,3 +279,39 @@ def test_law_settings_validated() -> None:
         EngineConfig(law_text_max_chars=0)
     with pytest.raises(ValueError, match="law_awareness"):
         EngineConfig(law_awareness="telepathy")
+
+
+@pytest.mark.req("REQ-SOC-007")
+def test_scope_has_exactly_one_field(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: a rule scope names exactly one of building_type, building_tag or not_may_use (true);
+    anything else is rejected, and a scope round-trips through to_dict and from_dict."""
+    ctx = ctx_for(registry)
+    rule = {"hook": "forbid", "action": "take"}
+    bad: dict[str, dict[str, Any]] = {
+        "empty": {},
+        "two fields": {"building_type": "storehouse", "building_tag": "store"},
+        "false flag": {"not_may_use": False},
+        "flag and type": {"not_may_use": True, "building_type": "storehouse"},
+    }
+    for label, scope in bad.items():
+        problem = law_problem(ctx, draft(text="ok", rule={**rule, "scope": scope}))
+        assert problem is not None and "scope" in problem, (label, problem)
+    for scope in (
+        {"building_type": "storehouse"},
+        {"building_tag": "store"},
+        {"not_may_use": True},
+    ):
+        assert Scope.from_dict(scope).to_dict() == scope
+        assert law_problem(ctx, draft(text="ok", rule={**rule, "scope": scope})) is None
+    for scope in bad.values():
+        assert Scope.from_dict(scope).to_dict() == scope
+
+
+@pytest.mark.req("REQ-SOC-007")
+def test_empty_amend_rejected(registry: Registry, make_world: MakeWorld) -> None:
+    """AC3: an amendment that changes nothing is rejected and makes no new version."""
+    state, ctx = world(make_world), ctx_for(registry)
+    assert enact(ctx, state, draft(), "villagers", None, EventSink(0)) is None
+    sink = EventSink(1)
+    assert amend(ctx, state, "law-1", {}, "villagers", None, sink) == "empty change"
+    assert state.laws["law-1"].version == 1 and not state.law_history and not sink.events
