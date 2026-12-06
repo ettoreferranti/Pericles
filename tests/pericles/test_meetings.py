@@ -13,7 +13,7 @@ from pericles.core.context import Context
 from pericles.core.engine import Engine
 from pericles.core.events import Event, EventSink
 from pericles.core.geometry import Coord
-from pericles.core.intents import CallMeeting, HoldMeeting
+from pericles.core.intents import CallMeeting, HoldMeeting, Wait
 from pericles.core.inventory import Inventory
 from pericles.core.laws import Law, enact
 from pericles.core.life import SLEEP
@@ -533,3 +533,42 @@ def test_meeting_settings_validated() -> None:
     ):
         with pytest.raises(ValueError, match=next(iter(bad))):
             EngineConfig(**bad)
+
+
+@pytest.mark.req("REQ-SOC-005")
+def test_sleeping_holder_not_counted(registry: Registry, make_world: MakeWorld) -> None:
+    """AC4: sending the HoldMeeting does not wake or count its sleeping sender: with the caller
+    asleep and a quorum of 4, the meeting fails for no quorum and nobody's work is interrupted."""
+    config = EngineConfig(**CFG, meeting_quorum=4)
+    state, engine = world(make_world), engine_for(registry, config)
+    call(engine, state)
+    state.villagers["a"].activity = Activity(SLEEP, SLEEP, None, 0.0, 0.0, 0.0)
+    events = hold(engine, state, votes=everyone(YES))
+    assert of(events, "meeting_failed") == [{"meeting": "meeting-1", "reason": "no_quorum"}]
+    assert not of(events, "work_interrupted")
+
+
+@pytest.mark.req("REQ-SOC-005")
+def test_holder_keeps_own_intent(registry: Registry, make_world: MakeWorld) -> None:
+    """AC2: holding a meeting is not the sender's turn: their own intent that tick still runs
+    and is not rejected as a duplicate."""
+    state, engine = world(make_world), engine_for(registry)
+    call(engine, state)
+    state.tick = state.meetings.pending["meeting-1"].at_tick
+    hold_intent = HoldMeeting("a", "meeting-1", (), everyone(YES))
+    events = engine.step(state, [hold_intent, Wait("a")])[1]
+    assert "duplicate_intent" not in reasons(events)
+    assert of(events, "meeting_result")[0]["passed"] is True
+
+
+@pytest.mark.req("REQ-SOC-006")
+def test_learned_law_is_the_enacted_one(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: attendees learn the id and version the enactment actually produced."""
+    state, engine = world(make_world), engine_for(registry)
+    state.next_law = 6
+    call(engine, state)
+    events = hold(engine, state, votes=everyone(YES))
+    (enacted,) = of(events, "law_enacted")
+    assert {(d["law_id"], d["version"]) for d in of(events, "law_learned")} == {
+        (enacted["law"]["id"], 1)
+    }

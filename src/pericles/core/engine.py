@@ -101,7 +101,6 @@ class Engine:
             Intervene: partial(work.intervene, self.context),
             Post: partial(board.post, self.context),
             CallMeeting: partial(meetings.call, self.context),
-            HoldMeeting: partial(meetings.hold, self.context),
         }
         self._cache: tuple[TileMap, tuple[tuple[str, str, Coord], ...], TerrainCostField] | None = (
             None  # pragma: no mutate - cache sentinel; any non-matching value just forces a rebuild
@@ -134,9 +133,14 @@ class Engine:
         # rest shuffled (ADR-0020 amendment 2026-11-28).
         ordered = _in_order(intents)
         agreed = [i for i in ordered if isinstance(i, Converse)]
-        rest = [i for i in ordered if not isinstance(i, Converse)]
+        rest = [i for i in ordered if not isinstance(i, (Converse, HoldMeeting))]
         state.rng.shuffle(rest)
         acted: set[str] = set()
+        # Holding a meeting is not its sender's turn (REQ-SOC-005): it runs first, judged on the
+        # state at the start of the tick, and neither interrupts the sender nor uses up their
+        # intent.
+        for holding in (i for i in ordered if isinstance(i, HoldMeeting)):
+            meetings.hold(self.context, state, holding, sink)
         for intent in agreed + rest:
             reason = None
             block = None

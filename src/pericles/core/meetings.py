@@ -418,6 +418,9 @@ def _attendees(ctx: Context, state: WorldState, meeting: Meeting) -> list[str]:
 
 def hold(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> None:
     assert isinstance(intent, HoldMeeting)
+    sender = state.villagers.get(intent.actor)
+    if sender is None or not sender.adult:
+        return reject(sink, intent, "unknown_actor" if sender is None else "too_young")
     meeting = state.meetings.pending.get(intent.meeting)
     if meeting is None:
         return reject(sink, intent, "unknown_meeting")
@@ -492,14 +495,18 @@ def _carry_out(
     if op == "enact":
         law = _draft(payload["law"])
         assert isinstance(law, Law)
-        enact(ctx, state, law, "villagers", meeting.id, sink)
-        law_id = f"law-{state.next_law}"
+        mark = len(sink.events)
+        problem = enact(ctx, state, law, "villagers", meeting.id, sink)
+        made = next((e for e in sink.events[mark:] if e.kind == "law_enacted"), None)
+        law_id = None if made is None else str(made.data["law"]["id"])
     else:
         law_id = payload["law_id"]
-        amend(ctx, state, law_id, payload["change"], "villagers", meeting.id, sink)
-    enacted = state.laws[law_id]
+        problem = amend(ctx, state, law_id, payload["change"], "villagers", meeting.id, sink)
+    if problem is not None or law_id is None:
+        return
+    current = state.laws[law_id]
     for vid in attendees:
-        learn(state, vid, enacted.id, enacted.version, MEETING, sink)
+        learn(state, vid, current.id, current.version, MEETING, sink)
 
 
 def settle(ctx: Context, state: WorldState, sink: EventSink) -> None:
