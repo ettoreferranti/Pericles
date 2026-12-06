@@ -1089,12 +1089,25 @@ def _loss_window(ctx: _Ctx, data: Mapping[str, Any]) -> str:
     return f" (between {first} and {last})"
 
 
+def _take_detail(ctx: _Ctx, event: Event) -> str:
+    qty, item = _int(event.data, "qty") or 0, _text(event.data, "item") or "goods"
+    return f"{ctx.calendar.clock(event.tick)}: {qty} {item}"
+
+
+def _loss_detail(ctx: _Ctx, event: Event) -> str:
+    items = _items(event.data.get("items"))
+    return f"{ctx.calendar.clock(event.tick)}: {items}{_loss_window(ctx, event.data)}"
+
+
 def _crime_lines(
     ctx: _Ctx, ordered: Sequence[Event], plans: _Plans, places: _Places
 ) -> list[tuple[int, StoryLine]]:
     """Completed takes, takes stopped by someone, other stopped work and discovered losses."""
     out: list[tuple[int, StoryLine]] = []
     open_takes: dict[str, Event] = {}  # thief -> the take they have started
+    # Repeats fold per villager, day and place, as guarding does: one line, every event a detail.
+    takes: dict[tuple[int, str, str, str, str], list[tuple[int, Event]]] = {}
+    found: dict[tuple[int, str, str], list[tuple[int, Event]]] = {}
     n = ctx.name
 
     def add(pos: int, event: Event, who: tuple[str, ...], text: str, *details: str) -> None:
@@ -1108,10 +1121,10 @@ def _crime_lines(
         elif kind == "take_unowned":
             thief, store = _text(data, "actor"), _text(data, "store")
             open_takes.pop(thief, None)
-            what = f"{_int(data, 'qty') or 0} {_text(data, 'item') or 'goods'}"
-            text = f"{n(thief)} took {what} from {places.name(ctx, store, pos)}"
-            text += f"{_scripted(plans, thief, pos)}."
-            add(pos, event, _who(thief, *_owners(data)), text)
+            item = _text(data, "item") or "goods"
+            mark = _scripted(plans, thief, pos)
+            key = (ctx.calendar.day(event.tick), thief, store, item, mark)
+            takes.setdefault(key, []).append((pos, event))
         elif kind == "intervened":
             actor, target = _text(data, "actor"), _text(data, "target")
             store = _text(data, "store")
@@ -1132,32 +1145,74 @@ def _crime_lines(
                 add(pos, event, _who(actor, target), text)
         elif kind == "loss_discovered":
             owner, store = _text(data, "owner"), _text(data, "store")
-            text = f"{n(owner)} found {_items(data.get('items'))} missing from "
-            text += f"{places.own(store, pos)}{_loss_window(ctx, data)}."
-            add(pos, event, _who(owner), text)
+            found.setdefault((ctx.calendar.day(event.tick), owner, store), []).append((pos, event))
+    for (_, thief, store, item, mark), group in takes.items():
+        pos, first = group[0]
+        total = sum(_int(e.data, "qty") or 0 for _, e in group)
+        text = f"{n(thief)} took {total} {item} from {places.name(ctx, store, pos)}{mark}"
+        text += "." if len(group) == 1 else f" ({len(group)} takes)."
+        details = () if len(group) == 1 else tuple(_take_detail(ctx, e) for _, e in group)
+        add(pos, first, _who(thief, *_owners(first.data)), text, *details)
+    for (_, owner, store), losses in found.items():
+        pos, first = losses[0]
+        merged: dict[str, int] = {}
+        for _, e in losses:
+            for item, qty in _bundle(e.data.get("items")).items():
+                merged[item] = merged.get(item, 0) + qty
+        window = dict(first.data)
+        if len(losses) > 1:
+            window["since_tick"] = min(_int(e.data, "since_tick") or e.tick for _, e in losses)
+            window["until_tick"] = max(_int(e.data, "until_tick") or e.tick for _, e in losses)
+        text = f"{n(owner)} found {_items(merged)} missing from "
+        text += f"{places.own(store, pos)}{_loss_window(ctx, window)}"
+        text += "." if len(losses) == 1 else f" (found {_times(len(losses))})."
+        details = () if len(losses) == 1 else tuple(_loss_detail(ctx, e) for _, e in losses)
+        add(pos, first, _who(owner), text, *details)
     return out
 
 
 def _board_lines(ctx: _Ctx, ordered: Sequence[Event]) -> list[tuple[int, StoryLine]]:
-    """Board posts; an accusation post is one sentence naming who is accused of what."""
-    out: list[tuple[int, StoryLine]] = []
+    """Board posts; an accusation post is one sentence naming who is accused of what. Repeats
+    fold per poster and day (plain posts) or per accuser, accused and charge and day
+    (accusations), every post staying a detail."""
+    groups: dict[tuple[Any, ...], list[tuple[int, Event]]] = {}
     for pos, event in enumerate(ordered):
         if event.kind != BOARD_KIND:
             continue
         data = event.data
         actor, about = _text(data, "actor"), _text(data, "about")
-        post = _text(data, "text")
+        day = ctx.calendar.day(event.tick)
         if data.get("accusation") is True and about:
             charge = _accused_of(ctx, _text(data, "act"), data)
-            text = f"{ctx.name(actor)} accused {ctx.name(about)} on the board{charge}."
-            who = _who(actor, about, _text(data, "victim"))
+            key: tuple[Any, ...] = (day, actor, about, charge, _text(data, "victim"))
         else:
-            text = f"{ctx.name(actor)} posted on the board: {_quote(post)}"
+            key = (day, actor)
+        groups.setdefault(key, []).append((pos, event))
+    out: list[tuple[int, StoryLine]] = []
+    for key, group in groups.items():
+        pos, first = group[0]
+        actor = _text(first.data, "actor")
+        count = len(group)
+        if len(key) == 2:
+            text = (
+                f"{ctx.name(actor)} posted on the board: {_quote(_text(first.data, 'text'))}"
+                if count == 1
+                else f"{ctx.name(actor)} posted on the board {_times(count)}."
+            )
             who = _who(actor)
-        details = [f"{ctx.name(actor)} posted: {post}"] if post else []
-        details.extend(_report_details(ctx, event))
+        else:
+            _, _, about, charge, victim = key
+            text = f"{ctx.name(actor)} accused {ctx.name(about)} on the board{charge}"
+            text += "." if count == 1 else f" ({_times(count)})."
+            who = _who(actor, about, victim)
+        details: list[str] = []
+        for _, event in group:
+            post = _text(event.data, "text")
+            if post:
+                details.append(f"{ctx.name(actor)} posted: {post}")
+            details.extend(_report_details(ctx, event))
         line = StoryLine(
-            ctx.calendar.day(event.tick), event.tick, "board", who, text, tuple(details)
+            ctx.calendar.day(first.tick), first.tick, "board", who, text, tuple(details)
         )
         out.append((pos, line))
     return out

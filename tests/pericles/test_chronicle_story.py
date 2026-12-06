@@ -1348,3 +1348,116 @@ def test_theft_gossip_carries_the_crime_tag() -> None:
     assert inside.tags == ("talk", "crime")
     assert alone.tags == ("talk", "crime")
     assert other.tags == ("talk",)
+
+
+# -- M3b fix round 1: repeats fold per villager, day and place ------------------------------------
+
+
+def post(log: Log, tick: int, actor: str, text: str, **claim: Any) -> None:
+    log.add(
+        tick,
+        "board_posted",
+        actor=actor,
+        post_id=f"post-{tick}",
+        text=text,
+        accusation=bool(claim),
+        about=claim.get("about"),
+        act=claim.get("act"),
+        victim=claim.get("victim"),
+    )
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_plain_board_posts_fold_per_poster_and_day() -> None:
+    """AC2: three posts by one villager in a day are one line with a count; each post stays a
+    detail; another poster and the next day are separate lines."""
+    log = Log()
+    for tick, text in ((10, "Hello"), (20, "Hello again"), (30, "Anyone?")):
+        post(log, tick, "elin", text)
+    post(log, 40, "dov", "Wood for sale")
+    post(log, 150, "elin", "Good morning")
+    days = log.days()
+    assert [x.text for x in days[0].lines] == [
+        "Elin posted on the board 3 times.",
+        "Dov posted on the board: 'Wood for sale'",
+    ]
+    assert days[0].lines[0].details == (
+        "Elin posted: Hello",
+        "Elin posted: Hello again",
+        "Elin posted: Anyone?",
+    )
+    assert days[0].lines[0].who == ("elin",)
+    assert [x.text for x in days[1].lines] == ["Elin posted on the board: 'Good morning'"]
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_repeated_board_accusations_fold_and_keep_their_verdicts_in_details() -> None:
+    """AC2: the same accuser, accused and charge in a day fold into one line; a different
+    accused stays apart; the verdict appears only in an `analyst:` detail."""
+    log = Log()
+    theft(log, 5)
+    claim = {"about": "hugo", "act": "took_from", "victim": "cora"}
+    post(log, 40, "elin", "Hugo took it", **claim)
+    post(log, 50, "elin", "Hugo took it, really", **claim)
+    post(log, 60, "elin", "Dov too", about="dov", act="took_from", victim="cora")
+    lines = of_kind(log.days(), "board")
+    assert [x.text for x in lines] == [
+        "Elin accused Hugo on the board of taking from Cora's house (2 times).",
+        "Elin accused Dov on the board of taking from Cora's house.",
+    ]
+    assert lines[0].who == ("elin", "hugo", "cora")
+    assert [d for d in lines[0].details if d.startswith("analyst:")] == [
+        "analyst: true",
+        "analyst: true",
+    ]
+    assert not any("true" in x.text or "false" in x.text for x in lines)
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_repeated_takes_from_one_house_fold_with_the_total() -> None:
+    """AC2: takes by one thief from one store in a day are one line with the total quantity and
+    each take a detail; another store or thief is its own line."""
+    log = Log()
+    theft(log, 50, qty=3)
+    theft(log, 70, qty=5)
+    theft(log, 90, qty=2, store="h-other")
+    theft(log, 100, qty=4, thief="dov")
+    texts = [x.text for x in of_kind(log.days(), "crime")]
+    assert texts == [
+        "Hugo took 8 berries from Cora's house (2 takes).",
+        "Hugo took 2 berries from Cora's house.",
+        "Dov took 4 berries from Cora's house.",
+    ]
+    first = of_kind(log.days(), "crime")[0]
+    assert first.details == ("08:20: 3 berries", "11:40: 5 berries")
+    assert first.who == ("hugo", "cora")
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_repeated_loss_discoveries_fold_per_owner_and_store() -> None:
+    """AC2: an owner's several discoveries in one store in a day are one line: items summed,
+    the window from the first start to the last end, each discovery a detail."""
+    log = Log()
+    log.add(
+        60,
+        "loss_discovered",
+        owner="cora",
+        store="h-cora",
+        items={"berries": 4},
+        since_tick=10,
+        until_tick=60,
+    )
+    log.add(
+        100,
+        "loss_discovered",
+        owner="cora",
+        store="h-cora",
+        items={"berries": 2},
+        since_tick=60,
+        until_tick=100,
+    )
+    (line,) = of_kind(log.days(), "crime")
+    assert line.text == (
+        "Cora found 6 berries missing from their house (between 01:40 and 16:40) (found 2 times)."
+    )
+    assert len(line.details) == 2

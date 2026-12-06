@@ -46,9 +46,9 @@ Core stays deterministic and imports nothing from agents, llm, experiment, serve
 | Trust change, witnessed / hearsay (LLM group) | +0.90 / -0.46 | +2.30 / -8.37 |
 | Guard / patrol hours | 0 / 1.98 | 40.4 / 7.8 |
 | Interventions | 0 | 4 |
-| Max story lines in a day (target at most 40) | 43 (day 3) | 92 (day 1) |
+| Story lines per day, days 1 to 3 (target at most 40), after folding repeated board and crime lines | 26 / 20 / 31 (max 31) | 72 / 35 / 47 (max 72) |
 
-Both runs exceed the target of 40 story lines per day (Task 11): llama on day 3 (17 of its 43 lines are board posts), mistral on every day (92, 55, 59; mostly board posts and crime lines). This is recorded as a finding, not fixed here. A cap or a fold for repeated board posts and crime lines is a chronicle follow-up.
+Before folding, llama had 26 / 21 / 43 story lines per day and mistral 92 / 55 / 59 (mostly board posts, accusations and crime lines). Fixing the chronicle now folds repeated lines the way guarding already did: board posts per poster and day, repeated accusations per accuser, accused and charge, takes per thief and store, and loss discoveries per owner and store, each folded line keeping every underlying event as a detail. Llama is now within 40 on every day. Mistral is not on days 1 and 3 (72 and 47): even with every board and crime line removed, its day 1 still holds 38 other distinct lines (12 talks, 7 gifts, 7 troubles, 6 family, 5 building), so the target cannot be met without hiding distinct events. That is recorded as a finding and left to the user.
 
 **Did an LLM villager steal without the opportunist? Yes, in both runs.** All 17 thefts came from villagers with a model and a `plan.v5` plan; none came from the opportunist (Greta and Hugo did not steal). Prompts do not nudge anyone to steal. Examples: llama, "Dov took 4 berries from Bram's house." (tick 22) and "Elin took 14 berries from Greta's house."; mistral, "Dov took 1 berries from Ada's house." (tick 13) and "Bram took 10 berries from Dov's house."
 
