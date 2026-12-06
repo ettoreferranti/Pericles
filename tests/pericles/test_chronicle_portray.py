@@ -147,3 +147,44 @@ def test_life_stage_from_the_latest_snapshot(tmp_path: Path) -> None:
     assert page_of(pages, "ada").stage == "adult"
     assert page_of(pages, "bram").stage == "child"
     assert page_of(pages, "cora").stage is None  # not recorded: no stage is guessed
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_villager_page_counts_thefts_losses_accusations(tmp_path: Path) -> None:
+    """REQ-EXP-009 AC4: a page counts times stolen from, losses discovered, and accusations made
+    and received with their verdicts (analysis, from the log)."""
+    take = {"actor": "hugo", "store": "h-cora", "item": "berries", "qty": 3, "owners": ["cora"]}
+    claim = {"listener": "dov", "about": "hugo", "victim": "cora", "via": "dialogue"}
+    events: list[Any] = [
+        (10, "take_unowned", take),
+        (11, "take_unowned", take),
+        (12, "loss_discovered", {"owner": "cora", "store": "h-cora", "items": {"berries": 6},
+                                 "since_tick": 1, "until_tick": 12}),
+        (20, "accused", {"actor": "elin", "act": "took_from", **claim}),  # true
+        (21, "accused", {"actor": "elin", "act": "broke_promise", **claim}),  # false
+        (22, "accused", {"actor": "fenn", "act": "other", **claim}),  # unverifiable
+    ]  # fmt: skip
+    snap = villager_snapshot(0, [person(v) for v in ("cora", "elin", "fenn", "hugo")])
+    pages = portray(record(tmp_path, events, {0: snap}), [])
+    cora, elin, fenn, hugo = (page_of(pages, v) for v in ("cora", "elin", "fenn", "hugo"))
+    assert (cora.stolen_from, cora.losses_discovered) == (2, 1)
+    assert (hugo.stolen_from, hugo.losses_discovered) == (0, 0)
+    assert (elin.accusations_made.true, elin.accusations_made.false) == (1, 1)
+    assert elin.accusations_made.unverifiable == 0
+    assert fenn.accusations_made.unverifiable == 1
+    assert (hugo.accusations_received.true, hugo.accusations_received.false) == (1, 1)
+    assert hugo.accusations_received.unverifiable == 1
+    assert cora.accusations_received.total == 0
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_counts_survive_events_from_older_runs(tmp_path: Path) -> None:
+    """REQ-EXP-009 AC5: takes, losses and accusations with missing fields count what they can."""
+    events: list[Any] = [
+        (1, "take_unowned", {}),
+        (2, "loss_discovered", {}),
+        (3, "accused", {"actor": "elin", "about": "hugo", "act": "took_from"}),
+    ]
+    snap = villager_snapshot(0, [person("elin")])
+    pages = portray(record(tmp_path, events, {0: snap}), [])
+    assert page_of(pages, "elin").accusations_made.unverifiable == 1

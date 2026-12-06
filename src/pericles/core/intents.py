@@ -18,9 +18,13 @@ class Intent:
         return (self.actor, self.kind, canonical_json(asdict(self)))
 
 
+WATCH_MODES = ("guard", "patrol", "follow", "keep_watch")
+
+
 @dataclass(frozen=True)
 class MoveTo(Intent):
     target: Coord
+    keep_watch: bool = False  # a move made as part of a watch does not end it
     kind: ClassVar[str] = "move_to"
 
 
@@ -76,6 +80,12 @@ class Take(Intent):
 
 
 @dataclass(frozen=True)
+class Inspect(Intent):
+    building: str
+    kind: ClassVar[str] = "inspect"
+
+
+@dataclass(frozen=True)
 class Craft(Intent):
     recipe: str
     building: str
@@ -99,6 +109,38 @@ class Eat(Intent):
 @dataclass(frozen=True)
 class Sleep(Intent):
     kind: ClassVar[str] = "sleep"
+
+
+@dataclass(frozen=True)
+class StartWatch(Intent):
+    """Watch for `minutes`: `guard`/`patrol` a building, `follow` a villager, or `keep_watch`
+    (no target). Any other intent from the watcher ends the watch (REQ-SOC-021)."""
+
+    mode: str
+    target: str | None
+    minutes: int
+    kind: ClassVar[str] = "start_watch"
+
+
+@dataclass(frozen=True)
+class Intervene(Intent):
+    """Stop `target`'s multi-tick work, if they are within `intervene_reach` (REQ-SOC-022)."""
+
+    target: str
+    kind: ClassVar[str] = "intervene"
+
+
+@dataclass(frozen=True)
+class Post(Intent):
+    """Pin a notice on the town-square board; the actor must be within `square_radius` of a
+    complete board (REQ-SOC-004). The claim fields describe an accusation (REQ-SOC-012)."""
+
+    text: str
+    accusation: bool = False
+    about: str | None = None
+    act: str | None = None
+    victim: str | None = None
+    kind: ClassVar[str] = "post"
 
 
 @dataclass(frozen=True)

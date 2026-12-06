@@ -9,7 +9,7 @@ from pericles.core.content.registry import Registry
 from pericles.core.context import Context
 from pericles.core.events import Event
 from pericles.core.geometry import Coord
-from pericles.core.intents import Construct, MoveTo, Sleep, StartAction, Wait
+from pericles.core.intents import Construct, MoveTo, Sleep, StartAction, Take, Wait
 from pericles.core.state import Activity, Villager, WorldState
 from pericles.experiment.defaults import default_config
 
@@ -108,6 +108,29 @@ def test_redundant_intents_are_not_sent(registry: Registry, make_world: MakeWorl
     }
     intents = controller(registry, Script(lambda v: answers[v.id])).intents(state)
     assert intents == [StartAction("d", "gather_berries", "n9")]
+
+
+@pytest.mark.req("REQ-AGT-008")
+def test_redundant_take_is_not_sent(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: an urgent villager mid slow take is re-decided every tick; re-sending the same Take
+    would restart it, so it is dropped, while a different Take is sent."""
+    hungry = {"hunger": AgentConfig().urgent_at["eat"]}
+    slow = Activity("take", "wood", "s1", 10.0, 3.0, 1.0)
+    state = make_world(
+        ROWS,
+        [
+            Villager("a", "A", Coord(0, 0), activity=slow, needs=dict(hungry)),
+            Villager("b", "B", Coord(0, 0), activity=slow, needs=dict(hungry)),
+            Villager("c", "C", Coord(0, 0), activity=slow, needs=dict(hungry)),
+        ],
+    )
+    answers = {
+        "a": Decision(Take("a", "s1", "wood", 2)),
+        "b": Decision(Take("b", "s2", "wood", 2)),
+        "c": Decision(Take("c", "s1", "stone", 2)),
+    }
+    intents = controller(registry, Script(lambda v: answers[v.id])).intents(state)
+    assert intents == [Take("b", "s2", "wood", 2), Take("c", "s1", "stone", 2)]
 
 
 @pytest.mark.req("REQ-AGT-008")

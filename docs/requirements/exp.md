@@ -52,3 +52,9 @@ Should · M4 · Implemented
 - AC3: dialogues show the full transcript with intents, terms and outcome; failed trades and invalid turns are shown as such, never as things that happened.
 - AC4: each villager has a page with needs at the start of each day, goals, opinions, memories and their story lines.
 - AC5: all run text is HTML-escaped; runs from earlier milestones, missing fields, unparseable snapshots and unknown event kinds render without error.
+
+### REQ-EXP-010: Lean demo experiment
+Should · M3 · Implemented
+- AC1: A lean-village experiment (`experiments/lean-village.yaml` for llama, `lean-village-mistral.yaml` for mistral) has eight villagers, private houses built from tick 0, less starting food and scarcer berries so that most adults are hungry by day 2, and the opportunist on for two scripted adults.
+- AC2: A scripted-only run of it has nobody starve before day 3.
+- AC3: A live check of three days on each model reports the M3b metrics and calls per adult per day (at most 30), and renders both chronicles; it states whether any LLM villager stole unprompted.

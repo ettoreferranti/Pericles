@@ -7,7 +7,12 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from pericles.agents.config import MAX_IMPORTANCE, AgentConfig, day_and_year
+from pericles.agents.config import (
+    MAX_IMPORTANCE,
+    MINUTES_PER_HOUR,
+    AgentConfig,
+    day_and_year,
+)
 from pericles.core.buildings import COMMUNAL, Building
 from pericles.core.calendar import Calendar
 from pericles.core.events import Event
@@ -30,19 +35,26 @@ class MemoryItem:
     importance: int
     about: tuple[str, ...]  # sorted villager ids
     source: str
+    chain: tuple[str, ...] = ()  # hearsay: who told whom, the teller first (REQ-SOC-012)
+    claim: tuple[str, str | None] | None = None  # hearsay: (act, victim)
 
     def sort_key(self) -> tuple[int, str, str, int, tuple[str, ...]]:
         """Chronological, ties by text, then the rest, so a list's order is fully determined."""
         return (self.tick, self.text, self.source, self.importance, self.about)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "tick": self.tick,
             "text": self.text,
             "importance": self.importance,
             "about": list(self.about),
             "source": self.source,
         }
+        if self.chain:
+            data["chain"] = list(self.chain)
+        if self.claim is not None:
+            data["claim"] = list(self.claim)
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> MemoryItem:
@@ -52,7 +64,25 @@ class MemoryItem:
             importance=int(data["importance"]),
             about=tuple(str(a) for a in data["about"]),
             source=str(data["source"]),
+            chain=tuple(str(c) for c in data.get("chain", ())),
+            claim=_claim(data.get("claim")),
         )
+
+
+def _claim(raw: Sequence[Any] | None) -> tuple[str, str | None] | None:
+    if raw is None:
+        return None
+    return str(raw[0]), None if raw[1] is None else str(raw[1])
+
+
+def claim_text(act: str, victim: str | None) -> str:
+    """What the accused is said to have done, for a hearsay memory; `victim` is how the
+    listener would name them."""
+    if act == "took_from":
+        return f"took something from {victim}" if victim else "took something"
+    if act == "broke_promise":
+        return f"broke a promise to {victim}" if victim else "broke a promise"
+    return f"wronged {victim}" if victim else "did wrong"
 
 
 def _pair(data: Mapping[str, Any]) -> list[str]:
@@ -157,6 +187,9 @@ def _exchange_text(
         if kind == "taught":
             return f"{name('learner')} learned {d['knowledge']} from {name('teacher')}.", who
         return f"{name('teacher')} began teaching {name('learner')} {d['knowledge']}.", who
+    if kind == "intervened":
+        who = (str(d["actor"]), str(d["target"]))
+        return f"{name('actor')} stopped {name('target')}'s {d['work']} of {d['ident']}.", who
     if kind in ("help_refused", "dialogue_declined"):
         who = (str(d["actor"]), str(d["target"]))
         if kind == "help_refused":
@@ -176,7 +209,29 @@ def notable(
     return text, tuple(sorted(set(about)))
 
 
-def _store(building: Building, names: Mapping[str, str]) -> str:
+def _clock(calendar: Calendar, tick: int) -> str:
+    """ "day 2 08:10": the day of the year and the time of day of `tick`."""
+    day, _ = day_and_year(calendar, tick)
+    minute = calendar.time_of(tick).minute_of_day
+    return f"day {day} {minute // MINUTES_PER_HOUR:02d}:{minute % MINUTES_PER_HOUR:02d}"
+
+
+def discovered(event: Event, state: WorldState, calendar: Calendar) -> tuple[str, str] | None:
+    """`(owner, text)` for a `loss_discovered` event: what is missing and when it went, and
+    nothing about who took it (REQ-SOC-023 AC1; the world does not know either)."""
+    if event.kind != "loss_discovered":
+        return None
+    d = event.data
+    building = state.buildings.get(str(d["store"]))
+    store = building.kind if building is not None else "store"
+    window = (
+        f"{_clock(calendar, int(d['since_tick']))} and {_clock(calendar, int(d['until_tick']))}"
+    )
+    text = f"{bundle(d['items'])} missing from your {store}, sometime between {window}."
+    return str(d["owner"]), text
+
+
+def store_name(building: Building, names: Mapping[str, str]) -> str:
     """The store as named in a memory, from its ownership: whose it is, and what kind."""
     ownership = building.ownership
     if ownership.kind == COMMUNAL:
@@ -200,7 +255,7 @@ def witnessed(event: Event, names: Mapping[str, str], state: WorldState) -> tupl
         return None
     if kind == "delivered":
         return f"{who} brought {d['qty']} {d['item']} to the {building.kind} site.", actor
-    store = _store(building, names)
+    store = store_name(building, names)
     amount = f"{d['qty']} {d['item']}"
     if kind == "item_taken":
         return f"{who} took {amount} from {store}.", actor

@@ -23,6 +23,7 @@ class ScriptedMind:
     """Keeps an adult alive and productive; the baseline and the LLM fallback."""
 
     rules: tuple[Rule, ...] = (
+        rules.opportunist,
         rules.eat,
         rules.sleep,
         rules.shelter,

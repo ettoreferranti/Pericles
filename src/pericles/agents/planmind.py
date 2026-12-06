@@ -7,11 +7,18 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
-from pericles.agents.config import RELIEFS, TRIGGERS, AgentConfig, ticks_for_hours
+from pericles.agents.config import (
+    RELIEFS,
+    TRIGGERS,
+    AgentConfig,
+    ticks_for_hours,
+    witness_range,
+)
 from pericles.agents.controller import WATCHED, Mind, failed_event
 from pericles.agents.executor import Progress, advance, begin
 from pericles.agents.memories import Embed, recall
 from pericles.agents.plan import (
+    WATCH_ACTIONS,
     Catalog,
     Plan,
     catalog_for,
@@ -19,6 +26,7 @@ from pericles.agents.plan import (
     normalised,
     plan_schema,
     resolved,
+    step_payload,
     talk_limit,
     without_ignored_targets,
 )
@@ -45,12 +53,14 @@ from pericles.agents.scripted import ScriptedMind
 from pericles.agents.social import Social
 from pericles.agents.view import Decision, View
 from pericles.core.events import Event
+from pericles.core.life import sleeping
 from pericles.core.state import Villager, WorldState
+from pericles.core.watch import AT_BUILDING
 from pericles.llm.config import LLMConfig
 from pericles.llm.types import Message, Request, Result
 
 Complete = Callable[[Sequence[Request]], list[Result]]
-IDLE, STEP_COMPLETED, STEP_FAILED, NEED, PERIODIC, DIALOGUE = TRIGGERS
+IDLE, STEP_COMPLETED, STEP_FAILED, NEED, PERIODIC, DIALOGUE, SAW_TAKE, INTERRUPTED = TRIGGERS
 KIND = "plan"
 REFLECTION_NOTES = ("reflected", "reflection_invalid")  # the notes a reflection call makes
 STALLED = "the plan made no progress"
@@ -72,7 +82,7 @@ def _optional_int(value: Any) -> int | None:
 
 
 def _dump(plan: Plan) -> dict[str, Any]:
-    return plan.model_dump(mode="json")
+    return {**plan.model_dump(mode="json"), "steps": [step_payload(s) for s in plan.steps]}
 
 
 @dataclass
@@ -172,7 +182,9 @@ class PlanMind:
         self.reflect_template = load_template(config.reflection_template, REFLECT_PARTS)
         self.records: dict[str, Record] = {}
         self._events: list[tuple[str, dict[str, Any]]] = []
+        self._watch_step: set[str] = set()  # villagers whose decided step is a watch step
         self._talks: dict[str, tuple[str, str]] = {}  # initiator -> (partner, plan goal), this tick
+        self._woken: set[str] = set()  # villagers a trigger fired for in `observe`
 
     # -- Planner -----------------------------------------------------------------------
 
@@ -206,9 +218,17 @@ class PlanMind:
 
     def decide(self, view: View, villager: Villager) -> Decision | None:
         record = self.records.get(villager.id)
+        self._watch_step.discard(villager.id)
         if record is None or record.plan is None or view.tick < record.fallback_until:
             return self.fallback.decide(view, villager)
+        if record.plan.steps[record.index].action in WATCH_ACTIONS:
+            self._watch_step.add(villager.id)
         return record.decision
+
+    def on_watch_step(self, vid: str) -> bool:
+        """Whether the plan step behind the last `decide` for `vid` is a watch step: a watch
+        belongs to its step, so the controller ends it when this is False (REQ-SOC-021)."""
+        return vid in self._watch_step
 
     def observe(self, state: WorldState, events: Sequence[Event]) -> None:
         """Note engine failures; the step they hit is judged on its next run (`_run`).
@@ -226,6 +246,40 @@ class PlanMind:
             reason = event.data.get("reason", event.kind)
             record.rejected = f"{event.kind}: {reason}"
             record.progress.issued = False  # what was sent did not happen; it is not done
+        self._observe_acts(state, events)
+
+    def _observe_acts(self, state: WorldState, events: Sequence[Event]) -> None:
+        """Fire `interrupted` for a villager another stopped, and `saw_take` for each guard or
+        patroller within `watch_radius` of a take that starts (REQ-SOC-022)."""
+        for event in events:
+            if event.kind == "work_interrupted" and event.data.get("cause") == "intervened":
+                self._fire(str(event.data["actor"]), INTERRUPTED)
+            elif event.kind == "take_started":
+                taker = state.villagers.get(str(event.data["actor"]))
+                if taker is None:
+                    continue
+                for vid in sorted(self.records):
+                    watcher = state.villagers[vid]
+                    guarding = watcher.watch is not None and watcher.watch.mode in AT_BUILDING
+                    if (
+                        vid != taker.id
+                        and guarding
+                        and not sleeping(watcher)
+                        and watcher.pos.manhattan(taker.pos) <= witness_range(self.config, watcher)
+                    ):
+                        self._fire(vid, SAW_TAKE)
+
+    def _fire(self, vid: str, trigger: str) -> None:
+        record = self.records.get(vid)
+        if record is not None and trigger not in record.pending:
+            record.pending.append(trigger)
+            self._woken.add(vid)
+
+    def take_woken(self) -> set[str]:
+        """The villagers `observe` fired a trigger for since the last call: the controller
+        asks them again at once, not after their idle pause."""
+        out, self._woken = self._woken, set()
+        return out
 
     def take_events(self) -> list[tuple[str, dict[str, Any]]]:
         out, self._events = self._events, []
@@ -453,7 +507,7 @@ class PlanMind:
             triggers=list(fired),
             rule=found.rule,
             goal=plan.goal,
-            steps=[s.model_dump(mode="json") for s in plan.steps],
+            steps=[step_payload(s) for s in plan.steps],
         )
         record.plan, record.index = plan, 0
         record.pending, record.failure, record.decision = [], None, None
@@ -563,7 +617,7 @@ class PlanMind:
                     actor=vid,
                     triggers=list(asks[vid]),
                     goal=plan.goal,
-                    steps=[s.model_dump(mode="json") for s in plan.steps],
+                    steps=[step_payload(s) for s in plan.steps],
                     reason=plan.reason,
                     retries=retries,
                     template=self.template.version,

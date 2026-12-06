@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 import pytest
 
 from pericles.analysis.chronicle.load import Calendar, RunRecord, Terrain
-from pericles.analysis.chronicle.portray import Memory, Opinion, VillagerPage
+from pericles.analysis.chronicle.portray import Memory, Opinion, Verdicts, VillagerPage
 from pericles.analysis.chronicle.render import CSS, SCRIPT, Chronicle, render
 from pericles.analysis.chronicle.story import KINDS, Day, StoryLine, Turn
 from pericles.analysis.chronicle.trails import DayMap, Marker
@@ -459,3 +459,44 @@ def test_villager_select_marks_scripted_villagers() -> None:
     nodes = parse(render(chronicle(simple_days(1), pages)))
     labels = [n.text() for n in tagged(nodes, "option")]
     assert labels[1:] == ["Ada", "Hugo (scripted)"]
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_crime_and_board_kinds_filterable() -> None:
+    """REQ-EXP-009 AC2: crime and board lines have their own toggles and carry their kind for
+    the filter script."""
+    assert "crime" in KINDS and "board" in KINDS
+    lines = (
+        StoryLine(0, 5, "crime", ("hugo", "cora"), "Hugo took 3 berries from Cora's house.", ()),
+        StoryLine(0, 6, "board", ("elin",), "Elin posted on the board: 'Hi'", ()),
+    )
+    out = render(chronicle((Day(0, lines, {}),)))
+    nodes = parse(out)
+    toggles = [n.attrs["value"] for n in tagged(nodes, "input") if "value" in n.attrs]
+    assert "crime" in toggles and "board" in toggles
+    shown = with_class(nodes, "line")
+    assert [n.attrs["data-kind"] for n in shown] == ["crime", "board"]
+    assert "k-crime .tag" in CSS
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_villager_page_shows_theft_and_accusation_counts() -> None:
+    """REQ-EXP-009 AC4: the page states times stolen from, losses discovered and accusations
+    made and received with their verdict counts, labelled as the analyst's."""
+    cora = page(
+        "cora",
+        "Cora",
+        stolen_from=2,
+        losses_discovered=1,
+        accusations_made=Verdicts(1, 2, 3),
+        accusations_received=Verdicts(0, 1, 0),
+    )
+    text = " ".join(
+        n.text() for n in with_class(parse(render(chronicle(simple_days(1), (cora,)))), "tally")
+    )
+    assert "Stolen from: 2 times" in text
+    assert "Losses discovered: 1" in text
+    assert "Accusations made: 6 (analyst: 1 true, 2 false, 3 unverifiable)" in text
+    assert "Accusations received: 1 (analyst: 0 true, 1 false, 0 unverifiable)" in text
+    quiet = render(chronicle(simple_days(1), (page("ada", "Ada"),)))
+    assert not with_class(parse(quiet), "tally")  # nothing happened: no section

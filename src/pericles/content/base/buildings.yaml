@@ -13,3 +13,4 @@ buildings:
   - {id: school, cost: {wood: 14, stone: 6}, build_work: 420, footprint: [3, 2], workers: 3, tags: [research]}
   - {id: mill, cost: {wood: 12, stone: 6}, build_work: 300, footprint: [2, 2], workers: 2, storage: 40, tags: [food]}
   - {id: bakery, cost: {wood: 10, stone: 8}, build_work: 300, footprint: [2, 2], workers: 2, storage: 30, tags: [food]}
+  - {id: board, cost: {wood: 4}, build_work: 30, footprint: [1, 1], tags: [civic]}

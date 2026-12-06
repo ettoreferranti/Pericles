@@ -5,10 +5,11 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Mapping
 
-from pericles.core.buildings import Building, building_tiles, near
+from pericles.core import inspection
+from pericles.core.buildings import Building, building_tiles, may_use, near
 from pericles.core.context import Context, knows, reject
 from pericles.core.events import EventSink
-from pericles.core.intents import Craft, Intent, Research, StartAction
+from pericles.core.intents import Craft, Intent, Intervene, Research, StartAction
 from pericles.core.inventory import (
     EPSILON as EPSILON,
 )
@@ -20,6 +21,7 @@ from pericles.core.inventory import (
     fits,
     transfer,
 )
+from pericles.core.life import SLEEP
 from pericles.core.modifiers import Modifier, Op, Scope, Target, resolve
 from pericles.core.state import Activity, Villager, WorldState
 
@@ -116,6 +118,7 @@ def start_work(
     speed: float,
     inputs: Mapping[str, int],
     done: float = 0.0,
+    qty: int = 0,
 ) -> None:
     """Reserve the inputs, stop any movement and start the activity."""
     if speed <= 0:
@@ -127,7 +130,7 @@ def start_work(
         villager.path = []
         villager.move_progress = 0.0
         sink.emit("stopped", actor=villager.id, at=list(villager.pos))
-    villager.activity = Activity(kind, ident, target, float(work), done, speed, reserved)
+    villager.activity = Activity(kind, ident, target, float(work), done, speed, reserved, qty)
     ticks = math.ceil((work - done - EPSILON) / speed)
     sink.emit("work_started", actor=villager.id, work=kind, ident=ident, target=target, ticks=ticks)
 
@@ -151,6 +154,31 @@ def interrupt(
         cause=cause,
         reason=reason,
     )
+
+
+def intervene(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> None:
+    """Stop another villager's work (REQ-SOC-022): they must be near enough and be working at
+    something other than sleep. A take, which has moved nothing yet, gives nothing and leaves
+    the store as it was; there is no cooldown."""
+    assert isinstance(intent, Intervene)
+    target = state.villagers.get(intent.target)
+    if target is None:
+        return reject(sink, intent, "unknown_target")
+    if state.villagers[intent.actor].pos.manhattan(target.pos) > ctx.config.intervene_reach:
+        return reject(sink, intent, "out_of_reach")
+    activity = target.activity
+    if activity is None or activity.kind == SLEEP:
+        return reject(sink, intent, "nothing_to_stop")
+    interrupt(ctx, target, sink, cause="intervened")
+    sink.emit(
+        "intervened",
+        actor=intent.actor,
+        target=intent.target,
+        work=activity.kind,
+        ident=activity.ident,
+        store=activity.target if activity.kind == "take" else None,
+    )
+    return None
 
 
 def start_action(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> None:
@@ -488,7 +516,58 @@ def _finish_research(
     sink.emit("technology_learned", actor=villager.id, technology=tech.id, scope=tech.scope)
 
 
+def record_take(
+    ctx: Context,
+    state: WorldState,
+    villager: Villager,
+    building: Building,
+    item: str,
+    qty: int,
+    sink: EventSink,
+) -> None:
+    """Move `qty` of `item` from the store to the villager and report it; a take from a store
+    the villager may not use also emits `take_unowned` (REQ-ECO-001 AC2)."""
+    transfer(ctx.registry, building.storage, villager.inventory, item, qty)
+    ownership = building.ownership
+    sink.emit(
+        "item_taken",
+        actor=villager.id,
+        building=building.id,
+        item=item,
+        qty=qty,
+        ownership=ownership.kind,
+    )
+    if not may_use(villager, building, state):
+        sink.emit(
+            "take_unowned",
+            actor=villager.id,
+            store=building.id,
+            item=item,
+            qty=qty,
+            owners=list(ownership.owners),
+        )
+    inspection.moved(state, villager.id, building, item, -qty, sink)
+
+
+def _finish_take(
+    ctx: Context, state: WorldState, villager: Villager, activity: Activity, sink: EventSink
+) -> None:
+    """A slow take from a store the villager may not use: the items move now, if still there."""
+    assert activity.target is not None
+    building = state.buildings[activity.target]
+    item, qty = activity.ident, activity.qty
+    if building.storage.count(item) < qty:
+        interrupt(ctx, villager, sink, cause="engine", reason="missing_items")
+        return
+    if not fits(ctx.registry, villager.inventory, {item: qty}, ctx.config.carry_limit):
+        interrupt(ctx, villager, sink, cause="engine", reason="carry_limit")
+        return
+    finish(ctx, villager, activity, sink, created={}, skill=None, tools=[])
+    record_take(ctx, state, villager, building, item, qty, sink)
+
+
 _FINISHERS: dict[str, Finisher] = {
+    "take": _finish_take,
     "action": _finish_action,
     "recipe": _finish_recipe,
     "research": _finish_research,

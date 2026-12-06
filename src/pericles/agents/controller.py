@@ -14,10 +14,11 @@ from pericles.agents.social import Social
 from pericles.agents.view import Decision, Memory, NodeIndex, OriginCache, View
 from pericles.core.context import Context
 from pericles.core.events import Event
-from pericles.core.intents import Construct, Intent, MoveTo, Sleep, StartAction, Wait
+from pericles.core.intents import Construct, Intent, MoveTo, Sleep, StartAction, Take, Wait
 from pericles.core.life import SLEEP
 from pericles.core.nodes import Node
 from pericles.core.state import Villager, WorldState
+from pericles.core.watch import FOLLOW
 
 if TYPE_CHECKING:
     from pericles.agents.dialogue import Dialogues
@@ -25,8 +26,8 @@ if TYPE_CHECKING:
 FAILURES = ("intent_rejected", "move_failed")
 INTERRUPTED, ENGINE_CAUSE = "work_interrupted", "engine"
 WATCHED = frozenset((*FAILURES, INTERRUPTED))  # the only kinds `failed_event` can accept
-ACTION, CONSTRUCTION = "action", "construction"
-HEARD = ("help_refused", "dialogue_declined")  # dialogue notes the parties remember
+ACTION, CONSTRUCTION, TAKE = "action", "construction", "take"
+HEARD = ("help_refused", "dialogue_declined", "reported")  # dialogue notes the parties remember
 
 
 class MindFailure(Exception):
@@ -103,6 +104,12 @@ def _redundant(villager: Villager, intent: Intent) -> bool:
         return activity.kind == SLEEP
     if isinstance(intent, Construct):
         return activity.kind == CONSTRUCTION and activity.target == intent.building
+    if isinstance(intent, Take):
+        return (activity.kind, activity.ident, activity.target) == (
+            TAKE,
+            intent.item,
+            intent.building,
+        )
     return False
 
 
@@ -129,17 +136,24 @@ class Controller:
         self.dialogues = dialogues
         self.fallbacks = 0
         self._heard: list[Event] = []  # dialogue notes for the end-of-tick `observe`
+        self._notes: list[tuple[str, dict[str, Any]]] = []  # events of rule-made plans
         self._index: tuple[dict[str, Node], NodeIndex] | None = None
         self._origins = OriginCache()
+        self._decider: Mind = adult  # the mind of the last `_decide`
 
     def view(self, state: WorldState) -> View:
         if self._index is None or self._index[0] is not state.nodes:
             self._index = (state.nodes, NodeIndex(state.nodes.values(), self.config.index_cell))
-        return View(self.ctx, state, self.config, self._index[1], self.memory, self._origins)
+        return View(
+            self.ctx, state, self.config, self._index[1], self.memory, self._origins, self.social
+        )
 
     def intents(self, state: WorldState) -> list[Intent]:
         self.memory = {vid: m for vid, m in self.memory.items() if vid in state.villagers}
         self.social.see(state)
+        self.social.visit_square(
+            state, self.ctx, self.config, self.embed, calendar=self.ctx.config.calendar
+        )
         view = self.view(state)
         due: list[Villager] = []
         for vid in sorted(state.villagers):
@@ -170,18 +184,60 @@ class Controller:
                 continue  # the dialogue below is this villager's intent this tick
             memory = self.memory[villager.id]
             decision = self._decide(view, villager)
+            # A watch belongs to its plan step: when the mind's step is not a watch step, an
+            # intent that ends the watch goes out, whatever else is decided (REQ-SOC-021).
+            ending = villager.watch is not None and not self._on_watch_step(villager)
             if decision is None:
-                memory.idle_until = state.tick + self.config.idle_ticks
+                memory.idle_until = self._idle_until(state.tick, villager)
+                if ending:
+                    intents.append(Wait(villager.id))
                 continue
             if _redundant(villager, decision.intent):
+                if ending:
+                    intents.append(decision.intent)  # a Wait would stop the walk it is on
                 continue
+            if decision.template is not None and memory.job != decision.job:
+                self._note_plan(villager, decision)
             view.remember(villager.id, memory, decision.target, decision.job)
             if isinstance(decision.intent, Wait):
-                memory.idle_until = state.tick + self.config.idle_ticks
+                memory.idle_until = self._idle_until(state.tick, villager)
+                if ending:
+                    intents.append(decision.intent)
                 continue
             intents.append(decision.intent)
         intents.extend(self._converse(view, talks))
         return intents
+
+    def _note_plan(self, villager: Villager, decision: Decision) -> None:
+        """`plan_made` for a plan a scripted rule made (REQ-AGT-008 AC3): no model, no ask."""
+        step = {"action": "take", "target": decision.target}
+        self._notes.append(
+            (
+                "plan_made",
+                {
+                    "actor": villager.id,
+                    "triggers": [],
+                    "goal": f"take food from {decision.target}",
+                    "steps": [step],
+                    "reason": "hungry, no food at hand, and no one in sight",
+                    "retries": 0,
+                    "template": decision.template,
+                    "model": None,
+                },
+            )
+        )
+
+    def _on_watch_step(self, villager: Villager) -> bool:
+        """Whether the mind that just decided for `villager` is on a watch step. Minds that
+        cannot say (the scripted ones) never are."""
+        report = getattr(self._decider, "on_watch_step", None)
+        return bool(report(villager.id)) if report is not None else False
+
+    def _idle_until(self, tick: int, villager: Villager) -> int:
+        """When a villager with nothing to do is asked again: after `idle_ticks`, but next tick
+        for a follower, who must keep up with a walker (REQ-SOC-021)."""
+        following = villager.watch is not None and villager.watch.mode == FOLLOW
+        return tick + (1 if following else self.config.idle_ticks)
 
     def _converse(self, view: View, talks: Mapping[str, tuple[Talker, str, str]]) -> list[Intent]:
         """Pair the talk requests in initiator order, run the dialogues, and hand back the
@@ -246,23 +302,27 @@ class Controller:
 
     def events(self) -> list[tuple[str, dict[str, Any]]]:
         """Agent events since the last call, planner by planner in model-key order."""
-        out: list[tuple[str, dict[str, Any]]] = []
+        out, self._notes = self._notes, []
         for _, planner in self._planners():
             out.extend(planner.take_events())
         if self.dialogues is not None:
             out.extend(self.dialogues.take_events())
+        out.extend(self.social.take_events())
         return out
 
     def _decide(self, view: View, villager: Villager) -> Decision | None:
+        self._decider = self.child
         if not villager.adult:
             return self.child.decide(view, villager)
         mind = self.minds.get(villager.model) if villager.model is not None else None
+        self._decider = self.adult if mind is None else mind
         if mind is None:
             return self.adult.decide(view, villager)
         try:
             return mind.decide(view, villager)
         except MindFailure:
             self.fallbacks += 1
+            self._decider = self.adult
             return self.adult.decide(view, villager)
 
     def observe(self, state: WorldState, events: Sequence[Event]) -> None:
@@ -279,6 +339,8 @@ class Controller:
             self.embed,
             calendar=self.ctx.config.calendar,
         )
+        if self.config.scripted.opportunist:
+            self._stopped(state, events)
         for event in events:
             if event.kind not in WATCHED or not failed_event(event):
                 continue
@@ -295,6 +357,18 @@ class Controller:
                 memory.avoid = {t: until for t, until in memory.avoid.items() if until > state.tick}
         for _, planner in self._planners():
             planner.observe(state, events)
+            woken = getattr(planner, "take_woken", None)
+            for vid in woken() if woken is not None else ():
+                if vid in self.memory:
+                    self.memory[vid].idle_until = min(self.memory[vid].idle_until, state.tick)
+
+    def _stopped(self, state: WorldState, events: Sequence[Event]) -> None:
+        """A villager stopped at a store stays off it until the day ends (REQ-AGT-008 AC3)."""
+        per_day = self.ctx.config.calendar.ticks_per_day
+        for event in events:
+            store, memory = event.data.get("store"), self.memory.get(str(event.data.get("target")))
+            if event.kind == "intervened" and store is not None and memory is not None:
+                memory.avoid[str(store)] = (state.tick // per_day + 1) * per_day
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {

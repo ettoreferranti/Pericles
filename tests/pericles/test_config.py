@@ -161,6 +161,7 @@ def test_dialogue_and_exchange_defaults() -> None:
     """REQ-SOC-001 AC1: the dialogue radius, lesson length and promise horizon are parameters."""
     config = EngineConfig()
     assert (config.dialogue_radius, config.teach_hours, config.max_promise_days) == (3, 4.0, 7)
+    assert config.take_unowned_minutes == 10
 
 
 @pytest.mark.req("REQ-SOC-001")
@@ -170,6 +171,7 @@ def test_dialogue_and_exchange_defaults() -> None:
         ({"dialogue_radius": 0}, "dialogue_radius must be at least 1"),
         ({"teach_hours": 0.0}, "teach_hours must be positive"),
         ({"max_promise_days": 0}, "max_promise_days must be at least 1"),
+        ({"take_unowned_minutes": 0}, "take_unowned_minutes must be at least 1"),
     ],
 )
 def test_bad_dialogue_settings_fail(kwargs: dict[str, object], message: str) -> None:

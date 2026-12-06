@@ -50,10 +50,28 @@ def test_bad_values_are_rejected(overrides: dict[str, object], message: str) -> 
 def test_plan_mind_defaults() -> None:
     c = AgentConfig()
     assert (c.perception_radius, c.replan_hours, c.fallback_hours) == (12, 6.0, 1.0)
+    assert c.store_sight_radius == 8
     assert (c.max_retries, c.max_plan_steps, c.prompt_budget_tokens) == (2, 6, 2000)
-    assert (c.chars_per_token, c.plan_template, c.drawn_traits) == (4.0, "plan.v4", 0)
-    assert TRIGGERS == ("idle", "step_completed", "step_failed", "need", "periodic", "dialogue")
-    assert c.triggers == ("idle", "step_failed", "need", "periodic", "dialogue")
+    assert (c.chars_per_token, c.plan_template, c.drawn_traits) == (4.0, "plan.v5", 0)
+    assert TRIGGERS == (
+        "idle",
+        "step_completed",
+        "step_failed",
+        "need",
+        "periodic",
+        "dialogue",
+        "saw_take",
+        "interrupted",
+    )
+    assert c.triggers == (
+        "idle",
+        "step_failed",
+        "need",
+        "periodic",
+        "dialogue",
+        "saw_take",
+        "interrupted",
+    )
     assert c.steering_phrases == STEERING
     assert (c.rest_hours, c.stall_hours) == (1.0, 1.0)
     assert "you must obey" in STEERING and "you may break" in STEERING
@@ -63,6 +81,7 @@ def test_plan_mind_defaults() -> None:
     ("field", "value", "message"),
     [
         ("perception_radius", 0, "cells, tick counts and builder limits must be positive"),
+        ("store_sight_radius", 0, "cells, tick counts and builder limits must be positive"),
         ("max_plan_steps", 0, "cells, tick counts and builder limits must be positive"),
         ("prompt_budget_tokens", 0, "cells, tick counts and builder limits must be positive"),
         ("replan_hours", 0.0, "hours and chars_per_token must be positive"),
@@ -127,6 +146,8 @@ def test_memory_and_reflection_defaults() -> None:
         "taught": 6,
         "help_refused": 6,
         "dialogue_declined": 3,
+        "loss_discovered": 7,
+        "intervened": 7,
     }
     assert (c.reflection_hour, c.reflection_template, c.reflection_recent) == (21, "reflect.v1", 20)
     assert (c.reflection_max_memories, c.reflection_max_goals) == (3, 3)
@@ -185,7 +206,7 @@ def test_dialogue_and_exchange_defaults() -> None:
     """REQ-SOC-001 AC1, REQ-SOC-011 AC1: dialogue, exchange and witnessing defaults (ADR-0020)."""
     c = AgentConfig()
     assert (c.max_dialogue_turns, c.dialogue_turn_minutes, c.dialogues_per_day) == (6, 5, 2)
-    assert c.dialogue_template == "dialogue.v2"
+    assert c.dialogue_template == "dialogue.v3"
     assert c.witness_radius == 6
     assert c.witness_importance == {
         "item_taken": 3,
@@ -193,7 +214,7 @@ def test_dialogue_and_exchange_defaults() -> None:
         "work_done": 2,
         "delivered": 2,
     }
-    assert c.triggers == ("idle", "step_failed", "need", "periodic", "dialogue")
+    assert c.triggers[:5] == ("idle", "step_failed", "need", "periodic", "dialogue")
     assert "dialogue" in TRIGGERS
     for kind, importance in {
         "trade_executed": 5,
@@ -205,6 +226,7 @@ def test_dialogue_and_exchange_defaults() -> None:
         "taught": 6,
         "help_refused": 6,
         "dialogue_declined": 3,
+        "loss_discovered": 7,
     }.items():
         assert c.memory_importance[kind] == importance
     assert c.opinion_rules["promise_kept"] == 0.1

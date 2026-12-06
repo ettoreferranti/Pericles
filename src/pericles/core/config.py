@@ -61,6 +61,18 @@ class EngineConfig:
     dialogue_radius: int = 3
     teach_hours: float = 4.0
     max_promise_days: int = 7
+    # Taking from a store you may not use is slow and interruptible (M3b)
+    take_unowned_minutes: int = 10
+    # How close (Manhattan tiles) a villager must be to stop another's work (M3b)
+    intervene_reach: int = 2
+    # keep_watch: tiredness builds at this fraction of the waking rate (M3b)
+    keep_watch_fatigue_factor: float = 0.5
+    # The town-square board (M3b): posts are heard within `square_radius` of a complete board
+    board_building: str = (
+        ""  # the building kind that is a board; none by default (settings name it)
+    )
+    square_radius: int = 4
+    board_post_max_chars: int = 200
     # Experiment guard (ADR-0017 §9): a typo in map size must not hang map generation
     max_map_tiles: int = 1_048_576
 
@@ -108,6 +120,14 @@ def _problems(c: EngineConfig) -> list[str]:
         (c.dialogue_radius >= 1, "dialogue_radius must be at least 1"),
         (c.teach_hours > 0, "teach_hours must be positive"),
         (c.max_promise_days >= 1, "max_promise_days must be at least 1"),
+        (c.take_unowned_minutes >= 1, "take_unowned_minutes must be at least 1"),
+        (
+            0 <= c.keep_watch_fatigue_factor <= 1,
+            "keep_watch_fatigue_factor must be in [0, 1]",
+        ),
+        (c.intervene_reach >= 1, "intervene_reach must be at least 1"),
+        (c.square_radius >= 1, "square_radius must be at least 1"),
+        (c.board_post_max_chars >= 1, "board_post_max_chars must be at least 1"),
         (c.max_map_tiles >= 1, "max_map_tiles must be at least 1"),
     ]
     return [message for ok, message in checks if not ok]

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import math
+
+from pericles.core import inspection
 from pericles.core.buildings import (
     COMMUNAL,
     Building,
     Ownership,
     building_tiles,
     footprint,
+    may_use,
     near,
     remaining_cost,
     storage_capacity,
@@ -16,10 +20,10 @@ from pericles.core.content.schema import BuildingDef
 from pericles.core.context import Context, reject
 from pericles.core.events import EventSink
 from pericles.core.geometry import Coord
-from pericles.core.intents import Construct, Deliver, Deposit, Intent, PlaceBuilding, Take
+from pericles.core.intents import Construct, Deliver, Deposit, Inspect, Intent, PlaceBuilding, Take
 from pericles.core.inventory import fits, transfer
 from pericles.core.state import Villager, WorldState
-from pericles.core.work import EPSILON, finish, start_work, used_tools, work_speed
+from pericles.core.work import EPSILON, finish, record_take, start_work, used_tools, work_speed
 
 
 def blocked_tiles(ctx: Context, state: WorldState) -> frozenset[Coord]:
@@ -196,6 +200,7 @@ def _complete(ctx: Context, state: WorldState, building: Building, sink: EventSi
     destroyed = dict(sorted(building.delivered.items()))
     building.delivered = {}
     sink.emit("building_completed", building=building.id, kind=building.kind, destroyed=destroyed)
+    inspection.seed_views(state, building)
     tags = ctx.registry.buildings[building.kind].tags
     for vid in sorted(state.villagers):
         villager = state.villagers[vid]
@@ -243,6 +248,22 @@ def deposit(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) ->
     sink.emit(
         "item_deposited", actor=villager.id, building=building.id, item=intent.item, qty=intent.qty
     )
+    inspection.moved(state, villager.id, building, intent.item, intent.qty, sink)
+    return None
+
+
+def inspect(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> None:
+    """An owner looks over their own store (REQ-SOC-023 AC2). A store that is not theirs is
+    ignored without a word."""
+    assert isinstance(intent, Inspect)
+    building = state.buildings.get(intent.building)
+    if building is None:
+        return reject(sink, intent, "unknown_building")
+    if storage_capacity(ctx.registry, building) == 0:
+        return reject(sink, intent, "no_storage")
+    if not near(state.villagers[intent.actor].pos, building_tiles(building, ctx.registry)):
+        return reject(sink, intent, "not_at_location")
+    inspection.inspect_store(state, intent.actor, building, sink)
     return None
 
 
@@ -257,23 +278,32 @@ def take(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> No
         return reject(sink, intent, "missing_items")
     if not fits(registry, villager.inventory, {intent.item: intent.qty}, ctx.config.carry_limit):
         return reject(sink, intent, "carry_limit")
-    transfer(registry, building.storage, villager.inventory, intent.item, intent.qty)
-    ownership = building.ownership
-    sink.emit(
-        "item_taken",
-        actor=villager.id,
-        building=building.id,
-        item=intent.item,
-        qty=intent.qty,
-        ownership=ownership.kind,
-    )
-    if not ownership.owned_by(villager.id):
+    if not may_use(villager, building, state):
+        # slow and interruptible: the items move only when the work is done (REQ-SIM-008 AC3)
+        ticks = max(
+            1, math.ceil(ctx.config.take_unowned_minutes / ctx.config.calendar.tick_minutes)
+        )
+        start_work(
+            ctx,
+            villager,
+            intent,
+            sink,
+            kind="take",
+            ident=intent.item,
+            target=building.id,
+            work=ticks,
+            speed=1.0,
+            inputs={},
+            qty=intent.qty,
+        )
         sink.emit(
-            "take_unowned",
+            "take_started",
             actor=villager.id,
             store=building.id,
             item=intent.item,
             qty=intent.qty,
-            owners=list(ownership.owners),
+            owners=list(building.ownership.owners),
         )
+        return None
+    record_take(ctx, state, villager, building, intent.item, intent.qty, sink)
     return None

@@ -7,12 +7,14 @@ from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Seq
 from dataclasses import dataclass, field
 from typing import Any, TypeVar, cast
 
-from pericles.agents.config import RELIEFS, AgentConfig
+from pericles.agents.config import RELIEFS, AgentConfig, witness_range
+from pericles.agents.social import Post, Social
 from pericles.core.buildings import (
     COMMUNAL,
     Building,
     building_tiles,
     footprint,
+    may_use,
     near,
     remaining_cost,
 )
@@ -68,6 +70,7 @@ class Decision:
     intent: Intent
     target: str | None = None
     job: str | None = None
+    template: str | None = None  # a rule-made plan's label, for its `plan_made` (not an LLM plan)
 
 
 def _ring(cx: int, cy: int, r: int) -> Iterator[tuple[int, int]]:
@@ -201,7 +204,9 @@ class View:
         index: NodeIndex,
         memory: Mapping[str, Memory],
         origins: OriginCache | None = None,
+        social: Social | None = None,
     ) -> None:
+        self.social = social
         self.ctx = ctx
         self.state = state
         self.config = config
@@ -308,15 +313,27 @@ class View:
     def tiles(self, building: Building) -> list[Coord]:
         return building_tiles(building, self.ctx.registry)
 
+    def board_for(self, villager: Villager) -> list[Post]:
+        """The latest `board_visible_posts`, newest first, if `villager` spent a tick on the
+        square within `board_recall_days`; else none (REQ-SOC-004 AC2)."""
+        if self.social is None:
+            return []
+        visited = self.social.square_visits.get(villager.id)
+        recall = self.config.board_recall_days * self.ctx.config.calendar.ticks_per_day
+        if visited is None or self.state.tick - visited > recall:
+            return []
+        seen = [p for p in reversed(self.social.board) if p.tick <= visited]  # only what was there
+        return seen[: self.config.board_visible_posts]
+
     def watchers(self, villager: Villager) -> list[Villager]:
-        """The awake adults who could see `villager`: within `witness_radius`, by id."""
+        """The awake adults who could see `villager`: within their witness range, by id."""
         return [
             other
             for _, other in sorted(self.state.villagers.items())
             if other.id != villager.id
             and other.adult
             and not sleeping(other)
-            and other.pos.manhattan(villager.pos) <= self.config.witness_radius
+            and other.pos.manhattan(villager.pos) <= witness_range(self.config, other)
         ]
 
     def home(self, villager: Villager) -> Building | None:
@@ -353,21 +370,30 @@ class View:
         return self._storage
 
     def _usable_stores(self, villager: Villager) -> tuple[Building, ...]:
-        """The stores `villager` may use and does not avoid, by id (avoidance is fixed while
-        minds decide: only `Controller.observe` changes it)."""
+        """The stores `villager` may use (their household's, then the communal ones) and does
+        not avoid, by id (avoidance is fixed while minds decide: only `Controller.observe`
+        changes it)."""
         usable = self._usable.get(villager.id)
         if usable is None:
             memory = self.memory.get(villager.id)
             avoid = memory.avoid if memory is not None else {}
             tick = self.state.tick
             communal, owners, ids = self._store_owners()
-            if villager.id in owners or any(
-                until > tick and target in ids for target, until in avoid.items()
+            if (
+                villager.id in owners
+                or (villager.partner is not None and villager.partner in owners)
+                or any(until > tick and target in ids for target, until in avoid.items())
             ):
+                # the household's stores first, then the communal ones
+                stores = self._storehouses()
+                mine = (b for b in stores if b.ownership.kind != COMMUNAL)
                 usable = tuple(
                     b
-                    for b in self._storehouses()
-                    if b.ownership.owned_by(villager.id) and avoid.get(b.id, tick) <= tick
+                    for b in (
+                        *(b for b in mine if may_use(villager, b, self.state)),
+                        *communal,
+                    )
+                    if avoid.get(b.id, tick) <= tick
                 )
             else:  # no store of its own and none avoided: just the communal ones
                 usable = communal
@@ -386,11 +412,23 @@ class View:
             )
         return self._owners
 
+    def ownership_for(self, kind: str) -> str:
+        """The ownership a placed building of `kind` gets: houses follow `house_ownership`."""
+        return self.config.house_ownership if kind == self.config.house_building else COMMUNAL
+
     def stores(self, villager: Villager) -> list[Building]:
         return sorted(
             self._usable_stores(villager),
             key=lambda b: (villager.pos.manhattan(b.origin), b.id),
         )
+
+    def visible_stores(self, villager: Villager) -> list[tuple[Building, Mapping[str, int]]]:
+        """Every complete store within `store_sight_radius` of `villager`, usable or not, with
+        its contents, nearest first (then by id)."""
+        radius = self.config.store_sight_radius
+        near = [b for b in self._storehouses() if villager.pos.manhattan(b.origin) <= radius]
+        near.sort(key=lambda b: (villager.pos.manhattan(b.origin), b.id))
+        return [(b, self.held(b)) for b in near]
 
     def room(self, building: Building) -> int:
         capacity = self.ctx.registry.buildings[building.kind].storage

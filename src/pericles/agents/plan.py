@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pericles.agents import rules
 from pericles.agents.view import View
+from pericles.core.board import square_tiles
+from pericles.core.buildings import storage_capacity
 from pericles.core.life import sleeping
 from pericles.core.state import Villager
 
@@ -30,27 +32,54 @@ Action = Literal[
     "research",
     "talk",
     "give",
+    "inspect",
+    "guard",
+    "patrol",
+    "follow",
+    "keep_watch",
+    "intervene",
+    "post",
 ]
 ACTIONS: tuple[str, ...] = typing.get_args(Action)
-NO_TARGET = frozenset({"sleep", "rest", "go_home", "move_in"})
+# What a report, accusation or accusation post says someone did (REQ-SOC-012). Defined here,
+# below the dialogue module, so that plan steps and dialogue turns share it.
+ClaimAct = Literal["took_from", "broke_promise", "other"]
+CLAIM_ACTS: tuple[str, ...] = typing.get_args(ClaimAct)
+CLAIM_FIELDS = ("accusation", "about", "act", "victim")
+NO_TARGET = frozenset({"sleep", "rest", "go_home", "move_in", "keep_watch", "post"})
+HAS_TEXT = frozenset({"post"})  # free text goes in `text`, never in a target (ADR-0021 Am. 3)
 OPTIONAL_TARGET = frozenset({"eat", "store"})
 UNLISTED = frozenset({"store"})  # accepts any item id in the packs; listing them all is noise
 HAS_ITEM = frozenset({"give"})  # takes a villager as target and an item in `item`
+# Actions whose target may be a store (then `item` names what to take or eat; ADR-0021 Am. 3)
+AT_STORE = frozenset({"take", "eat"})
+WATCH_ACTIONS = frozenset({"guard", "patrol", "follow", "keep_watch"})
 USAGE = {
     "gather": "gather <item> [qty]: collect a raw item from the land",
-    "eat": "eat [food]: eat food you carry, or fetch it from a store you may use",
+    "eat": "eat [food]: eat food you carry, or fetch it from a store; name a store you can see "
+    "in target and the food in item to choose which",
     "sleep": "sleep: go home if you have one, and sleep until rested",
     "rest": "rest [hours]: stay where you are; it relieves no need",
     "go_home": "go_home: walk home",
     "move_in": "move_in: take a bed in a house with room",
     "court": "court <villager>: ask to become partners, or accept their proposal",
     "store": "store [item] [qty]: put items you carry into a store you may use",
-    "take": "take <item> [qty]: take items from a store you may use",
+    "take": "take <item> [qty]: take items from a store; name a store you can see in target "
+    "and the item in item to choose which",
     "build": "build <building>: start or continue a building; carry its materials to it",
     "craft": "craft <recipe> [qty]: make a recipe at its workplace, qty times",
     "research": "research <technology>: study a technology at its workplace",
     "talk": "talk <villager>: walk up to them and talk",
     "give": "give <villager> <item> [qty]: hand items over",
+    "inspect": "inspect <store>: go to one of your own stores and look at what it holds",
+    "guard": "guard <building>: stand at a building and watch; you see acts from farther away",
+    "patrol": "patrol <building>: walk around a building and watch; you see acts from farther away",
+    "follow": "follow <villager>: stay close to them and watch",
+    "keep_watch": "keep_watch: stay awake where you are and watch; tiredness builds more slowly",
+    "intervene": "intervene <villager>: walk up to them and stop what they are doing",
+    "post": "post: walk to the town-square board and pin a short notice; put the notice in text. "
+    "To accuse a villager, also set accusation to true, about to them, act to took_from, "
+    "broke_promise or other, and victim to who it was done to (or null)",
 }
 
 
@@ -61,6 +90,22 @@ class Step(BaseModel):
     target: str | None = None
     item: str | None = None  # only for `give`: what to hand over
     qty: int | None = Field(default=None, ge=1)
+    text: str | None = None  # only for `post`: the notice
+    # only for an accusation `post` (REQ-SOC-012): who did what to whom
+    accusation: bool | None = None
+    about: str | None = None
+    act: ClaimAct | None = None
+    victim: str | None = None
+
+
+def step_payload(step: Step) -> dict[str, Any]:
+    """`step` as event and snapshot data; `text` and the claim fields appear only on a step
+    that has them."""
+    data = step.model_dump(mode="json")
+    for key in ("text", *CLAIM_FIELDS):
+        if data[key] is None:
+            del data[key]
+    return data
 
 
 class Plan(BaseModel):
@@ -79,7 +124,10 @@ class Catalog:
 
     targets: Mapping[str, tuple[str, ...]]
     unavailable: Mapping[str, str] = field(default_factory=dict)
-    items: tuple[str, ...] = ()  # every item id in the packs, for `give`
+    items: tuple[str, ...] = ()  # every item id in the packs, for `give`, `take` and `eat`
+    stores: tuple[str, ...] = ()  # the stores the villager can see, valid targets of `take`/`eat`
+    villagers: tuple[str, ...] = ()  # whom an accusation may name: every villager but oneself
+    victims: tuple[str, ...] = ()  # whom it may say was wronged: anyone known, oneself included
 
     def lines(self) -> list[str]:
         out = []
@@ -121,6 +169,14 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
             if qty > 0
         }
     )
+    seen_stores = tuple(building.id for building, _ in view.visible_stores(villager))
+    own_stores = tuple(
+        sorted(
+            b.id
+            for b in state.buildings.values()
+            if villager.id in b.ownership.owners and storage_capacity(registry, b) > 0
+        )
+    )
     partners: tuple[str, ...] = ()
     if villager.partner is None:
         partners = tuple(
@@ -139,6 +195,15 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
         for _, other in sorted(state.villagers.items())
         if other.id != villager.id and villager.pos.manhattan(other.pos) <= radius
     ]
+    watchable = tuple(
+        sorted(
+            b.id
+            for b in state.buildings.values()
+            if villager.pos.manhattan(b.origin) <= radius
+            or villager.id in b.ownership.owners
+            or b.id == villager.home
+        )
+    )
     partners_to_talk = tuple(o.id for o in in_sight if talkable(o))
     researchable = sorted(
         tech.id
@@ -154,15 +219,20 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
     targets: dict[str, tuple[str, ...]] = {action: () for action in NO_TARGET}
     targets |= {
         "gather": tuple(gatherable),
-        "eat": tuple(view.foods),
+        "eat": (*view.foods, *seen_stores),
         "store": tuple(sorted(registry.items)),
-        "take": tuple(stocked),
+        "take": (*stocked, *seen_stores),
         "court": partners,
         "build": tuple(sorted(k for k in registry.buildings if ctx.available(state, villager, k))),
         "craft": tuple(sorted(r for r in registry.recipes if ctx.available(state, villager, r))),
         "research": tuple(researchable),
         "talk": partners_to_talk,
         "give": tuple(o.id for o in in_sight),
+        "inspect": own_stores,
+        "guard": watchable,
+        "patrol": watchable,
+        "follow": tuple(o.id for o in in_sight),
+        "intervene": tuple(o.id for o in in_sight),
     }
     unavailable = {}
     hunger, eat_at = view.level(villager, "eat"), view.config.act_at["eat"]
@@ -170,10 +240,20 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
         unavailable["eat"] = (
             f"you are not hungry enough (eating works from {eat_at:.0f}, you are at {hunger:.0f})"
         )
+    if not square_tiles(ctx, state):
+        unavailable["post"] = "there is no town-square board yet"
     limit = view.config.dialogues_per_day
     if started_today >= limit:
         unavailable["talk"] = talk_limit(limit, started_today)
-    return Catalog(targets, unavailable, tuple(sorted(registry.items)))
+    known = {*state.villagers, *state.dead}
+    return Catalog(
+        targets,
+        unavailable,
+        tuple(sorted(registry.items)),
+        seen_stores,
+        tuple(sorted(known - {villager.id})),
+        tuple(sorted(known)),
+    )
 
 
 def talk_limit(limit: int, started: int) -> str:
@@ -184,14 +264,39 @@ def _listing(valid: tuple[str, ...]) -> str:
     return ", ".join(valid) if valid else "none right now"
 
 
+def _claim_problem(step: Step, i: int, catalog: Catalog) -> str | None:
+    """Why the claim fields of `step` are wrong, or None (REQ-SOC-012)."""
+    # `accusation: false` is what a model writes on every step; it means no claim
+    given = [key for key in CLAIM_FIELDS if getattr(step, key) not in (None, False)]
+    if given and step.action not in HAS_TEXT:
+        return f"steps[{i}].{given[0]}: only post takes {given[0]}"
+    if step.about is not None and step.about not in catalog.villagers:
+        return f"steps[{i}].about: {step.about!r} is not a villager you can name"
+    if step.victim is not None and step.victim not in catalog.victims:
+        return f"steps[{i}].victim: {step.victim!r} is not a villager you know"
+    if step.accusation:
+        if step.about is None:
+            return f"steps[{i}].about: an accusation needs about"
+        if step.act is None:
+            return f"steps[{i}].act: an accusation needs act, one of {', '.join(CLAIM_ACTS)}"
+    elif step.about is not None or step.act is not None or step.victim is not None:
+        return f"steps[{i}].accusation: set accusation to true to make a claim"
+    return None
+
+
 def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
     """None if every step's action and target is in `catalog`; else the first problem."""
     if len(plan.steps) > max_steps:
         return f"steps: at most {max_steps} steps, got {len(plan.steps)}"
     for i, step in enumerate(plan.steps):
         where = f"steps[{i}].target"
-        if step.item is not None and step.action not in HAS_ITEM:
+        if step.item is not None and step.action not in HAS_ITEM | AT_STORE:
             return f"steps[{i}].item: {step.action} takes no item (only give does)"
+        if step.action in HAS_TEXT and not (step.text and step.text.strip()):
+            return f"steps[{i}].text: {step.action} needs the notice in text"
+        problem = _claim_problem(step, i, catalog)
+        if problem is not None:
+            return problem
         # hunger rises while earlier steps run, so `eat` is only checked as the first step
         if step.action in catalog.unavailable and (step.action != "eat" or i == 0):
             reason = catalog.unavailable[step.action]
@@ -210,15 +315,24 @@ def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
             )
         if step.action in HAS_ITEM and step.item not in catalog.items:
             return f"steps[{i}].item: {step.action} needs an item id; got {step.item!r}"
+        if step.action in AT_STORE:
+            at_store = step.target in catalog.stores
+            if step.item is not None and not at_store:
+                return f"steps[{i}].item: {step.action} takes an item only with a store as target"
+            if step.item is not None and step.item not in catalog.items:
+                return f"steps[{i}].item: {step.action} needs an item id; got {step.item!r}"
+            if at_store and step.item is None and step.action == "take":
+                return f"steps[{i}].item: take from a store needs an item id"
     return None
 
 
 def normalised(plan: Plan) -> Plan:
-    """`plan` with a stray `item` handled: only `give` has one. Elsewhere a model that put the
-    resource in `item` meant it as the target, so it fills a missing target and is then dropped."""
+    """`plan` with a stray `item` handled: only `give` has one, and `take`/`eat` when they name
+    a store. Elsewhere a model that put the resource in `item` meant it as the target, so it
+    fills a missing target and is then dropped."""
     steps = tuple(
         s
-        if s.action in HAS_ITEM or s.item is None
+        if s.action in HAS_ITEM or s.item is None or (s.action in AT_STORE and s.target is not None)
         else s.model_copy(
             update={
                 "target": s.item if s.target is None and s.action not in NO_TARGET else s.target,
@@ -278,4 +392,6 @@ def plan_schema(catalog: Catalog, limit: int) -> dict[str, Any]:
     targets = sorted({t for valid in catalog.targets.values() for t in valid})
     props["target"] = nullable_enum(targets, limit, props["target"])
     props["item"] = nullable_enum(sorted(catalog.items), limit, props["item"])
+    props["about"] = nullable_enum(sorted(catalog.villagers), limit, props["about"])
+    props["victim"] = nullable_enum(sorted(catalog.victims), limit, props["victim"])
     return schema

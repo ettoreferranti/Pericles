@@ -12,6 +12,7 @@ from pericles.core.buildings import (
     Building,
     Ownership,
     housing_capacity,
+    may_use,
     storage_capacity,
 )
 from pericles.core.context import Context, reject
@@ -169,13 +170,6 @@ def occupants(state: WorldState, building_id: str) -> int:
     return len(residents) + sum(1 for v in residents if v.pregnancy is not None)
 
 
-def _may_live_in(villager: Villager, building: Building) -> bool:
-    ownership = building.ownership
-    return ownership.owned_by(villager.id) or (
-        villager.partner is not None and ownership.owned_by(villager.partner)
-    )
-
-
 def set_home(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> None:
     assert isinstance(intent, SetHome)
     villager = state.villagers[intent.actor]
@@ -187,7 +181,7 @@ def set_home(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -
     capacity = housing_capacity(ctx.registry, building)
     if capacity == 0:
         return reject(sink, intent, "not_housing")
-    if not _may_live_in(villager, building):
+    if not may_use(villager, building, state):
         return reject(sink, intent, "not_owner")
     if villager.home != building.id:
         incoming = 1 + (1 if villager.pregnancy is not None else 0)

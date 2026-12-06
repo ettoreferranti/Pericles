@@ -6,12 +6,33 @@ import math
 from dataclasses import dataclass, field
 
 from pericles.core.calendar import Calendar
+from pericles.core.state import Villager
+from pericles.core.watch import AT_BUILDING
 
 RELIEFS = ("eat", "sleep", "shelter")
 MAX_LEVEL = 100.0
-TRIGGERS = ("idle", "step_completed", "step_failed", "need", "periodic", "dialogue")  # ADR-0018 §2
+HOUSE_OWNERSHIP = ("communal", "personal")
+# ADR-0018 §2; saw_take and interrupted arrive with intervention (REQ-SOC-022)
+TRIGGERS = (
+    "idle",
+    "step_completed",
+    "step_failed",
+    "need",
+    "periodic",
+    "dialogue",
+    "saw_take",
+    "interrupted",
+)
 # step_completed is off by default: a finished step moves on to the next step (ADR-0018 §2).
-DEFAULT_TRIGGERS = ("idle", "step_failed", "need", "periodic", "dialogue")
+DEFAULT_TRIGGERS = (
+    "idle",
+    "step_failed",
+    "need",
+    "periodic",
+    "dialogue",
+    "saw_take",
+    "interrupted",
+)
 STEERING = (
     "you must obey",
     "you must follow the law",
@@ -37,10 +58,18 @@ PLAN_ACTIONS = (
     "research",
     "talk",
     "give",
+    "inspect",
+    "guard",
+    "patrol",
+    "follow",
+    "keep_watch",
+    "intervene",
+    "post",
 )
 MINUTES_PER_HOUR = 60  # a unit, not a parameter
 HOURS_PER_DAY = 24  # a unit, not a parameter
 MAX_IMPORTANCE = 10  # the scale of memory importance (spec §5.2)
+FLOAT_DIGITS = 9  # products of weights are compared to caps after rounding off float noise
 MAX_TRUST_DELTA = 2.0  # trust spans [-1, 1], so one change cannot exceed its whole width
 
 
@@ -48,6 +77,14 @@ def day_and_year(calendar: Calendar, tick: int) -> tuple[int, int]:
     """The 1-based day of the year and the 1-based year of `tick`."""
     when = calendar.time_of(tick)
     return when.day % calendar.days_per_year + 1, when.year + 1
+
+
+def witness_range(config: AgentConfig, villager: Villager) -> int:
+    """How far `villager` witnesses: `watch_radius` while guarding or patrolling, else
+    `witness_radius`."""
+    watch = villager.watch
+    guarding = watch is not None and watch.mode in AT_BUILDING
+    return config.watch_radius if guarding else config.witness_radius
 
 
 def ticks_for_hours(tick_minutes: int, hours: float) -> int:
@@ -89,6 +126,8 @@ def _memory_importance() -> dict[str, int]:
         "taught": 6,
         "help_refused": 6,
         "dialogue_declined": 3,
+        "loss_discovered": 7,
+        "intervened": 7,
     }
 
 
@@ -118,6 +157,37 @@ class RoutineConfig:
 
 
 @dataclass(frozen=True)
+class ScriptedConfig:
+    """The scripted mind's optional rules (REQ-AGT-008 AC3)."""
+
+    opportunist: bool = False  # a hungry scripted adult takes from a private store, unseen
+    opportunist_take_qty: int = 3  # food items such a take asks for
+
+
+WITNESSED_ACTS = ("take_unowned", "intervened", "gift")  # acts a witness trusts less or more for
+HEARSAY_ACTS = ("took_from", "broke_promise", "other")  # the claim acts (plan.CLAIM_ACTS)
+VICTIM_ACTS = ("take_unowned",)  # acts whose victim, if present, feels them more
+
+
+def _witnessed() -> dict[str, float]:
+    return {"take_unowned": -0.2, "intervened": 0.1, "gift": 0.1}
+
+
+def _hearsay() -> dict[str, float]:
+    return {"took_from": -0.3, "broke_promise": -0.2, "other": 0.0}
+
+
+@dataclass(frozen=True)
+class ReputationConfig:
+    """How trust moves (REQ-SOC-013): by act kind for what a villager saw, by claim act for what
+    they were told, the latter times their trust in the teller (mapped to 0..1)."""
+
+    witnessed: dict[str, float] = field(default_factory=_witnessed)
+    victim_factor: float = 1.5  # the victim of a witnessed act feels its weight this much more
+    hearsay: dict[str, float] = field(default_factory=_hearsay)
+
+
+@dataclass(frozen=True)
 class AgentConfig:
     # Need levels at which a villager acts, and at which it drops its work (ADR-0016 §2-§3)
     act_at: dict[str, float] = field(default_factory=_act_at)
@@ -132,6 +202,7 @@ class AgentConfig:
     # Building
     house_building: str = "house"
     store_building: str = "storehouse"
+    house_ownership: str = "communal"  # who owns a house its builder places (HOUSE_OWNERSHIP)
     site_search_radius: int = 12
     site_gap: int = 1
     max_builders: int = 3
@@ -145,6 +216,7 @@ class AgentConfig:
     couples: bool = True
     # Plan minds (ADR-0018)
     perception_radius: int = 12
+    store_sight_radius: int = 8  # stores within this distance are listed in the prompt (M3b)
     replan_hours: float = 6.0
     fallback_hours: float = 1.0
     stall_hours: float = 1.0  # a plan failing this soon with no step done falls back (§5)
@@ -154,7 +226,7 @@ class AgentConfig:
     prompt_budget_tokens: int = 2000
     chars_per_token: float = 4.0
     triggers: tuple[str, ...] = DEFAULT_TRIGGERS
-    plan_template: str = "plan.v4"
+    plan_template: str = "plan.v5"  # M3b template; v4 stays pinned
     steering_phrases: tuple[str, ...] = STEERING
     drawn_traits: int = 0
     # Memory and recall (ADR-0019)
@@ -180,16 +252,59 @@ class AgentConfig:
     max_dialogue_turns: int = 6
     dialogue_turn_minutes: int = 5
     dialogues_per_day: int = 2
-    dialogue_template: str = "dialogue.v2"
+    dialogue_template: str = "dialogue.v3"
     witness_radius: int = 6
     witness_importance: dict[str, int] = field(default_factory=_witness_importance)
+    # Watching (M3b): guards and patrollers witness from `watch_radius`; each watch lasts
+    # `watch_minutes`; a patrol walks a loop of `patrol_radius` around its building.
+    watch_radius: int = 12
+    watch_minutes: int = 120
+    patrol_radius: int = 4
+    follow_distance: int = 2
+    # The town-square board (M3b): visitors within `board_recall_days` see the latest posts
+    board_visible_posts: int = 5
+    board_recall_days: int = 2
+    # Hearsay (M3b): a report passes on at most `hearsay_chain_max` names of who told whom, and
+    # a hearsay memory has `hearsay_importance` (1..10)
+    hearsay_chain_max: int = 4
+    hearsay_importance: int = 5
+    # Reputation (M3b, REQ-SOC-013)
+    reputation: ReputationConfig = field(default_factory=ReputationConfig)
     # Hybrid minds (ADR-0021)
     routine: RoutineConfig = field(default_factory=RoutineConfig)
+    # Scripted minds (REQ-AGT-008)
+    scripted: ScriptedConfig = field(default_factory=ScriptedConfig)
 
     def __post_init__(self) -> None:
         problems = _problems(self)
         if problems:
             raise ValueError("; ".join(problems))
+
+
+def _reputation_checks(c: AgentConfig) -> list[tuple[bool, str]]:
+    r, cap = c.reputation, c.opinion_max_delta
+    return [
+        (
+            set(r.witnessed) <= set(WITNESSED_ACTS),
+            f"reputation.witnessed keys must be among {WITNESSED_ACTS}",
+        ),
+        (
+            set(r.hearsay) == set(HEARSAY_ACTS),
+            f"reputation.hearsay must give a weight for each of {HEARSAY_ACTS}",
+        ),
+        (r.victim_factor >= 1, "reputation.victim_factor must be at least 1"),
+        (
+            all(
+                round(abs(w) * (r.victim_factor if act in VICTIM_ACTS else 1), FLOAT_DIGITS) <= cap
+                for act, w in r.witnessed.items()
+            ),
+            "reputation.witnessed: a weight (times victim_factor, for a victim) exceeds the cap",
+        ),
+        (
+            all(round(abs(w), FLOAT_DIGITS) <= cap for w in r.hearsay.values()),
+            "reputation.hearsay: a weight exceeds opinion_max_delta",
+        ),
+    ]
 
 
 def _problems(c: AgentConfig) -> list[str]:
@@ -239,6 +354,7 @@ def _problems(c: AgentConfig) -> list[str]:
         c.idle_ticks,
         c.max_builders,
         c.perception_radius,
+        c.store_sight_radius,
         c.max_plan_steps,
         c.prompt_budget_tokens,
     )
@@ -250,6 +366,7 @@ def _problems(c: AgentConfig) -> list[str]:
         (all(v >= 0 for v in non_negative), "amounts, weights and radii must be non-negative"),
         (all(v > 0 for v in positive), "cells, tick counts and builder limits must be positive"),
         (bool(c.house_building and c.store_building), "building ids must be non-empty"),
+        (c.house_ownership in HOUSE_OWNERSHIP, f"house_ownership must be one of {HOUSE_OWNERSHIP}"),
         (
             all(
                 v > 0
@@ -313,15 +430,28 @@ def _problems(c: AgentConfig) -> list[str]:
         (c.dialogue_turn_minutes >= 1, "dialogue_turn_minutes must be at least 1"),
         (c.dialogues_per_day >= 0, "dialogues_per_day must be non-negative"),
         (c.witness_radius >= 1, "witness_radius must be at least 1"),
+        (c.watch_radius > c.witness_radius, "watch_radius must exceed witness_radius"),
+        (c.watch_minutes >= 1, "watch_minutes must be at least 1"),
+        (c.patrol_radius >= 1, "patrol_radius must be at least 1"),
+        (c.follow_distance >= 1, "follow_distance must be at least 1"),
+        (c.board_visible_posts >= 1, "board_visible_posts must be at least 1"),
+        (c.board_recall_days >= 1, "board_recall_days must be at least 1"),
+        (c.hearsay_chain_max >= 1, "hearsay_chain_max must be at least 1"),
+        (
+            1 <= c.hearsay_importance <= MAX_IMPORTANCE,
+            f"hearsay_importance must be in 1..{MAX_IMPORTANCE}",
+        ),
         (
             all(1 <= v <= MAX_IMPORTANCE for v in c.witness_importance.values()),
             f"witness_importance values must be in 1..{MAX_IMPORTANCE}",
         ),
+        *_reputation_checks(c),
         (set(c.routine.needs) <= set(RELIEFS), f"routine.needs must be among {RELIEFS}"),
         (
             set(c.routine.repeatable) <= set(PLAN_ACTIONS),
             f"routine.repeatable must be among {PLAN_ACTIONS}",
         ),
         (c.routine.max_in_row >= 1, "routine.max_in_row must be at least 1"),
+        (c.scripted.opportunist_take_qty >= 1, "scripted.opportunist_take_qty must be at least 1"),
     ]
     return [message for ok, message in checks if not ok]

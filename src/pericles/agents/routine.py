@@ -11,7 +11,8 @@ from pericles.agents.plan import Catalog, Plan, Step
 from pericles.agents.view import View
 from pericles.core.state import Villager
 
-ALWAYS_LLM = ("periodic", "dialogue")
+# Never rule-made: a guard weighing a theft, or a villager just stopped, is the LLM's to decide
+ALWAYS_LLM = ("periodic", "dialogue", "saw_take", "interrupted")
 STANDING_TRIGGERS = frozenset({"idle", "step_completed"})
 REASON = "routine"
 

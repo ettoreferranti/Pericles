@@ -10,6 +10,7 @@ from pericles.core.state import Villager, WorldState
 from pericles.experiment.defaults import DEFAULT_CALENDAR, default_config
 
 BUILDINGS = {
+    "board",
     "house",
     "storehouse",
     "farm",

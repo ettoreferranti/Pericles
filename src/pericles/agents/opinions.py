@@ -29,14 +29,16 @@ class Opinions:
 
     def adjust(
         self, holder: str, other: str, delta: float, note: str | None, config: AgentConfig
-    ) -> None:
-        """Move trust by `delta` (capped per update, kept in [-1, 1]); None keeps the old note."""
+    ) -> float:
+        """Move trust by `delta` (capped per update, kept in [-1, 1]); None keeps the old note.
+        Returns how far trust really moved."""
         cap = config.opinion_max_delta
         step = max(-cap, min(cap, delta))
         old = self.get(holder, other) or Opinion(0.0, "")
         trust = max(-MAX_TRUST, min(MAX_TRUST, old.trust + step))
         kept = old.note if note is None else note[: config.opinion_note_chars]
         self.held.setdefault(holder, {})[other] = Opinion(trust, kept)
+        return trust - old.trust
 
     def prune(self, alive: Collection[str]) -> None:
         """The dead hold no opinions; the living keep what they think of them."""

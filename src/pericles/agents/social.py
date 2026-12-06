@@ -3,12 +3,24 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Any
 
-from pericles.agents.config import AgentConfig, day_and_year
-from pericles.agents.memories import Embed, MemoryItem, MemoryStore, notable, witnessed
-from pericles.agents.opinions import Opinions
+from pericles.agents.config import AgentConfig, day_and_year, witness_range
+from pericles.agents.memories import (
+    Embed,
+    MemoryItem,
+    MemoryStore,
+    claim_text,
+    discovered,
+    notable,
+    store_name,
+    witnessed,
+)
+from pericles.agents.opinions import MAX_TRUST, Opinions
+from pericles.core.board import POSTED, on_square
 from pericles.core.calendar import Calendar
+from pericles.core.context import Context
 from pericles.core.events import Event
 from pericles.core.geometry import Coord
 from pericles.core.life import sleeping
@@ -17,6 +29,10 @@ from pericles.llm.backend import BackendError
 from pericles.llm.types import EmbedRequest, Vector
 
 WITNESSED = "witnessed"
+HEARSAY = "hearsay"
+REPORTED = "reported"
+ACCUSED = "accused"
+TRUST_CHANGED = "trust_changed"  # log-only: why trust moved (witnessed or hearsay), for analysis
 BUILDING_COMPLETED = "building_completed"
 
 # Opinion rules: event kind -> (who holds the opinion, whom it is about, whether the other
@@ -35,10 +51,84 @@ OPINION_RULES: dict[str, tuple[str, str, bool, str]] = {
 }
 
 
+def _you(vid: str, listener: str, names: Mapping[str, str]) -> str:
+    return "you" if vid == listener else names.get(vid, vid)
+
+
+def _said(about: str, act: str, victim: str | None, listener: str, names: Mapping[str, str]) -> str:
+    """ "Hugo took something from Cora": a claim as the listener hears it."""
+    who = None if victim is None else _you(victim, listener, names)
+    return f"{_you(about, listener, names)} {claim_text(act, who)}"
+
+
+def _accuses(event: Event) -> bool:
+    """Whether `event` is a board post that accuses someone of something."""
+    d = event.data
+    return (
+        event.kind == POSTED
+        and bool(d["accusation"])
+        and d["about"] is not None
+        and d["act"] is not None
+    )
+
+
+def _board_accusation(data: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "actor": data["actor"],
+        "listener": None,
+        "about": data["about"],
+        "act": data["act"],
+        "victim": data["victim"],
+        "via": "board",
+    }
+
+
 def _party(event: Event, key: str) -> str:
     name, _, index = key.partition("/")
     value = event.data[name]
     return str(value[int(index)] if index else value)
+
+
+@dataclass(frozen=True)
+class Post:
+    """A notice on the town-square board; the claim fields are set for an accusation."""
+
+    post_id: str
+    tick: int
+    actor: str
+    text: str
+    accusation: bool
+    about: str | None
+    act: str | None
+    victim: str | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "post_id": self.post_id,
+            "tick": self.tick,
+            "actor": self.actor,
+            "text": self.text,
+            "accusation": self.accusation,
+            "about": self.about,
+            "act": self.act,
+            "victim": self.victim,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Post:
+        def opt(key: str) -> str | None:
+            return None if data.get(key) is None else str(data[key])
+
+        return cls(
+            str(data["post_id"]),
+            int(data["tick"]),
+            str(data["actor"]),
+            str(data["text"]),
+            bool(data.get("accusation", False)),
+            opt("about"),
+            opt("act"),
+            opt("victim"),
+        )
 
 
 class Social:
@@ -48,6 +138,11 @@ class Social:
         self.goals: dict[str, tuple[str, ...]] = {}
         self.positions: dict[str, Coord] = {}
         self.partners: dict[str, str] = {}  # last-known links, which death clears in the world
+        self.board: list[Post] = []  # every post made, oldest first
+        self.square_visits: dict[str, int] = {}  # villager -> last tick spent on the square
+        # (reader, post_id) pairs already turned into hearsay (REQ-SOC-012)
+        self.read_posts: set[tuple[str, str]] = set()
+        self._events: list[tuple[str, dict[str, Any]]] = []  # agent events for the controller
         # By text: memories and recall queries alike; rebuilt on resume, never saved.
         self.vectors: dict[str, Vector] = {}
 
@@ -55,6 +150,71 @@ class Social:
         """Record where every living villager is and who their partner is."""
         self.positions = {vid: v.pos for vid, v in state.villagers.items()}
         self.partners = {vid: v.partner for vid, v in state.villagers.items() if v.partner}
+
+    def take_events(self) -> list[tuple[str, dict[str, Any]]]:
+        """The agent events formed since the last call (`accused` for a post made)."""
+        out, self._events = self._events, []
+        return out
+
+    def visit_square(
+        self,
+        state: WorldState,
+        ctx: Context,
+        config: AgentConfig | None = None,
+        embed: Embed | None = None,
+        *,
+        calendar: Calendar | None = None,
+    ) -> None:
+        """Note each adult within `square_radius` of a complete board as a visitor this tick.
+        With a `config`, a visitor reads the posts they see: each accusation post not read
+        before becomes one hearsay memory, the poster as source (REQ-SOC-012); with a `calendar`, it
+        also moves the reader's trust in the accused (REQ-SOC-013)."""
+        visitors = [
+            vid
+            for vid, v in sorted(state.villagers.items())
+            if v.adult and on_square(ctx, state, v.pos)
+        ]
+        for vid in visitors:
+            self.square_visits[vid] = state.tick
+        if config is None:
+            return
+        names = {vid: v.name for vid, v in state.villagers.items()}
+        names.update((vid, d.name) for vid, d in state.dead.items())
+        latest = [p for p in reversed(self.board) if p.tick <= state.tick]
+        shown = list(reversed(latest[: config.board_visible_posts]))  # oldest first
+        added: list[tuple[str, MemoryItem]] = []
+        for vid in visitors:
+            for post in shown:
+                claimed = post.accusation and post.about is not None and post.act is not None
+                if not claimed or post.actor == vid or (vid, post.post_id) in self.read_posts:
+                    continue
+                self.read_posts.add((vid, post.post_id))
+                added.append((vid, self._post_hearsay(post, vid, names, config)))
+        self.ensure_vectors((item.text for _, item in added), state.tick, embed)
+        for vid, item in added:
+            self.memories.add(vid, item, config.memory_max)
+            if calendar is not None:
+                self._trust_hearsay(vid, item, config, names, calendar)
+
+    @staticmethod
+    def _post_hearsay(
+        post: Post, reader: str, names: Mapping[str, str], config: AgentConfig
+    ) -> MemoryItem:
+        assert post.about is not None and post.act is not None
+        what = _said(post.about, post.act, post.victim, reader, names)
+        text = (
+            f"{names.get(post.actor, post.actor)} posted on the town-square board that "
+            f"{what}: '{post.text}'"
+        )
+        return MemoryItem(
+            post.tick,
+            text,
+            config.hearsay_importance,
+            (post.about,),
+            HEARSAY,
+            (post.actor,)[: config.hearsay_chain_max],
+            (post.act, post.victim),
+        )
 
     def observe(
         self,
@@ -89,18 +249,62 @@ class Social:
                 continue
             text, actor = seen
             item = MemoryItem(event.tick, text, importance, (actor,), WITNESSED)
-            added.extend(
-                (vid, item) for vid in self._onlookers(state, actor, config.witness_radius)
-            )
+            added.extend((vid, item) for vid in self._onlookers(state, actor, config))
+        for event in events:
+            lost = discovered(event, state, calendar)
+            importance = config.memory_importance.get(event.kind)
+            if lost is not None and importance is not None and lost[0] in state.villagers:
+                # only the owner finds out, and the memory is about no one
+                added.append((lost[0], MemoryItem(event.tick, lost[1], importance, (), WITNESSED)))
+        for event in events:
+            if event.kind == REPORTED and str(event.data["listener"]) in state.villagers:
+                heard = self._hearsay(event, names, config)
+                if heard is not None:
+                    added.append((str(event.data["listener"]), heard))
         self.ensure_vectors((item.text for _, item in added), state.tick, embed)
         for vid, item in added:
             self.memories.add(vid, item, config.memory_max)
         self._apply_opinion_rules(events, config, calendar)
+        for vid, item in added:
+            self._trust_hearsay(vid, item, config, names, calendar)
+        for event in events:
+            self._trust_witnessed(state, event, config, names, calendar)
+        self._events.extend((ACCUSED, _board_accusation(e.data)) for e in events if _accuses(e))
+        self.board.extend(
+            Post(
+                str(e.data["post_id"]),
+                e.tick,
+                str(e.data["actor"]),
+                str(e.data["text"]),
+                bool(e.data["accusation"]),
+                None if e.data["about"] is None else str(e.data["about"]),
+                None if e.data["act"] is None else str(e.data["act"]),
+                None if e.data["victim"] is None else str(e.data["victim"]),
+            )
+            for e in events
+            if e.kind == POSTED
+        )
+        for vid in [v for v in self.square_visits if v not in state.villagers]:
+            del self.square_visits[vid]
+        self.read_posts = {(v, p) for v, p in self.read_posts if v in state.villagers}
         self.memories.prune(state.villagers)
         self.opinions.prune(state.villagers)
         for vid in [v for v in self.goals if v not in state.villagers]:
             del self.goals[vid]
         return added
+
+    @staticmethod
+    def _hearsay(event: Event, names: Mapping[str, str], config: AgentConfig) -> MemoryItem | None:
+        """What the listener of a `reported` event now holds: the claim, with the speaker added
+        in front of the chain the speaker had it by (REQ-SOC-012)."""
+        d = event.data
+        speaker, listener, about, act = (str(d[k]) for k in ("actor", "listener", "about", "act"))
+        victim = None if d["victim"] is None else str(d["victim"])
+        chain = (speaker, *(str(c) for c in d["chain"]))[: config.hearsay_chain_max]
+        what = _said(about, act, victim, listener, names)
+        text = f"{names.get(speaker, speaker)} told you that {what}: '{d['say']}'"
+        item = MemoryItem(event.tick, text, config.hearsay_importance, (about,), HEARSAY)
+        return replace(item, chain=chain, claim=(act, victim))
 
     def _apply_opinion_rules(
         self, events: Sequence[Event], config: AgentConfig, calendar: Calendar
@@ -117,6 +321,84 @@ class Social:
             self.opinions.adjust(holder, other, delta, note, config)
             if mutual:
                 self.opinions.adjust(other, holder, delta, note, config)
+
+    def _trust_witnessed(
+        self,
+        state: WorldState,
+        event: Event,
+        config: AgentConfig,
+        names: Mapping[str, str],
+        calendar: Calendar,
+    ) -> None:
+        """Move each witness's trust by the weight of the act they saw (REQ-SOC-013 AC1). A theft
+        weighs `victim_factor` times as much to its victim. The one acted on, if any, learns
+        nothing here; a lost store names no one."""
+        rep = config.reputation
+        d = event.data
+        if event.kind == "take_unowned":
+            actor, owners, store = str(d["actor"]), {str(o) for o in d["owners"]}, str(d["store"])
+        elif event.kind == "intervened" and d["store"] is not None:
+            building = state.buildings.get(str(d["store"]))
+            if building is None:
+                return
+            actor, owners, store = str(d["actor"]), set(building.ownership.owners), str(d["store"])
+        elif event.kind == "gift":
+            actor, owners, store = str(d["giver"]), set(), ""
+        else:
+            return
+        weight = rep.witnessed.get(event.kind, 0.0)
+        building = state.buildings.get(store)
+        where = "" if building is None else store_name(building, names)
+        who = names.get(actor, actor)
+        day, _ = day_and_year(calendar, event.tick)
+        notes = {
+            "take_unowned": f"saw {who} take from {where}, day {day}",
+            "intervened": f"saw {who} stop a take from {where}, day {day}",
+            "gift": f"saw {who} give a gift, day {day}",
+        }
+        for vid in self._onlookers(state, actor, config):
+            if event.kind == "intervened" and vid not in owners:
+                continue
+            victim = event.kind == "take_unowned" and vid in owners
+            delta = weight * (rep.victim_factor if victim else 1.0)
+            moved = self.opinions.adjust(vid, actor, delta, notes[event.kind], config)
+            self._log_trust(vid, actor, WITNESSED, event.kind, moved)
+
+    def _trust_hearsay(
+        self,
+        listener: str,
+        item: MemoryItem,
+        config: AgentConfig,
+        names: Mapping[str, str],
+        calendar: Calendar,
+    ) -> None:
+        """Move the listener's trust in the one accused by what they were told: the claim's
+        weight times credence in the teller, `(trust + 1) / 2`. Nothing moves when the teller is
+        fully distrusted, the claim weighs nothing, the listener is the accused, or the listener
+        was already in the chain (it is their own word coming back)."""
+        if item.source != HEARSAY or item.claim is None or not item.chain or not item.about:
+            return
+        act, victim = item.claim
+        about, source = item.about[0], item.chain[0]
+        if about == listener or source == listener or listener in item.chain:
+            return
+        known = self.opinions.get(listener, source)
+        trust = known.trust if known else 0.0
+        credence = (trust + MAX_TRUST) / (MAX_TRUST + MAX_TRUST)
+        delta = config.reputation.hearsay.get(act, 0.0) * credence
+        if delta == 0:
+            return
+        day, _ = day_and_year(calendar, item.tick)
+        what = _said(about, act, victim, listener, names)
+        note = f"heard from {names.get(source, source)} that {what}, day {day}"
+        moved = self.opinions.adjust(listener, about, delta, note, config)
+        self._log_trust(listener, about, HEARSAY, act, moved)
+
+    def _log_trust(self, holder: str, other: str, source: str, act: str, moved: float) -> None:
+        """Note a trust change for the event log (analysis only: never perceived or remembered)."""
+        if moved != 0:
+            data = {"holder": holder, "other": other, "source": source, "act": act, "delta": moved}
+            self._events.append((TRUST_CHANGED, data))
 
     def ensure_vectors(self, texts: Iterable[str], tick: int, embed: Embed | None) -> None:
         """Embed the texts we hold no vector for, in one call.
@@ -154,15 +436,18 @@ class Social:
             or any(state.villagers[vid].pos.manhattan(p) <= radius for p in points)
         ]
 
-    def _onlookers(self, state: WorldState, actor: str, radius: int) -> list[str]:
-        """Awake adults other than `actor` within `radius` of them, by id."""
+    def _onlookers(self, state: WorldState, actor: str, config: AgentConfig) -> list[str]:
+        """Awake adults other than `actor` within their witness range of them, by id."""
         where = self._where(state, actor)
         if where is None:
             return []
         return [
             vid
             for vid, v in sorted(state.villagers.items())
-            if vid != actor and v.adult and not sleeping(v) and v.pos.manhattan(where) <= radius
+            if vid != actor
+            and v.adult
+            and not sleeping(v)
+            and v.pos.manhattan(where) <= witness_range(config, v)
         ]
 
     def _where(self, state: WorldState, vid: str) -> Coord | None:
@@ -183,18 +468,25 @@ class Social:
         return dead.parents if dead is not None else ()
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "memories": self.memories.to_dict(),
             "opinions": self.opinions.to_dict(),
             "goals": {vid: list(g) for vid, g in sorted(self.goals.items())},
             "positions": {vid: list(p) for vid, p in sorted(self.positions.items())},
             "partners": dict(sorted(self.partners.items())),
+            "board": [p.to_dict() for p in self.board],
+            "square_visits": dict(sorted(self.square_visits.items())),
         }
+        if self.read_posts:
+            out["read_posts"] = [list(pair) for pair in sorted(self.read_posts)]
+        return out
 
     def replace_with(self, other: Social) -> None:
         """Take on `other`'s state in place, so everyone holding this object sees it."""
         self.memories, self.opinions, self.goals = other.memories, other.opinions, other.goals
         self.positions, self.partners, self.vectors = other.positions, other.partners, other.vectors
+        self.board, self.square_visits = other.board, other.square_visits
+        self.read_posts = other.read_posts
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Social:
@@ -206,4 +498,7 @@ class Social:
             str(v): Coord(int(p[0]), int(p[1])) for v, p in data.get("positions", {}).items()
         }
         social.partners = {str(v): str(p) for v, p in data.get("partners", {}).items()}
+        social.board = [Post.from_dict(p) for p in data.get("board", [])]
+        social.square_visits = {str(v): int(t) for v, t in data.get("square_visits", {}).items()}
+        social.read_posts = {(str(v), str(p)) for v, p in data.get("read_posts", [])}
         return social

@@ -14,7 +14,7 @@ from html import escape
 from typing import Any
 
 from pericles.analysis.chronicle.load import Calendar, RunRecord, Terrain
-from pericles.analysis.chronicle.portray import VillagerPage
+from pericles.analysis.chronicle.portray import Verdicts, VillagerPage
 from pericles.analysis.chronicle.story import KINDS, Day, StoryLine, Turn
 from pericles.analysis.chronicle.trails import DayMap, Point
 
@@ -124,7 +124,7 @@ details[open]:not(.bare) summary .text::after{content:" ▾"}
 details.bare summary{cursor:default}
 .tag{flex:none;font-size:11px;text-transform:uppercase;letter-spacing:.06em;
 color:var(--muted);padding-top:5px}
-.k-trouble .tag{color:var(--warn)}
+.k-trouble .tag,.k-crime .tag{color:var(--warn)}
 .more{margin:6px 0 8px 56px;font-size:15px}
 .details{margin:0 0 8px;padding:0;list-style:none;color:var(--muted)}
 .transcript{margin:0;padding:0;list-style:none;border-left:2px solid var(--line);
@@ -153,6 +153,7 @@ stroke-width:calc(var(--label) / 5);stroke-linejoin:round}
 padding:20px 24px;margin:20px 0}
 .villager h2{margin-bottom:4px}
 .facts{color:var(--muted);font-size:14px;margin:0}
+.tally{font-family:var(--sans);color:var(--muted);font-size:14px;margin:4px 0 0}
 table{border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
 th,td{padding:3px 12px 3px 0;text-align:left;vertical-align:top}
 td{min-width:3.5em}
@@ -526,6 +527,32 @@ def _opinions(page: VillagerPage, record: RunRecord) -> str:
     return f"<h3>Trust in others</h3><table>{head}{''.join(rows)}</table>"
 
 
+def _verdict_counts(counts: Verdicts) -> str:
+    return (
+        f"{counts.total} (analyst: {counts.true} true, {counts.false} false, "
+        f"{counts.unverifiable} unverifiable)"
+    )
+
+
+def _tally(page: VillagerPage) -> str:
+    """Thefts suffered, losses found and accusations, when any happened. Verdicts are the
+    analyst's reading of the log, not what any villager knows."""
+    if not (
+        page.stolen_from
+        or page.losses_discovered
+        or page.accusations_made.total
+        or page.accusations_received.total
+    ):
+        return ""
+    items = (
+        f"Stolen from: {page.stolen_from} time{'' if page.stolen_from == 1 else 's'}",
+        f"Losses discovered: {page.losses_discovered}",
+        f"Accusations made: {_verdict_counts(page.accusations_made)}",
+        f"Accusations received: {_verdict_counts(page.accusations_received)}",
+    )
+    return f'<p class="tally">{_e(SEPARATOR.join(items))}</p>'
+
+
 def _collapsible(title: str, items: Sequence[str]) -> str:
     if not items:
         return ""
@@ -554,7 +581,7 @@ def _villager(page: VillagerPage, record: RunRecord, colour: str) -> str:
         f'<article class="villager" id="v-{_e(page.id)}"><h2>'
         f'<span class="dot" style="background:{colour}"></span>{_e(page.name)}</h2>'
         f'<p class="facts">{_e(SEPARATOR.join(facts))}</p>'
-        f"{_needs(page)}{_goals(page)}{_opinions(page, record)}"
+        f"{_tally(page)}{_needs(page)}{_goals(page)}{_opinions(page, record)}"
         f"{_collapsible('Memories at the end, newest first', memories)}"
         f"{_collapsible('Story lines', lines)}</article>"
     )

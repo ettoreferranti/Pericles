@@ -52,6 +52,13 @@ def test_actions_are_the_twelve_village_jobs_then_talk_and_give() -> None:
         "research",
         "talk",
         "give",
+        "inspect",
+        "guard",
+        "patrol",
+        "follow",
+        "keep_watch",
+        "intervene",
+        "post",
     )
 
 

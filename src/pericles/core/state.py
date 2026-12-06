@@ -35,6 +35,7 @@ class Activity:
     done: float
     speed: float
     reserved: Inventory = field(default_factory=Inventory)
+    qty: int = 0  # a `take`: how many items move on completion
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -45,6 +46,7 @@ class Activity:
             "done": self.done,
             "speed": self.speed,
             "reserved": self.reserved.to_dict(),
+            "qty": self.qty,
         }
 
     @classmethod
@@ -58,7 +60,25 @@ class Activity:
             float(data["done"]),
             float(data["speed"]),
             Inventory.from_dict(data["reserved"]),
+            int(data.get("qty", 0)),
         )
+
+
+@dataclass
+class Watch:
+    """A villager's standing watch: its mode, its target (a building, a villager or none)
+    and the tick it ends (REQ-SOC-021). Watching is not an `Activity`."""
+
+    mode: str
+    target: str | None
+    until_tick: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"mode": self.mode, "target": self.target, "until_tick": self.until_tick}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Watch:
+        return cls(str(data["mode"]), _optional_str(data["target"]), int(data["until_tick"]))
 
 
 @dataclass
@@ -153,6 +173,7 @@ class Villager:
     model: str | None = None
     witnessed: list[dict[str, Any]] = field(default_factory=list)
     memories: list[dict[str, Any]] = field(default_factory=list)
+    watch: Watch | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -179,6 +200,7 @@ class Villager:
             "model": self.model,
             "witnessed": [dict(record) for record in self.witnessed],
             "memories": [dict(record) for record in self.memories],
+            "watch": None if self.watch is None else self.watch.to_dict(),
         }
 
     @classmethod
@@ -186,6 +208,7 @@ class Villager:
         activity = data["activity"]
         pregnancy = data["pregnancy"]
         last_birth = data["last_birth_tick"]
+        watch = data.get("watch")
         return cls(
             id=str(data["id"]),
             name=str(data["name"]),
@@ -210,6 +233,7 @@ class Villager:
             model=_optional_str(data["model"]),
             witnessed=[dict(record) for record in data["witnessed"]],
             memories=[dict(record) for record in data["memories"]],
+            watch=None if watch is None else Watch.from_dict(watch),
         )
 
 
@@ -241,6 +265,10 @@ class WorldState:
     next_villager: int = 0
     promises: dict[str, Promise] = field(default_factory=dict)
     lessons: list[Lesson] = field(default_factory=list)
+    # What each owner last saw in each of their stores (REQ-SOC-023): owner -> store -> item
+    # counts, and the tick of that view; see `pericles.core.inspection`.
+    store_seen: dict[str, dict[str, dict[str, int]]] = field(default_factory=dict)
+    store_seen_at: dict[str, dict[str, int]] = field(default_factory=dict)
 
     @classmethod
     def new(
@@ -287,6 +315,14 @@ class WorldState:
             "next_villager": self.next_villager,
             "promises": [self.promises[k].to_dict() for k in sorted(self.promises)],
             "lessons": [lesson.to_dict() for lesson in self.lessons],
+            "store_seen": {
+                owner: {store: dict(sorted(items.items())) for store, items in sorted(seen.items())}
+                for owner, seen in sorted(self.store_seen.items())
+            },
+            "store_seen_at": {
+                owner: dict(sorted(ticks.items()))
+                for owner, ticks in sorted(self.store_seen_at.items())
+            },
         }
 
     @classmethod
@@ -313,6 +349,17 @@ class WorldState:
             next_villager=int(data["next_villager"]),
             promises={p.id: p for p in (Promise.from_dict(x) for x in data.get("promises", ()))},
             lessons=[Lesson.from_dict(x) for x in data.get("lessons", ())],
+            store_seen={
+                str(owner): {
+                    str(store): {str(i): int(q) for i, q in items.items()}
+                    for store, items in seen.items()
+                }
+                for owner, seen in data.get("store_seen", {}).items()
+            },
+            store_seen_at={
+                str(owner): {str(store): int(tick) for store, tick in ticks.items()}
+                for owner, ticks in data.get("store_seen_at", {}).items()
+            },
         )
 
     def digest(self) -> str:

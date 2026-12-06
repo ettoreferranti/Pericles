@@ -14,9 +14,10 @@ from pericles.agents.memories import MemoryItem
 from pericles.agents.opinions import Opinion
 from pericles.agents.plan import Catalog, Plan
 from pericles.agents.view import View
-from pericles.core.buildings import COMMUNAL, remaining_cost
+from pericles.core.buildings import COMMUNAL, Building, remaining_cost
 from pericles.core.lifecycle import age_days
 from pericles.core.state import Villager
+from pericles.core.watch import FOLLOW, GUARD, KEEP_WATCH
 from pericles.llm.types import Message
 
 PROMPTS = Path(str(files("pericles.agents").joinpath("prompts")))
@@ -28,6 +29,7 @@ RECIPES, NEARBY, MEMORIES, OPINIONS, STORES, FAMILY, BELONGINGS = 1, 2, 3, 4, 5,
 TEACHABLE, SAID = 1, 4
 # How a memory that was not witnessed is marked, by its source.
 MARKED = {"hearsay": " (heard)", "reflection": " (your thought)"}
+HEARD_FROM = "heard from"
 # What relieves a need, by its relief; eating works only from `act_at["eat"]` (the executor).
 RELIEVED_BY = {
     "eat": "eat relieves it, once it is {act_at:.0f} or more",
@@ -185,6 +187,7 @@ def _plan(situation: Situation) -> Section:
             mark = "✓" if n < situation.index else "→" if n == situation.index else " "
             target = f" {step.target}" if step.target else ""
             target += f" {step.item}" if step.item else ""
+            target += f' "{step.text}"' if step.text else ""
             qty = f" x{step.qty}" if step.qty else ""
             lines.append(f"{mark} {n + 1}. {step.action}{target}{qty}")
     if situation.failure:
@@ -203,6 +206,15 @@ def _days_ago(days: int) -> str:
     return "yesterday" if days == 1 else f"{days} days ago"
 
 
+def _mark(view: View, item: MemoryItem) -> str:
+    """ " (heard from Bram, who heard from Elin)" for hearsay with a chain; else its source mark."""
+    if item.source != "hearsay" or not item.chain:
+        return MARKED.get(item.source, "")
+    first, *rest = (_name(view, vid) for vid in item.chain)
+    through = "".join(f", who {HEARD_FROM} {name}" for name in rest)
+    return f" ({HEARD_FROM} {first}{through})"
+
+
 def _memories(
     view: View, memories: Sequence[MemoryItem], title: str = "What you remember"
 ) -> Section:
@@ -212,7 +224,7 @@ def _memories(
     for item in memories:
         when = calendar.time_of(item.tick)
         hour = when.minute_of_day // MINUTES_PER_HOUR
-        mark = MARKED.get(item.source, "")
+        mark = _mark(view, item)
         lines.append(f"- {_days_ago(today - when.day)}, hour {hour}: {item.text}{mark}")
     return Section(title, tuple(lines), MEMORIES)
 
@@ -226,13 +238,18 @@ def _opinions(opinions: Sequence[tuple[str, str, Opinion]]) -> Section:
 
 
 def involved(view: View, villager: Villager, plan: Plan | None, radius: int) -> frozenset[str]:
-    """The living villagers in perception, the family, and those the plan names."""
+    """The living villagers in perception, the family, those the plan names, and those named in
+    the board section the villager sees (poster and accused)."""
     villagers = view.state.villagers
     found = {vid for vid, other in villagers.items() if villager.pos.manhattan(other.pos) <= radius}
     found.update(p for p in (villager.partner, *villager.parents) if p is not None)
     found.update(vid for vid, other in villagers.items() if villager.id in other.parents)
     if plan is not None:
         found.update(s.target for s in plan.steps if s.target is not None)
+    for post in view.board_for(villager):
+        found.add(post.actor)
+        if post.about is not None:
+            found.add(post.about)
     return frozenset(vid for vid in found if vid in villagers and vid != villager.id)
 
 
@@ -309,7 +326,9 @@ def _nearby(view: View, villager: Villager) -> Section:
     for other in state.villagers.values():
         d = villager.pos.manhattan(other.pos)
         if other.id != villager.id and d <= radius:
-            if other.activity is not None:
+            if other.watch is not None:
+                doing = _watching(view, other)
+            elif other.activity is not None:
                 doing = other.activity.ident
             else:
                 doing = "walking" if other.path else "idle"
@@ -340,6 +359,24 @@ def _nearby(view: View, villager: Villager) -> Section:
     return Section("Nearby", tuple(f"- {text}" for _, text in sorted(entries)), NEARBY)
 
 
+def _watching(view: View, watcher: Villager) -> str:
+    """What a watcher is doing, as a plain fact: 'guarding Cora's house (b0)'."""
+    watch = watcher.watch
+    assert watch is not None
+    if watch.mode == KEEP_WATCH:
+        return "keeping watch"
+    if watch.mode == FOLLOW:
+        return f"following {_name(view, str(watch.target))} ({watch.target})"
+    verb = "guarding" if watch.mode == GUARD else "patrolling around"
+    building = view.state.buildings.get(str(watch.target))
+    if building is None:
+        return f"{verb} {watch.target}"
+    if building.ownership.kind == COMMUNAL or not building.ownership.owners:
+        return f"{verb} the {building.kind} {building.id}"
+    owners = " and ".join(_name(view, o) for o in building.ownership.owners)
+    return f"{verb} {owners}'s {building.kind} ({building.id})"
+
+
 def _name(view: View, vid: str) -> str:
     other = view.state.villagers.get(vid)
     return other.name if other is not None else vid
@@ -348,6 +385,15 @@ def _name(view: View, vid: str) -> str:
 def _watchers(view: View, villager: Villager) -> Section:
     lines = tuple(f"- {other.name} ({other.id})" for other in view.watchers(villager))
     return Section("Who could see you", lines, NEARBY)
+
+
+def _board(view: View, villager: Villager) -> Section:
+    """The latest posts as plain facts: author, when, text; newest first."""
+    lines = tuple(
+        f"- {_name(view, post.actor)} ({_when(view, post.tick)}): {post.text}"
+        for post in view.board_for(villager)
+    )
+    return Section("Town-square board", lines, NEARBY)
 
 
 def _when(view: View, tick: int) -> str:
@@ -386,6 +432,24 @@ def _stores(view: View, villager: Villager) -> Section:
     return Section("Stores you may use", lines or ("- none you may use",), STORES)
 
 
+def _store_name(view: View, building: Building) -> str:
+    """A store by what it is: its owner's house, or the building kind when communal."""
+    ownership = building.ownership
+    if ownership.kind == COMMUNAL or not ownership.owners:
+        return f"the {building.kind}"
+    owners = " and ".join(_name(view, owner) for owner in ownership.owners)
+    return f"{owners}'s {building.kind}"
+
+
+def _sights(view: View, villager: Villager) -> Section:
+    """Plain facts: each store within sight, its id (a target for take and eat) and contents."""
+    lines = []
+    for building, held in view.visible_stores(villager):
+        contents = _bundle({item: qty for item, qty in sorted(held.items()) if qty > 0})
+        lines.append(f"- {_store_name(view, building)}: {contents} ({building.id})")
+    return Section("Stores you can see", tuple(lines), STORES)
+
+
 def _knowledge(view: View, villager: Villager, catalog: Catalog) -> Section:
     registry, ctx, state = view.ctx.registry, view.ctx, view.state
     lines = [
@@ -416,6 +480,7 @@ def sections(
     remembered = situation.recall
     goals = _goals(remembered.goals)
     promises = _promises(view, villager)
+    board = _board(view, villager)
     return [
         _you(view, villager),
         _traits(view, villager),
@@ -429,7 +494,9 @@ def sections(
         _nearby(view, villager),
         _watchers(view, villager),
         *([promises] if promises.lines else []),  # never trimmed, but left out when there are none
+        *([board] if board.lines else []),  # left out when the villager has no recent visit
         _stores(view, villager),
+        _sights(view, villager),
         _knowledge(view, villager, catalog),
         _actions(catalog),
     ]
