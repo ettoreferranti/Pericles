@@ -549,6 +549,11 @@ def _report_details(ctx: _Ctx, event: Event) -> list[str]:
     return out
 
 
+def _theft_claim(event: Event) -> bool:
+    """A spoken claim that someone took from a store: its talk line also matches `crime`."""
+    return event.kind == "reported" and _text(event.data, "act") == "took_from"
+
+
 def _accusation(event: Event) -> bool:
     return event.kind == "accused" or event.data.get("accusation") is True
 
@@ -585,6 +590,7 @@ def _talk_line(ctx: _Ctx, talk: _Talk, plans: _Plans) -> tuple[int, StoryLine]:
     phrases: list[str] = []
     details: list[str] = []
     tags = {OUTCOME_TAGS[e.kind] for _, e in talk.events if e.kind in OUTCOME_TAGS}
+    tags |= {"crime" for _, e in talk.events if _theft_claim(e)}
     for _, event in talk.events:
         data = event.data
         if event.kind == "dialogue_turn":
@@ -1029,31 +1035,40 @@ class _Places:
                 self._note(pos, _text(d, "building"), None, _owners(d, "to_owners"))
             elif kind in ("take_started", "take_unowned"):
                 self._note(pos, _text(d, "store"), None, _owners(d))
+            elif kind == "loss_discovered" and not self._owned(_text(d, "store")):
+                # an owner found the loss: if nothing else names the owners, this one will do
+                self._note(pos, _text(d, "store"), None, _owners({"o": [_text(d, "owner")]}, "o"))
 
     def _note(self, pos: int, building: str, kind: str | None, owners: Any) -> None:
         if building:
             self._seen.setdefault(building, []).append((pos, kind, owners))
 
-    def name(self, ctx: _Ctx, building: str, pos: int) -> str:
-        """'Cora's house', 'Cora and Dov's house', 'the house' (owners unknown)."""
+    def _owned(self, building: str) -> bool:
+        return any(owners for _, _, owners in self._seen.get(building, ()))
+
+    def _resolve(self, building: str, pos: int) -> tuple[str, tuple[str, ...]]:
+        """The building's kind (words) and owners as of `pos`."""
         kind, owners = HOUSE, tuple[str, ...]()
         for at, found_kind, found_owners in self._seen.get(building, ()):
             if at > pos:
                 break
             kind = found_kind or kind
             owners = found_owners if found_owners is not None else owners
-        what = kind.replace("_", " ")
+        return kind.replace("_", " "), owners
+
+    def name(self, ctx: _Ctx, building: str, pos: int) -> str:
+        """'Cora's house', 'Cora and Dov's house', 'the house' (owners unknown)."""
         if not building:
             return A_BUILDING
+        what, owners = self._resolve(building, pos)
         return f"{ctx.names(owners)}'s {what}" if owners else f"the {what}"
 
+    def own(self, building: str, pos: int) -> str:
+        """'their house': what an owner calls the store they found a loss in."""
+        return f"their {self._resolve(building, pos)[0]}"
+
     def owners(self, building: str, pos: int) -> tuple[str, ...]:
-        owners: tuple[str, ...] = ()
-        for at, _, found in self._seen.get(building, ()):
-            if at > pos:
-                break
-            owners = found if found is not None else owners
-        return owners
+        return self._resolve(building, pos)[1]
 
 
 def _scripted(plans: _Plans, actor: str, pos: int) -> str:
@@ -1118,7 +1133,7 @@ def _crime_lines(
         elif kind == "loss_discovered":
             owner, store = _text(data, "owner"), _text(data, "store")
             text = f"{n(owner)} found {_items(data.get('items'))} missing from "
-            text += f"{places.name(ctx, store, pos)}{_loss_window(ctx, data)}."
+            text += f"{places.own(store, pos)}{_loss_window(ctx, data)}."
             add(pos, event, _who(owner), text)
     return out
 
@@ -1317,7 +1332,9 @@ def narrate(events: Sequence[Event], calendar: Calendar, name_of: NameOf) -> lis
         if told is not None:
             kind, who, text, details = told
             day = calendar.day(event.tick)
-            tags = ("trouble",) if _death_from_needs(event) else ()
+            tags: tuple[str, ...] = ("trouble",) if _death_from_needs(event) else ()
+            if _theft_claim(event):
+                tags += ("crime",)
             lines.append((pos, StoryLine(day, event.tick, kind, who, text, details, tags=tags)))
         elif event.kind not in STORY_KINDS:
             routine.add(event)
