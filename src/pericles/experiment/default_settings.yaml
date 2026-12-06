@@ -45,6 +45,7 @@ engine:
   square_radius: 4                      # Manhattan distance from a complete board that counts as the town square
   law_text_max_chars: 200               # a law's text may be at most this long
   law_awareness: known                  # known: villagers learn laws by being told; universal: every adult knows at once
+  duress_fraction: 1.0                  # a need at or above this share of its critical level counts as duress (analysis only)
   board_post_max_chars: 200             # a post is cut to this many characters, on one line
   keep_watch_fatigue_factor: 0.5        # keep_watch: tiredness rises at this share of the waking rate
   model_rule: inherit

@@ -13,6 +13,7 @@ from pericles.core import (
     life,
     lifecycle,
     promises,
+    violations,
     watch,
     work,
 )
@@ -109,7 +110,7 @@ class Engine:
         self, state: WorldState, villager_id: str, sink: EventSink, cause: str = "intervened"
     ) -> None:
         """Interrupt a villager's work on behalf of someone else (REQ-SIM-008 AC3)."""
-        work.interrupt(self.context, state.villagers[villager_id], sink, cause=cause)
+        work.interrupt(self.context, state, state.villagers[villager_id], sink, cause=cause)
 
     def kill(self, state: WorldState, villager_id: str, cause: str, sink: EventSink) -> None:
         """Kill a villager (god powers, interventions, tests); the usual death rules apply."""
@@ -132,6 +133,7 @@ class Engine:
         acted: set[str] = set()
         for intent in agreed + rest:
             reason = None
+            block = None
             if intent.actor not in state.villagers:
                 reason = "unknown_actor"
             elif intent.actor in acted:
@@ -143,12 +145,16 @@ class Engine:
                 and intent.kind not in self.config.child_intents
             ):
                 reason = "too_young"
+            elif (block := violations.blocked(self.context, state, intent)) is not None:
+                reason = f"{violations.FORBIDDEN}:{block}"
             if reason is not None:
                 sink.emit("intent_rejected", actor=intent.actor, intent=intent.kind, reason=reason)
+                if block is not None:
+                    violations.log_blocked(state, intent, block, sink)
                 continue
             acted.add(intent.actor)
             actor = state.villagers[intent.actor]
-            work.interrupt(self.context, actor, sink, cause="actor")
+            work.interrupt(self.context, state, actor, sink, cause="actor")
             if not (isinstance(intent, MoveTo) and intent.keep_watch):
                 watch.end(actor, sink, watch.SLEEP if isinstance(intent, Sleep) else watch.INTENT)
             self._handlers[type(intent)](state, intent, sink)

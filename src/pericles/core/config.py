@@ -77,6 +77,8 @@ class EngineConfig:
     # Laws (M3c): the longest law text, and whether every adult knows each law at once
     law_text_max_chars: int = 200
     law_awareness: str = "known"
+    # A need at or above this fraction of its critical level is duress (M3c, ground truth only)
+    duress_fraction: float = 1.0
     # Experiment guard (ADR-0017 §9): a typo in map size must not hang map generation
     max_map_tiles: int = 1_048_576
 
@@ -134,6 +136,7 @@ def _problems(c: EngineConfig) -> list[str]:
         (c.board_post_max_chars >= 1, "board_post_max_chars must be at least 1"),
         (c.law_text_max_chars >= 1, "law_text_max_chars must be at least 1"),
         (c.law_awareness in LAW_AWARENESS, f"law_awareness must be one of {LAW_AWARENESS}"),
+        (0 < c.duress_fraction <= 1, "duress_fraction must be in (0, 1]"),
         (c.max_map_tiles >= 1, "max_map_tiles must be at least 1"),
     ]
     return [message for ok, message in checks if not ok]

@@ -315,3 +315,22 @@ def test_empty_amend_rejected(registry: Registry, make_world: MakeWorld) -> None
     sink = EventSink(1)
     assert amend(ctx, state, "law-1", {}, "villagers", None, sink) == "empty change"
     assert state.laws["law-1"].version == 1 and not state.law_history and not sink.events
+
+
+@pytest.mark.req("REQ-SOC-007")
+def test_scope_flag_must_be_boolean(registry: Registry) -> None:
+    """AC1: a not_may_use that is not a bool is kept as given and rejected, not coerced to true."""
+    ctx = ctx_for(registry)
+    rule = {"hook": "forbid", "action": "take", "scope": {"not_may_use": "false"}}
+    kept: object = Scope.from_dict({"not_may_use": "false"}).not_may_use
+    assert kept == "false"
+    problem = law_problem(ctx, draft(text="ok", rule=rule))
+    assert problem is not None and "not_may_use" in problem
+
+
+def test_duress_fraction_validated() -> None:
+    assert EngineConfig().duress_fraction == 1.0
+    EngineConfig(duress_fraction=0.5)
+    for bad in (0.0, -1.0, 1.5):
+        with pytest.raises(ValueError, match="duress_fraction"):
+            EngineConfig(duress_fraction=bad)

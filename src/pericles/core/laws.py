@@ -49,11 +49,10 @@ class Scope:
     def from_dict(cls, data: Mapping[str, Any]) -> Scope:
         building_type = data.get("building_type")
         building_tag = data.get("building_tag")
-        flag = data.get("not_may_use")
         return cls(
             None if building_type is None else str(building_type),
             None if building_tag is None else str(building_tag),
-            None if flag is None else bool(flag),
+            data.get("not_may_use"),  # kept as given; `law_problem` rejects a non-bool
         )
 
 
@@ -196,6 +195,9 @@ def _rule_problem(ctx: Context, rule: Rule) -> str | None:
     ]
     if len(named) != 1:
         return "scope must name exactly one of building_type, building_tag, not_may_use"
+    flag: object = scope.not_may_use
+    if flag is not None and not isinstance(flag, bool):
+        return "scope not_may_use must be true"
     if scope.not_may_use is False:
         return "scope not_may_use can only be true"
     if scope.building_type is not None and scope.building_type not in ctx.registry.buildings:

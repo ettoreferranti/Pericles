@@ -118,7 +118,7 @@ def _reassign(state: WorldState, dead: str, heir: str | None, sink: EventSink) -
 def die(ctx: Context, state: WorldState, vid: str, cause: str, sink: EventSink) -> None:
     """The one death path: work, pregnancy, record, estate, property, links (ADR-0015 §10)."""
     villager = state.villagers[vid]
-    work.interrupt(ctx, villager, sink, cause="engine", reason="death")
+    work.interrupt(ctx, state, villager, sink, cause="engine", reason="death")
     if villager.pregnancy is not None:
         sink.emit("pregnancy_lost", mother=vid, father=villager.pregnancy.father)
         villager.pregnancy = None
