@@ -1089,6 +1089,12 @@ def _loss_window(ctx: _Ctx, data: Mapping[str, Any]) -> str:
     return f" (between {first} and {last})"
 
 
+def _tick_or(event: Event, key: str) -> int:
+    """A tick field of the event, or the event's own tick when it has none (0 is a tick)."""
+    value = _int(event.data, key)
+    return event.tick if value is None else value
+
+
 def _take_detail(ctx: _Ctx, event: Event) -> str:
     qty, item = _int(event.data, "qty") or 0, _text(event.data, "item") or "goods"
     return f"{ctx.calendar.clock(event.tick)}: {qty} {item}"
@@ -1161,8 +1167,8 @@ def _crime_lines(
                 merged[item] = merged.get(item, 0) + qty
         window = dict(first.data)
         if len(losses) > 1:
-            window["since_tick"] = min(_int(e.data, "since_tick") or e.tick for _, e in losses)
-            window["until_tick"] = max(_int(e.data, "until_tick") or e.tick for _, e in losses)
+            window["since_tick"] = min(_tick_or(e, "since_tick") for _, e in losses)
+            window["until_tick"] = max(_tick_or(e, "until_tick") for _, e in losses)
         text = f"{n(owner)} found {_items(merged)} missing from "
         text += f"{places.own(store, pos)}{_loss_window(ctx, window)}"
         text += "." if len(losses) == 1 else f" (found {_times(len(losses))})."

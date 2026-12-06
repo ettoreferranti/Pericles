@@ -1461,3 +1461,23 @@ def test_repeated_loss_discoveries_fold_per_owner_and_store() -> None:
         "Cora found 6 berries missing from their house (between 01:40 and 16:40) (found 2 times)."
     )
     assert len(line.details) == 2
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_folded_loss_window_keeps_a_zero_start() -> None:
+    """AC2: a window that starts at tick 0 stays at 00:00 when discoveries fold."""
+    log = Log()
+    for tick, since, until in ((60, 0, 60), (100, 60, 100)):
+        log.add(
+            tick,
+            "loss_discovered",
+            owner="cora",
+            store="h-cora",
+            items={"berries": 2},
+            since_tick=since,
+            until_tick=until,
+        )
+    (line,) = of_kind(log.days(), "crime")
+    assert line.text == (
+        "Cora found 4 berries missing from their house (between 00:00 and 16:40) (found 2 times)."
+    )
