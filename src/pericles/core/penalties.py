@@ -295,7 +295,7 @@ def apply_penalty(
     state: WorldState,
     target_id: str,
     penalty: Penalty,
-    law_id: str,
+    law_id: str | None,
     cause: str,
     victim: str | None,
     sink: EventSink,

@@ -49,6 +49,14 @@ engine:
   witness_radius: 6                     # Manhattan distance within which an awake adult witnesses an act, for automatic penalties
   watch_radius: 12                      # the same for a guard or patroller; must exceed witness_radius
   duress_fraction: 1.0                  # a need at or above this share of its critical level counts as duress (analysis only)
+  town_hall_building: ""                # the building kind meetings are held at; none by default
+  meeting_reach: 3                      # Manhattan distance from the town hall that counts as present
+  meeting_notice_hours: 2.0             # hours between calling a meeting and its start
+  meeting_cooldown_hours: 12.0          # hours before the same villager may call another meeting
+  max_meetings_per_day: 2               # meetings the village may call in one day
+  meeting_quorum: 3                     # attendees needed for a meeting to count
+  max_meeting_speeches: 6               # speeches a meeting hears
+  voting_rule: majority_of_attendees    # yes must exceed half the attendees; ties fail; abstaining is not yes
   board_post_max_chars: 200             # a post is cut to this many characters, on one line
   keep_watch_fatigue_factor: 0.5        # keep_watch: tiredness rises at this share of the waking rate
   model_rule: inherit

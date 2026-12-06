@@ -18,12 +18,19 @@ from pericles.core.nodes import Node
 if TYPE_CHECKING:
     from pericles.core.laws import Law
     from pericles.core.lessons import Lesson
+    from pericles.core.meetings import Meetings
     from pericles.core.penalties import Pending
     from pericles.core.promises import Promise
 
 
 def _optional_str(value: Any) -> str | None:
     return None if value is None else str(value)
+
+
+def _no_meetings() -> Meetings:
+    from pericles.core.meetings import Meetings
+
+    return Meetings()
 
 
 @dataclass
@@ -280,6 +287,8 @@ class WorldState:
     next_law: int = 0
     # Violations of `on_detection` laws still awaiting a witness or a claim (M3c).
     pending_detection: list[Pending] = field(default_factory=list)
+    # Meetings (M3c): the pending ones, each caller's last call and the day's call count.
+    meetings: Meetings = field(default_factory=_no_meetings)
 
     @classmethod
     def new(
@@ -343,12 +352,14 @@ class WorldState:
             },
             "next_law": self.next_law,
             "pending_detection": [p.to_dict() for p in self.pending_detection],
+            "meetings": self.meetings.to_dict(),
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> WorldState:
         from pericles.core.laws import Law
         from pericles.core.lessons import Lesson
+        from pericles.core.meetings import Meetings
         from pericles.core.penalties import Pending
         from pericles.core.promises import Promise
 
@@ -391,6 +402,7 @@ class WorldState:
             },
             next_law=int(data.get("next_law", 0)),
             pending_detection=[Pending.from_dict(x) for x in data.get("pending_detection", ())],
+            meetings=Meetings.from_dict(data.get("meetings", {})),
         )
 
     def digest(self) -> str:

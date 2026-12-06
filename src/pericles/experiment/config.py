@@ -312,9 +312,10 @@ def _map(data: object, registry: Registry, engine: EngineConfig) -> MapParams:
 
 
 def _check_engine(engine: EngineConfig, registry: Registry) -> None:
-    kind = engine.board_building  # "" means no board; anything else must be a building
-    if kind and kind not in registry.buildings:
-        raise ExperimentError(f"engine.board_building: unknown building {kind!r}")
+    for name in ("board_building", "town_hall_building"):
+        kind = getattr(engine, name)  # "" means none; anything else must be a building
+        if kind and kind not in registry.buildings:
+            raise ExperimentError(f"engine.{name}: unknown building {kind!r}")
 
 
 def _check_witness_radii(engine: EngineConfig, agents: AgentConfig) -> None:

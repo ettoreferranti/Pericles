@@ -12,6 +12,7 @@ from pericles.core import (
     lessons,
     life,
     lifecycle,
+    meetings,
     penalties,
     promises,
     violations,
@@ -25,6 +26,7 @@ from pericles.core.events import Event, EventSink
 from pericles.core.geometry import Coord
 from pericles.core.intents import (
     AcceptCouple,
+    CallMeeting,
     Construct,
     Converse,
     Craft,
@@ -32,6 +34,7 @@ from pericles.core.intents import (
     Deposit,
     Eat,
     Give,
+    HoldMeeting,
     Inspect,
     Intent,
     Intervene,
@@ -97,6 +100,8 @@ class Engine:
             StartWatch: partial(watch.start, self.context),
             Intervene: partial(work.intervene, self.context),
             Post: partial(board.post, self.context),
+            CallMeeting: partial(meetings.call, self.context),
+            HoldMeeting: partial(meetings.hold, self.context),
         }
         self._cache: tuple[TileMap, tuple[tuple[str, str, Coord], ...], TerrainCostField] | None = (
             None  # pragma: no mutate - cache sentinel; any non-matching value just forces a rebuild
@@ -174,6 +179,7 @@ class Engine:
         self._settle_social(state, sink)
         lifecycle.witness(self.context, state, sink.events)
         penalties.settle(self.context, state, sink)
+        meetings.settle(self.context, state, sink)
         state.modifiers = expire(state.modifiers, state.tick + 1)
         state.tick += 1
         if before is not None:

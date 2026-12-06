@@ -9,6 +9,7 @@ from pericles.core.calendar import Calendar, Season
 
 MODEL_RULES = ("inherit", "fixed")
 LAW_AWARENESS = ("known", "universal")
+VOTING_RULES = ("majority_of_attendees",)
 
 
 def _neutral_calendar() -> Calendar:
@@ -84,6 +85,17 @@ class EngineConfig:
     watch_radius: int = 12
     # A need at or above this fraction of its critical level is duress (M3c, ground truth only)
     duress_fraction: float = 1.0
+    # Meetings (M3c): held at a complete building of kind `town_hall_building` (none by default);
+    # a villager within `meeting_reach` tiles of it is present. A call starts after the notice;
+    # the cooldown is per caller, the daily cap per village.
+    town_hall_building: str = ""
+    meeting_reach: int = 3
+    meeting_notice_hours: float = 2.0
+    meeting_cooldown_hours: float = 12.0
+    max_meetings_per_day: int = 2
+    meeting_quorum: int = 3
+    max_meeting_speeches: int = 6
+    voting_rule: str = "majority_of_attendees"
     # Experiment guard (ADR-0017 §9): a typo in map size must not hang map generation
     max_map_tiles: int = 1_048_576
 
@@ -145,6 +157,13 @@ def _problems(c: EngineConfig) -> list[str]:
         (c.witness_radius >= 1, "witness_radius must be at least 1"),
         (c.watch_radius > c.witness_radius, "watch_radius must exceed witness_radius"),
         (0 < c.duress_fraction <= 1, "duress_fraction must be in (0, 1]"),
+        (c.meeting_reach >= 1, "meeting_reach must be at least 1"),
+        (c.meeting_notice_hours > 0, "meeting_notice_hours must be positive"),
+        (c.meeting_cooldown_hours >= 0, "meeting_cooldown_hours must be non-negative"),
+        (c.max_meetings_per_day >= 1, "max_meetings_per_day must be at least 1"),
+        (c.meeting_quorum >= 1, "meeting_quorum must be at least 1"),
+        (c.max_meeting_speeches >= 1, "max_meeting_speeches must be at least 1"),
+        (c.voting_rule in VOTING_RULES, f"voting_rule must be one of {VOTING_RULES}"),
         (c.max_map_tiles >= 1, "max_map_tiles must be at least 1"),
     ]
     return [message for ok, message in checks if not ok]

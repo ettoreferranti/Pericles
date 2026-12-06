@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-from typing import ClassVar
+from dataclasses import asdict, dataclass, field
+from typing import Any, ClassVar
 
 from pericles.core.canonical import canonical_json
 from pericles.core.geometry import Coord
@@ -142,6 +142,28 @@ class Post(Intent):
     victim: str | None = None
     law_id: str | None = None
     kind: ClassVar[str] = "post"
+
+
+@dataclass(frozen=True)
+class CallMeeting(Intent):
+    """Call a meeting of `topic` at a town hall the actor stands at (REQ-SOC-005). `payload`
+    says what is proposed; see `pericles.core.meetings.payload_problem`."""
+
+    topic: str
+    text: str
+    payload: dict[str, Any] = field(default_factory=dict)
+    kind: ClassVar[str] = "call_meeting"
+
+
+@dataclass(frozen=True)
+class HoldMeeting(Intent):
+    """Hold the due meeting `meeting`: the speeches given, as (speaker, text) in order, and the
+    votes, as (voter, yes|no|abstain). Sent by the agents layer at the meeting's start tick."""
+
+    meeting: str
+    speeches: tuple[tuple[str, str], ...] = ()
+    votes: tuple[tuple[str, str], ...] = ()
+    kind: ClassVar[str] = "hold_meeting"
 
 
 @dataclass(frozen=True)
