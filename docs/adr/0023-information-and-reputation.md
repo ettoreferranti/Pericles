@@ -26,6 +26,41 @@ Core stays deterministic and imports nothing from agents, llm, experiment, serve
 
 ## Consequences
 
-To be filled in by the M3b live check (plan Task 12).
+**Lean demo values (Task 12, REQ-EXP-010).** `experiments/lean-village.yaml` (llama3.1:8b) and `lean-village-mistral.yaml` (mistral-small3.2:24b) differ only in model. Eight villagers with personal houses from tick 0, all eight houses pre-stocked with `stock: {berries: 4}`, and 1 starting berry per villager. `experiments/lean-pack/nodes.yaml` replaces the base `berry_bush` with density 0.006, stock 6, regrowth 0.5 per day (base: 0.03, 20, 4). A board stands at the centre and the opportunist is on. Greta and Hugo are the only adults with no model, so they are the only ones it applies to. Why: the values were tuned with scripted-only runs until nobody starves before day 3 (seeds 1, 2 and 3, no deaths) while food stays short. There is no starting storehouse. The brief listed one, but a stocked public store removes the hunger pressure and stops the opportunist, which acts only when no store it may use holds food. The mint was dropped from the lean config, so minting is common knowledge there. The experiment `BuildingSpec` gained an optional `stock` (items placed in a starting building); it defaults to empty, so earlier experiments and the golden replay are unchanged.
+
+**Known limitation (Task 12A diagnosis).** Scripted foragers carry 50 to 94 berries, so they are rarely empty-handed and the opportunist seldom has cause to act. The scripted-only test therefore shows opportunist thefts only on seed 2 (by Cora and Bram, who are scripted in that all-scripted run) and does not show Greta or Hugo stealing. A carry cap or a "poor forager" trait would change this. It is a follow-up and out of M3b scope.
+
+**Reputation memory boost (T8 ruling).** `memory_reputation_boost` stays keyed on "a memory about an involved villager", not on a reputation-relevant tag. Loss memories name nobody, so they have no one to rank against.
+
+**Live check (3 days, 8 villagers).** Runs are `runs/m3b-lean-llama` and `runs/m3b-lean-mistral`; chronicles were rendered with `pericles chronicle`. Because both models stayed under budget, the budget A/B of the levers (Step 4) was not needed.
+
+| | llama3.1:8b | mistral-small3.2:24b |
+|---|---|---|
+| LLM calls per adult per day (budget 30) | 25.5 | 26.5 |
+| Villagers alive at day 3 | 8 | 7 (Dov starved) |
+| Thefts (`take_unowned`) by LLM villagers / by opportunist | 7 / 0 | 10 / 0 |
+| Losses discovered / undiscovered | 0 / 4 | 6 / 1 |
+| Reports by verdict (false / unverifiable) | 0 | 5 / 2 |
+| Accusations (true / false / unverifiable) | 0 / 1 / 1 | 23 / 13 / 4 |
+| Hearsay chain length (mean / max) | none reported | 0.27 / 1 |
+| Trust change, witnessed / hearsay (LLM group) | +0.90 / -0.46 | +2.30 / -8.37 |
+| Guard / patrol hours | 0 / 1.98 | 40.4 / 7.8 |
+| Interventions | 0 | 4 |
+| Max story lines in a day (target at most 40) | 43 (day 3) | 92 (day 1) |
+
+Both runs exceed the target of 40 story lines per day (Task 11): llama on day 3 (17 of its 43 lines are board posts), mistral on every day (92, 55, 59; mostly board posts and crime lines). This is recorded as a finding, not fixed here. A cap or a fold for repeated board posts and crime lines is a chronicle follow-up.
+
+**Did an LLM villager steal without the opportunist? Yes, in both runs.** All 17 thefts came from villagers with a model and a `plan.v5` plan; none came from the opportunist (Greta and Hugo did not steal). Prompts do not nudge anyone to steal. Examples: llama, "Dov took 4 berries from Bram's house." (tick 22) and "Elin took 14 berries from Greta's house."; mistral, "Dov took 1 berries from Ada's house." (tick 13) and "Bram took 10 berries from Dov's house."
+
+**Chain evidence.** Mistral shows the full chain, theft to trust change:
+- Theft and witnesses: "Dov took 1 berries from Ada's house." Five villagers saw it and trust in Dov fell (`trust_changed`: Ada -0.3, four others -0.2, source witnessed).
+- Report on the board: "Elin accused Dov on the board of taking from Ada's house." (tick 271). Bram, Cora and Greta then lowered trust in Dov by about 0.165 each, source hearsay.
+- Discovery: "Ada found 4 berries missing from their house (between 00:00 and 10:23)." (tick 623).
+- Passed on: "Cora talked with Dov: Cora accused Dov of taking from Ada's house (heard from Elin)." The chain is kept (`chain: ["elin"]`).
+- A later theft, same pattern: "Bram took 10 berries from Dov's house.", then "Dov found 10 berries missing from their house (between 12:25 and 16:48)."
+
+Llama shows a smaller chain: thefts were seen (Dov's theft at tick 22: Bram -0.3, Elin -0.2, source witnessed), one accusation was posted ("Ada accused Greta on the board of breaking a promise to Hugo.", tick 3978) and hearsay lowered trust in Greta (Bram -0.07, Dov -0.07, then Cora and Hugo). No loss was discovered in llama (4 undiscovered), and no theft produced a report. One accusation was false and one unverifiable. Both models also filled the board with repeated greetings ("Hello Dov, I'd like to get to know you better").
+
+**A villager died in the mistral run.** Dov starved at tick 4211 (day 3, 22:11). The log shows why: Bram and Elin took 10, 4 and 8 berries from Dov's house on day 1 (ticks 945, 1089 and 1156), so he had none. Dov last ate (meat) at tick 1511. After hunger went critical (tick 3011) every `eat` failed with "no berries to eat" (ticks 3204, 3564 and 3924), and his plans kept going to "investigate the berry theft" (following Ada, Bram, Cora and Elin) instead of foraging. So the thefts and the model's focus on investigating together starved the victim. The scripted-only test asserts no deaths and holds; a live death is a finding, not an error. Llama had no deaths.
 
 Golden replay re-pinned in Task 6 (2026-12-04): the default plan template changed from plan.v4 to plan.v5, which `plan_made` events record; with plan.v4 the previous digest still matches.
