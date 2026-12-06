@@ -117,3 +117,20 @@ def test_m3a_run_still_renders(tmp_path: Path) -> None:
     assert "Ada told Bo about cora." in html and "Bo accused cora to Ada." in html
     assert "k-crime" not in html.replace(".k-crime", "")  # no crime line (the CSS rule aside)
     assert "analyst:" not in html.split('<section id="villagers">')[0]  # no verdict in the story
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_chronicle_names_starting_buildings_from_the_first_snapshot(tmp_path: Path) -> None:
+    """AC2: a starting building the log never places is told by the kind and owners of the
+    earliest snapshot, not as 'the house'."""
+    snap = villager_snapshot(0, [{"id": "ada", "name": "Ada", "pos": [0, 0]}])
+    snap["world"]["buildings"] = [
+        {"id": "b0", "kind": "board", "ownership": {"kind": "communal", "owners": []}}
+    ]
+    events: list[tuple[int, str, dict[str, Any]]] = [
+        (5, "watch_started", {"actor": "ada", "mode": "guard", "target": "b0"}),
+        (11, "watch_ended", {"actor": "ada", "mode": "guard", "target": "b0", "reason": "done"}),
+    ]
+    page = write_chronicle(make_run(tmp_path, events, {0: snap}), tmp_path / "o.html")
+    text = page.read_text(encoding="utf-8")
+    assert "guarded the board" in text and "guarded the house" not in text

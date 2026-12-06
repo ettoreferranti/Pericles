@@ -42,8 +42,10 @@ class Log:
     def add(self, tick: int, event_kind: str, /, **data: Any) -> None:
         self.events.append(Event(tick, next(self._seq), event_kind, data))
 
-    def days(self) -> list[Day]:
-        return narrate(sorted(self.events, key=lambda e: (e.tick, e.seq)), CAL, name_of)
+    def days(self, starting: list[dict[str, Any]] | None = None) -> list[Day]:
+        return narrate(
+            sorted(self.events, key=lambda e: (e.tick, e.seq)), CAL, name_of, starting or ()
+        )
 
 
 def all_lines(days: list[Day]) -> list[StoryLine]:
@@ -1481,3 +1483,32 @@ def test_folded_loss_window_keeps_a_zero_start() -> None:
     assert line.text == (
         "Cora found 4 berries missing from their house (between 00:00 and 16:40) (found 2 times)."
     )
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_starting_buildings_are_named_from_the_first_snapshot() -> None:
+    """AC2: buildings the log never places (the starting village) are named by the kind and
+    owners the earliest snapshot gives, not called 'the house'; the log still updates them."""
+    log = Log()
+    for tick, target in ((10, "b0"), (40, "b5"), (80, "b6")):
+        log.add(tick, "watch_started", actor="fenn", mode="guard", target=target)
+        log.add(tick + 6, "watch_ended", actor="fenn", mode="guard", target=target, reason="done")
+    log.add(200, "ownership_changed", building="b6", from_kind="personal",
+            from_owners=["ada"], to_kind="personal", to_owners=["dov"])  # fmt: skip
+    log.add(310, "watch_started", actor="fenn", mode="guard", target="b6")
+    log.add(316, "watch_ended", actor="fenn", mode="guard", target="b6", reason="done")
+    starting: list[dict[str, Any]] = [
+        {"id": "b0", "kind": "board", "ownership": {"kind": "communal", "owners": []}},
+        {"id": "b5", "kind": "house", "ownership": {"kind": "personal", "owners": ["elin"]}},
+        {"id": "b6", "kind": "storehouse", "ownership": {"kind": "personal", "owners": ["ada"]}},
+    ]
+    texts = [x.text for x in of_kind(log.days(starting), "crime")]
+    assert texts == [
+        "Fenn guarded the board once (1 h).",
+        "Fenn guarded Elin's house once (1 h).",
+        "Fenn guarded Ada's storehouse once (1 h).",
+        "Fenn guarded Dov's storehouse once (1 h).",
+    ]
+    assert "the house" in next(
+        x.text for x in of_kind(log.days(), "crime")
+    )  # no snapshot: as before

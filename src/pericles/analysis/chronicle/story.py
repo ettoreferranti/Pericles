@@ -1018,11 +1018,18 @@ def _owners(data: Mapping[str, Any], key: str = "owners") -> tuple[str, ...]:
 class _Places:
     """What the log says about each building: its kind and owners, as of any position.
 
-    Sources are `site_placed` (kind, owners), `building_completed` (kind), `ownership_changed`
+    Sources are the starting buildings (the earliest snapshot), `site_placed` (kind, owners),
+    `building_completed` (kind), `ownership_changed`
     and the owners named by takes. A building the log never names is told as 'the house'."""
 
-    def __init__(self, ordered: Sequence[Event]) -> None:
+    def __init__(
+        self, ordered: Sequence[Event], starting: Sequence[Mapping[str, Any]] = ()
+    ) -> None:
         self._seen: dict[str, list[tuple[int, str | None, tuple[str, ...] | None]]] = {}
+        for building in starting:  # the village as it began: the log never places these
+            ownership = building.get("ownership")
+            owners = _owners(ownership) if isinstance(ownership, Mapping) else None
+            self._note(-1, _text(building, "id"), _text(building, "kind") or None, owners)
         for pos, event in enumerate(ordered):
             d, kind = event.data, event.kind
             if kind == "site_placed":
@@ -1363,14 +1370,21 @@ def _death_from_needs(event: Event) -> bool:
 # -- narrate -----------------------------------------------------------------------------------
 
 
-def narrate(events: Sequence[Event], calendar: Calendar, name_of: NameOf) -> list[Day]:
-    """Days 0..last of story lines in time order, with each villager's routine summary."""
+def narrate(
+    events: Sequence[Event],
+    calendar: Calendar,
+    name_of: NameOf,
+    starting: Sequence[Mapping[str, Any]] = (),
+) -> list[Day]:
+    """Days 0..last of story lines in time order, with each villager's routine summary.
+    `starting` is the earliest snapshot's buildings (id, kind, ownership), which name the
+    buildings the log never places."""
     if not events:
         return []
     ordered = sorted(events, key=lambda e: (e.tick, e.seq))
     ctx = _Ctx(calendar, name_of, _claim_verdicts(ordered))
     plans = _Plans(ordered)
-    places = _Places(ordered)
+    places = _Places(ordered, starting)
     talks, used = _dialogue_groups(ordered)
     lines = [_talk_line(ctx, talk, plans) for talk in talks.values()]
     lines += _gift_lines(ctx, ordered, used, plans)
