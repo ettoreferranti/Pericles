@@ -18,6 +18,7 @@ from pericles.core.nodes import Node
 if TYPE_CHECKING:
     from pericles.core.laws import Law
     from pericles.core.lessons import Lesson
+    from pericles.core.penalties import Pending
     from pericles.core.promises import Promise
 
 
@@ -277,6 +278,8 @@ class WorldState:
     law_repealed: dict[str, int] = field(default_factory=dict)
     law_knowledge: dict[str, dict[str, int]] = field(default_factory=dict)
     next_law: int = 0
+    # Violations of `on_detection` laws still awaiting a witness or a claim (M3c).
+    pending_detection: list[Pending] = field(default_factory=list)
 
     @classmethod
     def new(
@@ -339,12 +342,14 @@ class WorldState:
                 for villager, known in sorted(self.law_knowledge.items())
             },
             "next_law": self.next_law,
+            "pending_detection": [p.to_dict() for p in self.pending_detection],
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> WorldState:
         from pericles.core.laws import Law
         from pericles.core.lessons import Lesson
+        from pericles.core.penalties import Pending
         from pericles.core.promises import Promise
 
         villagers = [Villager.from_dict(v) for v in data["villagers"]]
@@ -385,6 +390,7 @@ class WorldState:
                 for villager, known in data.get("law_knowledge", {}).items()
             },
             next_law=int(data.get("next_law", 0)),
+            pending_detection=[Pending.from_dict(x) for x in data.get("pending_detection", ())],
         )
 
     def digest(self) -> str:

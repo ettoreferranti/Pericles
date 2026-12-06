@@ -6,17 +6,21 @@ from pericles.core import lessons, lifecycle, promises
 from pericles.core.context import Context, reject
 from pericles.core.events import EventSink
 from pericles.core.intents import (
+    CLAIM_ACTS,
     Bundle,
+    ClaimOutcome,
     Converse,
     CoupleOutcome,
     GiftOutcome,
     Give,
+    InformLawOutcome,
     Intent,
     PromiseOutcome,
     TeachOutcome,
     TradeOutcome,
 )
 from pericles.core.inventory import bundle_weight, fits, transfer
+from pericles.core.laws import learn
 from pericles.core.life import sleeping
 from pericles.core.state import Villager, WorldState
 
@@ -129,6 +133,10 @@ def converse(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -
             _promise(ctx, state, intent, actor, partner, outcome, sink)
         elif isinstance(outcome, TeachOutcome):
             _teach(ctx, state, intent, actor, partner, outcome, sink)
+        elif isinstance(outcome, ClaimOutcome):
+            _claim(state, actor, partner, outcome, sink)
+        elif isinstance(outcome, InformLawOutcome):
+            _inform_law(state, actor, partner, outcome, sink)
         elif isinstance(outcome, CoupleOutcome):
             reason = _couple_problem(ctx, actor, partner) or lifecycle.form_couple(
                 state, actor, partner, sink
@@ -136,6 +144,41 @@ def converse(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -
             if reason is not None:
                 sink.emit("couple_failed", dialogue=intent.dialogue, reason=reason)
     return None
+
+
+def _claim(
+    state: WorldState, actor: Villager, partner: Villager, outcome: ClaimOutcome, sink: EventSink
+) -> None:
+    """Record a claim for `on_detection` laws; one that names nobody known, oneself, an unknown
+    act or a `broke_law` without a law is not a claim."""
+    known = outcome.about in state.villagers or outcome.about in state.dead
+    if not known or outcome.about == actor.id or outcome.act not in CLAIM_ACTS:
+        return
+    if outcome.act == "broke_law" and outcome.law_id is None:
+        return
+    sink.emit(
+        "claim_made",
+        actor=actor.id,
+        listener=partner.id,
+        about=outcome.about,
+        act=outcome.act,
+        victim=outcome.victim,
+        law_id=outcome.law_id,
+        via="accuse" if outcome.accusation else "report",
+    )
+
+
+def _inform_law(
+    state: WorldState,
+    actor: Villager,
+    partner: Villager,
+    outcome: InformLawOutcome,
+    sink: EventSink,
+) -> None:
+    """The listener learns the version the speaker knows, if the law is still in force."""
+    version = state.law_knowledge.get(actor.id, {}).get(outcome.law_id)
+    if version is not None and outcome.law_id in state.laws:
+        learn(state, partner.id, outcome.law_id, version, "told", sink)
 
 
 def _trade(

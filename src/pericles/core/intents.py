@@ -204,7 +204,37 @@ class CoupleOutcome:
     pass
 
 
-Outcome = TradeOutcome | GiftOutcome | PromiseOutcome | TeachOutcome | CoupleOutcome
+CLAIM_ACTS = ("took_from", "broke_promise", "broke_law", "other")
+
+
+@dataclass(frozen=True)
+class ClaimOutcome:
+    """The initiator tells the partner that `about` did `act` (a `broke_law` claim names `law_id`)
+    to `victim`, as a report or, with `accusation`, an accusation."""
+
+    about: str
+    act: str
+    victim: str | None = None
+    law_id: str | None = None
+    accusation: bool = False
+
+
+@dataclass(frozen=True)
+class InformLawOutcome:
+    """The initiator tells the partner the law `law_id`, as they know it."""
+
+    law_id: str
+
+
+Outcome = (
+    TradeOutcome
+    | GiftOutcome
+    | PromiseOutcome
+    | TeachOutcome
+    | CoupleOutcome
+    | ClaimOutcome
+    | InformLawOutcome
+)
 
 
 @dataclass(frozen=True)

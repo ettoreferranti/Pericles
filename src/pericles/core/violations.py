@@ -10,6 +10,7 @@ or from saving a dependent (REQ-SOC-016 AC1).
 
 from __future__ import annotations
 
+from pericles.core import penalties
 from pericles.core.buildings import Building, may_use
 from pericles.core.context import Context
 from pericles.core.events import EventSink
@@ -141,6 +142,7 @@ def check_act(
             under_duress=duress,
             unaware=_unaware(state, actor, law_id),
         )
+        penalties.record(ctx, state, actor_id, law_id, act, building, sink)
     return broken
 
 
