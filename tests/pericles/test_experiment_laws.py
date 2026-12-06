@@ -1,0 +1,290 @@
+import copy
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from pericles.core.events import Event
+from pericles.experiment.config import ExperimentError, experiment_from_mapping
+from pericles.experiment.launch import advance, reopen, start
+from pericles.experiment.rundir import RunDirectory
+
+PER_DAY = 144  # tick_minutes 10
+BASE: dict[str, Any] = {
+    "seed": 5,
+    "map": {
+        "width": 24,
+        "height": 24,
+        "bands": [
+            {"terrain": "grass", "share": 0.6},
+            {"terrain": "forest", "share": 0.3},
+            {"terrain": "rock", "share": 0.1},
+        ],
+        "start_terrain": "grass",
+        "start_radius": 4,
+        "feature_size": 8,
+    },
+    "population": [
+        {"id": "a", "name": "A", "sex": "female", "age_days": 200},
+        {"id": "b", "name": "B", "sex": "male", "age_days": 200},
+    ],
+    "run": {"days": 2, "snapshot_every_days": 1},
+    "engine": {
+        "calendar": {
+            "tick_minutes": 10,
+            "day_minutes": 1440,
+            "sunrise_minute": 360,
+            "sunset_minute": 1200,
+            "seasons": [{"name": "year", "days": 40}],
+        }
+    },
+}
+NO_TAKING: dict[str, Any] = {
+    "text": "No taking from a store you may not use.",
+    "mode": "on_detection",
+    "penalty": {"kind": "fine", "items": {"berries": 1}, "beneficiary": "victim"},
+    "rule": {"hook": "forbid", "action": "take", "scope": {"not_may_use": True}},
+}
+
+
+def with_laws(laws: dict[str, Any] | None) -> dict[str, Any]:
+    data = copy.deepcopy(BASE)
+    if laws is not None:
+        data["laws"] = laws
+    return data
+
+
+def events_of(out: Path, *kinds: str) -> list[Event]:
+    run_dir = RunDirectory.open(out)
+    try:
+        return [e for e in run_dir.event_log.events() if e.kind in kinds]
+    finally:
+        run_dir.close()
+
+
+@pytest.mark.req("REQ-SOC-007", "REQ-EXP-004")
+def test_scheduled_authority_law_enacted_at_tick(tmp_path: Path) -> None:
+    """REQ-SOC-007 AC3, REQ-EXP-004 AC1: initial laws land at tick 0, scheduled ones at their
+    tick before anything else, each with its law event and a board notice."""
+    laws = {
+        "initial": [{**NO_TAKING, "text": "First."}],
+        "schedule": [
+            {"day": 2, "hour": 6, "op": "enact", "law": {**NO_TAKING, "text": "Second."}},
+            {"day": 2, "hour": 8, "op": "amend", "law_id": "law-2", "change": {"text": "Two."}},
+            {"day": 2, "hour": 10, "op": "repeal", "law_id": "law-1"},
+        ],
+    }
+    out = tmp_path / "run"
+    session = start(experiment_from_mapping(with_laws(laws), tmp_path), out)
+    advance(session)
+    session.close()
+    seen = events_of(out, "law_enacted", "law_amended", "law_repealed", "law_posted")
+    got = [(e.tick, e.seq, e.kind) for e in seen]
+    assert got == [
+        (0, 0, "law_enacted"),
+        (0, 1, "law_posted"),
+        (PER_DAY + 36, 0, "law_enacted"),
+        (PER_DAY + 36, 1, "law_posted"),
+        (PER_DAY + 48, 0, "law_amended"),
+        (PER_DAY + 48, 1, "law_posted"),
+        (PER_DAY + 60, 0, "law_repealed"),
+        (PER_DAY + 60, 1, "law_posted"),
+    ]
+    assert seen[0].data["law"]["author"] == "authority" and seen[0].data["by"] == "authority"
+    assert seen[2].data["law"]["id"] == "law-2"
+    assert seen[4].data["law"]["text"] == "Two."
+    log_ticks = [e.tick for e in events_of(out, "law_enacted")]
+    assert log_ticks == [0, PER_DAY + 36]
+    seqs = [(e.tick, e.seq) for e in RunDirectory.open(out).event_log.events()]
+    assert len(seqs) == len(set(seqs))  # the engine's events were numbered on after
+
+
+@pytest.mark.req("REQ-EXP-001")
+@pytest.mark.parametrize(
+    ("laws", "prefix"),
+    [
+        (
+            {
+                "schedule": [
+                    {
+                        "day": 1,
+                        "hour": 0,
+                        "op": "enact",
+                        "law": {**NO_TAKING, "rule": {"hook": "forbid", "action": "juggle"}},
+                    }
+                ]
+            },
+            "laws.schedule[0].law.rule.action: unknown action",
+        ),
+        ({"initial": [{**NO_TAKING, "mode": "soft"}]}, "laws.initial[0].mode: unknown mode"),
+        ({"initial": [{**NO_TAKING, "text": " "}]}, "laws.initial[0].text:"),
+        (
+            {
+                "initial": [
+                    {
+                        **NO_TAKING,
+                        "penalty": {"kind": "fine", "items": {"gold": 1}, "beneficiary": "victim"},
+                    }
+                ]
+            },
+            "laws.initial[0].penalty: unknown penalty item",
+        ),
+        ({"initial": [{**NO_TAKING, "id": "law-9"}]}, "laws.initial[0].id:"),
+        ({"initial": "x"}, "laws.initial: expected a list"),
+        (
+            {"schedule": [{"day": 0, "hour": 0, "op": "repeal", "law_id": "law-1"}]},
+            "laws.schedule[0].day:",
+        ),
+        (
+            {"schedule": [{"day": 1, "hour": 24, "op": "repeal", "law_id": "law-1"}]},
+            "laws.schedule[0].hour:",
+        ),
+        (
+            {"schedule": [{"day": 1, "hour": 0.01, "op": "repeal", "law_id": "law-1"}]},
+            "laws.schedule[0].hour: not a whole number of ticks",
+        ),
+        (
+            {"schedule": [{"day": 3, "hour": 0, "op": "repeal", "law_id": "law-1"}]},
+            "laws.schedule[0].day: after the run",
+        ),
+        ({"schedule": [{"day": 1, "hour": 0, "op": "bless"}]}, "laws.schedule[0].op:"),
+        ({"schedule": [{"day": 1, "hour": 0, "op": "enact"}]}, "laws.schedule[0].law: missing"),
+        (
+            {
+                "schedule": [
+                    {"day": 1, "hour": 0, "op": "repeal", "law_id": "law-1", "law": NO_TAKING}
+                ]
+            },
+            "laws.schedule[0].law: not for repeal",
+        ),
+        (
+            {"schedule": [{"day": 1, "hour": 0, "op": "repeal", "law_id": "law-1"}]},
+            "laws.schedule[0].law_id: unknown law 'law-1'",
+        ),
+        (
+            {
+                "initial": [NO_TAKING],
+                "schedule": [
+                    {"day": 1, "hour": 1, "op": "amend", "law_id": "law-1", "change": {"mode": "x"}}
+                ],
+            },
+            "laws.schedule[0].change.mode: unknown mode",
+        ),
+        (
+            {
+                "initial": [NO_TAKING],
+                "schedule": [{"day": 1, "hour": 1, "op": "amend", "law_id": "law-1", "change": {}}],
+            },
+            "laws.schedule[0].change:",
+        ),
+        (
+            {
+                "initial": [NO_TAKING],
+                "schedule": [
+                    {"day": 1, "hour": 1, "op": "amend", "law_id": "law-1", "change": {"id": "z"}}
+                ],
+            },
+            "laws.schedule[0].change.id:",
+        ),
+        (
+            {
+                "initial": [NO_TAKING],
+                "schedule": [
+                    {"day": 1, "hour": 1, "op": "repeal", "law_id": "law-1"},
+                    {"day": 1, "hour": 2, "op": "repeal", "law_id": "law-1"},
+                ],
+            },
+            "laws.schedule[1].law_id: unknown law 'law-1'",
+        ),
+    ],
+)
+def test_invalid_law_names_field(tmp_path: Path, laws: dict[str, Any], prefix: str) -> None:
+    """AC2: a bad law, change or time is refused at load, naming the field."""
+    with pytest.raises(ExperimentError) as caught:
+        experiment_from_mapping(with_laws(laws), tmp_path)
+    assert str(caught.value).startswith(prefix), str(caught.value)
+
+
+@pytest.mark.req("REQ-EXP-001")
+def test_amend_after_enact_is_valid_in_schedule_order_not_list_order(tmp_path: Path) -> None:
+    """AC1: ids are given in order of enactment, so an amend listed first but timed later
+    names the law enacted earlier in time."""
+    laws = {
+        "schedule": [
+            {"day": 2, "hour": 0, "op": "amend", "law_id": "law-1", "change": {"text": "x"}},
+            {"day": 1, "hour": 0, "op": "enact", "law": NO_TAKING},
+        ]
+    }
+    experiment = experiment_from_mapping(with_laws(laws), tmp_path)
+    assert [c.op for c in experiment.laws.schedule] == ["enact", "amend"]
+
+
+@pytest.mark.req("REQ-SOC-007")
+def test_block_sets_agency_removed(tmp_path: Path) -> None:
+    """AC1: meta.json says agency_removed when an authority law blocks, else false."""
+    blocked = {"mode": "block", "penalty": None}
+    cases = {
+        "none": (None, False),
+        "plain": ({"initial": [NO_TAKING]}, False),
+        "initial": ({"initial": [{**NO_TAKING, **blocked}]}, True),
+        "enacted": (
+            {"schedule": [{"day": 2, "hour": 0, "op": "enact", "law": {**NO_TAKING, **blocked}}]},
+            True,
+        ),
+        "amended": (
+            {
+                "initial": [NO_TAKING],
+                "schedule": [
+                    {"day": 2, "hour": 0, "op": "amend", "law_id": "law-1", "change": blocked}
+                ],
+            },
+            True,
+        ),
+    }
+    for name, (laws, expected) in cases.items():
+        out = tmp_path / name
+        session = start(experiment_from_mapping(with_laws(laws), tmp_path), out)
+        session.close()
+        meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+        assert meta["agency_removed"] is expected, name
+
+
+@pytest.mark.req("REQ-EXP-003")
+def test_scheduled_changes_survive_resume(tmp_path: Path) -> None:
+    """REQ-EXP-003 AC3: after a resume a change already applied is not applied again, and
+    one not yet due still fires."""
+    laws = {
+        "initial": [NO_TAKING],
+        "schedule": [
+            {"day": 1, "hour": 2, "op": "enact", "law": {**NO_TAKING, "text": "Early."}},
+            {"day": 2, "hour": 0, "op": "enact", "law": {**NO_TAKING, "text": "Due."}},
+        ],
+    }
+    out = tmp_path / "run"
+    first = start(experiment_from_mapping(with_laws(laws), tmp_path), out)
+    advance(first, 1)
+    first.close()
+    second = reopen(out)
+    assert sorted(second.state.laws) == ["law-1", "law-2"]
+    advance(second)
+    assert sorted(second.state.laws) == ["law-1", "law-2", "law-3"]
+    second.close()
+    enacted = events_of(out, "law_enacted")
+    assert [(e.tick, e.data["law"]["id"]) for e in enacted] == [
+        (0, "law-1"),
+        (12, "law-2"),
+        (PER_DAY, "law-3"),
+    ]
+
+
+@pytest.mark.req("REQ-EXP-001")
+def test_no_laws_section_changes_nothing(tmp_path: Path) -> None:
+    """AC1: without `laws:` nothing is enacted and the resolved config has no laws."""
+    experiment = experiment_from_mapping(with_laws(None), tmp_path)
+    assert experiment.laws.initial == () and experiment.laws.schedule == ()
+    assert "laws" not in experiment.resolved
+    again = experiment_from_mapping(
+        experiment_from_mapping(with_laws({"initial": [NO_TAKING]}), tmp_path).resolved, tmp_path
+    )
+    assert len(again.laws.initial) == 1

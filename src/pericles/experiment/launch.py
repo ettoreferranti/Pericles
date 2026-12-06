@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from pericles.agents.controller import Controller
@@ -17,7 +17,7 @@ from pericles.core.state import WorldState
 from pericles.experiment.config import Experiment, build_world, experiment_from_mapping
 from pericles.experiment.llm import build_backends, open_gateway, replay_source, run_meta
 from pericles.experiment.rundir import RunDirectory
-from pericles.experiment.runner import resume, run
+from pericles.experiment.runner import Authority, resume, run
 from pericles.llm.backend import Backend
 from pericles.llm.cache import CacheMiss
 from pericles.llm.gateway import BackendUnavailable, Gateway, check_models
@@ -31,6 +31,10 @@ class Session:
     state: WorldState
     controller: Controller
     gateway: Gateway
+    authority: Authority = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.authority = Authority(self.experiment.laws)
 
     def close(self) -> None:
         self.gateway.close()
@@ -93,7 +97,11 @@ def start(experiment: Experiment, out: Path) -> Session:
         out,
         experiment.resolved,
         seed=experiment.seed,
-        extra={**run_meta(experiment.llm), "templates": templates},
+        extra={
+            **run_meta(experiment.llm),
+            "templates": templates,
+            "agency_removed": experiment.laws.agency_removed,
+        },
     )
     gateway: Gateway | None = None
     try:
@@ -159,6 +167,7 @@ def advance(session: Session, days: int | None = None) -> WorldState:
             session.controller,
             max(session.state.tick, total * per_day),
             session.experiment.run.snapshot_every_days * per_day,
+            authority=session.authority,
         )
     except (BackendUnavailable, CacheMiss):
         _write_metrics(session)

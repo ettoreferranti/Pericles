@@ -5,10 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol
 
+from pericles.core import laws
+from pericles.core.context import Context
 from pericles.core.engine import Engine
-from pericles.core.events import Event
+from pericles.core.events import Event, EventSink
 from pericles.core.intents import Intent
 from pericles.core.state import WorldState
+from pericles.experiment.config import LawsSpec
 from pericles.experiment.rundir import RunDirectory, RunDirectoryError
 
 IntentSource = Callable[[WorldState], Sequence[Intent]]
@@ -50,6 +53,52 @@ def agent_events(
     return [Event(tick, start + i, kind, dict(data)) for i, (kind, data) in enumerate(notes)]
 
 
+class LawChangeError(RuntimeError):
+    """A law change the experiment asked for was refused at run time; load-time validation
+    should make this impossible."""
+
+
+class Authority:
+    """The experimenter's laws, applied at tick boundaries (REQ-SOC-007 AC3).
+
+    Initial laws are enacted when the run is at tick 0 and each scheduled change when the run
+    reaches its tick, in both cases before the controller decides. A snapshot is taken at the end
+    of a tick, so a change due at the snapshot's tick has not been applied yet and fires again on
+    resume, while earlier ones are already in the restored state. The last tick's events are
+    kept so that a tick which failed half way and is retried in-process is not applied twice."""
+
+    def __init__(self, spec: LawsSpec) -> None:
+        self.spec = spec
+        self._done: tuple[int, list[Event]] | None = None
+
+    def apply(self, ctx: Context, state: WorldState) -> list[Event]:
+        tick = state.tick
+        if self._done is not None and self._done[0] == tick:
+            return []
+        sink = EventSink(tick)
+        if tick == 0:
+            for law in self.spec.initial:
+                self._check(laws.enact(ctx, state, law, "authority", None, sink), "initial law")
+        for change in self.spec.schedule:
+            if change.tick == tick:
+                self._check(self._change(ctx, state, change, sink), f"{change.op} at tick {tick}")
+        self._done = (tick, sink.events)
+        return sink.events
+
+    @staticmethod
+    def _change(ctx: Context, state: WorldState, change: Any, sink: EventSink) -> str | None:
+        if change.op == "enact":
+            return laws.enact(ctx, state, change.law, "authority", None, sink)
+        if change.op == "amend":
+            return laws.amend(ctx, state, change.law_id, change.change, "authority", None, sink)
+        return laws.repeal(ctx, state, change.law_id, "authority", None, sink)
+
+    @staticmethod
+    def _check(problem: str | None, what: str) -> None:
+        if problem is not None:
+            raise LawChangeError(f"{what}: {problem}")
+
+
 def run(
     run_dir: RunDirectory,
     engine: Engine,
@@ -59,6 +108,7 @@ def run(
     snapshot_every: int,
     *,
     stop_when_extinct: bool = True,
+    authority: Authority | None = None,
 ) -> WorldState:
     if snapshot_every < 1:
         raise ValueError("snapshot_every must be at least 1")
@@ -72,7 +122,9 @@ def run(
             run_dir.save_snapshot(state, agents.to_dict())
             break
         tick = state.tick
-        state, events = engine.step(state, agents.intents(state))
+        imposed = [] if authority is None else authority.apply(engine.context, state)
+        state, stepped = engine.step(state, agents.intents(state))
+        events = [*imposed, *(Event(e.tick, e.seq + len(imposed), e.kind, e.data) for e in stepped)]
         agents.observe(state, events)
         log.append_tick(tick, [*events, *agent_events(tick, len(events), agents.events())])
         if state.tick % snapshot_every == 0:
