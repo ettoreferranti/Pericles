@@ -12,7 +12,7 @@ from pathlib import Path
 from pericles.agents.config import MINUTES_PER_HOUR, RELIEFS, day_and_year
 from pericles.agents.memories import MemoryItem
 from pericles.agents.opinions import Opinion
-from pericles.agents.plan import Catalog, Plan
+from pericles.agents.plan import Catalog, Plan, uses_law_vocabulary
 from pericles.agents.social import Post
 from pericles.agents.view import View
 from pericles.core.buildings import COMMUNAL, Building, remaining_cost
@@ -34,8 +34,6 @@ TEACHABLE, SAID = 1, 4
 # How a memory that was not witnessed is marked, by its source.
 MARKED = {"hearsay": " (heard)", "reflection": " (your thought)"}
 HEARD_FROM = "heard from"
-LAWS_FROM = 6  # the first plan template version whose board names who accuses whom and which
-# shows the laws, meetings and family state a villager knows
 # What relieves a need, by its relief; eating works only from `act_at["eat"]` (the executor).
 RELIEVED_BY = {
     "eat": "eat relieves it, once it is {act_at:.0f} or more",
@@ -425,8 +423,7 @@ def names_accusations(version: str) -> bool:
     """Whether the plan template `version` (plan.vN) shows who accuses whom on the board, the
     laws, meetings and family state a villager knows: from plan.v6; plan.v5 and earlier keep
     their pinned prompts."""
-    head, _, number = version.rpartition(".v")
-    return head == "plan" and number.isdigit() and int(number) >= LAWS_FROM
+    return uses_law_vocabulary(version)
 
 
 def _when(view: View, tick: int) -> str:
@@ -600,6 +597,7 @@ def plan_messages(
     view: View, villager: Villager, situation: Situation, catalog: Catalog, template: Template
 ) -> tuple[Message, Message]:
     config = view.config
+    catalog = catalog.for_template(template.version)
     system = template.system.substitute(name=villager.name, max_steps=config.max_plan_steps)
     frame = template.user.substitute(sections="")
     fixed = len(system) + 1 + len(frame)  # the joining newline as estimate_tokens counts it

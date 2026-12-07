@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pericles.agents.config import AgentConfig, ticks_for_hours
 from pericles.agents.memories import Embed, MemoryItem, recall
-from pericles.agents.plan import CLAIM_ACTS, ClaimAct, nullable_enum
+from pericles.agents.plan import CLAIM_ACTS, M3B_CLAIM_ACTS, ClaimAct, nullable_enum
 from pericles.agents.planmind import SEED_SPACE, Complete, seed_for
 from pericles.agents.prompt import (
     ALWAYS,
@@ -128,6 +128,7 @@ def turn_schema(
                 "additionalProperties": False,
             }
     props = schema["properties"]
+    props["act"]["anyOf"][0]["enum"] = list(M3B_CLAIM_ACTS)
     props["about"] = nullable_enum(sorted(about), limit, props["about"])
     props["victim"] = nullable_enum(
         sorted(about if victims is None else victims), limit, props["victim"]
@@ -247,8 +248,8 @@ def check_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> str | None:
     if intent in CLAIMS and about is not None:
         if about == speaker or not _known_villager(view, about):
             return f"about: '{about}' is not a villager you know"
-        if turn.act is None:
-            return f"act: {intent} needs act, one of {', '.join(CLAIM_ACTS)}"
+        if turn.act not in M3B_CLAIM_ACTS:  # dialogue.v3 keeps its M3b acts
+            return f"act: {intent} needs act, one of {', '.join(M3B_CLAIM_ACTS)}"
         if turn.victim is not None and not _known_villager(view, turn.victim):
             return f"victim: '{turn.victim}' is not a villager you know"
     if intent == "teach" and about is not None:

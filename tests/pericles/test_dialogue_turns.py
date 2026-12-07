@@ -293,7 +293,12 @@ PROBLEMS = [
     (
         "no act",
         say("report", about="b"),
-        "act: report needs act, one of took_from, broke_promise, broke_law, other",
+        "act: report needs act, one of took_from, broke_promise, other",
+    ),
+    (
+        "law act (dialogue.v3 keeps its M3b acts)",
+        say("report", about="b", act="broke_law"),
+        "act: report needs act, one of took_from, broke_promise, other",
     ),
     (
         "claim victim",

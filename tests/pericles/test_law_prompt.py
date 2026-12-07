@@ -142,7 +142,7 @@ def test_law_modes_read_as_plain_facts(registry: Registry, make_world: MakeWorld
 
 @pytest.mark.req("REQ-SOC-007")
 def test_repeal_unknown_still_shown(registry: Registry, make_world: MakeWorld) -> None:
-    """REQ-SOC-007 AC2 / REQ-SOC-016 AC2: a villager who learned version 1 still sees version 1
+    """REQ-SOC-007 AC2: a villager who learned version 1 still sees version 1
     after the law was amended and then repealed without their knowing (core knowledge joined
     with the law's history); they see what they know, not the new text."""
     state = world(make_world)
@@ -160,9 +160,9 @@ def test_repeal_unknown_still_shown(registry: Registry, make_world: MakeWorld) -
     assert [law.version for law in view_of(registry, state).known_laws(state.villagers["a"])] == [1]
 
 
-@pytest.mark.req("REQ-SOC-016")
+@pytest.mark.req("REQ-SOC-017")
 def test_board_teaches_law(registry: Registry, make_world: MakeWorld) -> None:
-    """REQ-SOC-016 AC4: an awake adult on the square learns every law in force (how: board),
+    """REQ-SOC-017 AC1: an awake adult on the square learns every law in force (how: board),
     scripted adults too; a child, a sleeper and a villager off the square do not. An amended law
     is learned again at its new version; nothing is repeated while nothing changed."""
     state = world(make_world)
@@ -201,9 +201,9 @@ def test_board_teaches_law(registry: Registry, make_world: MakeWorld) -> None:
     assert sorted(learned(events)) == [("b", first, 2, "board"), ("b", second, 1, "board")]
 
 
-@pytest.mark.req("REQ-SOC-016")
+@pytest.mark.req("REQ-SOC-017")
 def test_board_learning_is_cheap_and_saved(registry: Registry, make_world: MakeWorld) -> None:
-    """REQ-SOC-016 AC4: the check is skipped for a villager who looked since the last change
+    """REQ-SOC-017 AC1: the check is skipped for a villager who looked since the last change
     (`board_laws_since`), and that tick survives a snapshot; an old snapshot loads without it."""
     state = world(make_world)
     engine = Engine(registry, EngineConfig(**CFG))
@@ -222,9 +222,9 @@ def test_board_learning_is_cheap_and_saved(registry: Registry, make_world: MakeW
     assert bare.board_laws_since == {}
 
 
-@pytest.mark.req("REQ-SOC-016")
+@pytest.mark.req("REQ-SOC-017")
 def test_board_does_not_teach_without_a_board(registry: Registry, make_world: MakeWorld) -> None:
-    """REQ-SOC-016 AC4: with no complete board there is no square to learn on."""
+    """REQ-SOC-017 AC1: with no complete board there is no square to learn on."""
     state = world(make_world)
     state.buildings["b0"].complete = False
     make_law(registry, state)
@@ -232,9 +232,9 @@ def test_board_does_not_teach_without_a_board(registry: Registry, make_world: Ma
     assert learned(events) == [] and state.law_knowledge == {}
 
 
-@pytest.mark.req("REQ-SOC-017")
+@pytest.mark.req("REQ-SOC-016")
 def test_family_critical_state_in_prompt(registry: Registry, make_world: MakeWorld) -> None:
-    """REQ-SOC-017 AC1: 'Your family' names the partner and children whose need is at or above
+    """REQ-SOC-016 AC2: 'Your family' names the partner and children whose need is at or above
     the duress level, with that need and their health, when the villager sees them or shares
     their home; unseen kin, healthy kin and plan.v5 prompts show nothing."""
     state = world(make_world)
@@ -300,9 +300,9 @@ def test_meetings_listed_for_the_invited(registry: Registry, make_world: MakeWor
     ]
 
 
-@pytest.mark.req("REQ-SOC-017")
+@pytest.mark.req("REQ-SOC-016")
 def test_no_steering_in_new_sections(registry: Registry, make_world: MakeWorld) -> None:
-    """REQ-SOC-017 AC1 / REQ-SOC-016 AC2: the new sections and the new action lines hold no
+    """REQ-SOC-016 AC4: the new sections and the new action lines hold no
     steering phrase and never tell a villager to meet, vote, obey, break or report."""
     state = world(make_world)
     law = make_law(registry, state)

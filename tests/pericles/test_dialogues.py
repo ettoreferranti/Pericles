@@ -704,3 +704,11 @@ def test_dialogue_requests_carry_the_speakers_schema(
     )
     assert seen[0].schema is not None
     assert seen[0].schema["properties"]["about"] == Turn.model_json_schema()["properties"]["about"]
+
+
+@pytest.mark.req("REQ-SOC-012")
+def test_dialogue_v3_turn_schema_keeps_the_m3b_acts() -> None:
+    """REQ-SOC-012 AC1: the dialogue.v3 turn schema offers exactly took_from, broke_promise and
+    other; broke_law arrives with dialogue.v4."""
+    props = turn_schema(["berries"], ["ada"], 64)["properties"]
+    assert props["act"]["anyOf"][0]["enum"] == ["took_from", "broke_promise", "other"]

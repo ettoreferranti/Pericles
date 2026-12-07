@@ -21,6 +21,7 @@ from pericles.agents.plan import (
     plan_schema,
     step_payload,
 )
+from pericles.agents.prompt import Situation, load_template, plan_messages
 from pericles.agents.view import NodeIndex, View
 from pericles.core.buildings import Building, Ownership
 from pericles.core.content.registry import Registry
@@ -242,9 +243,9 @@ def test_attend_walks_to_the_hall_and_waits_for_the_start(
     assert advance(view_of(registry, state), near, step, progress).done
 
 
-@pytest.mark.req("REQ-SOC-016")
+@pytest.mark.req("REQ-SOC-012")
 def test_accusing_a_broken_law_needs_a_known_law(registry: Registry, make_world: MakeWorld) -> None:
-    """REQ-SOC-016 AC2: broke_law is a claim act; an accusation with it carries law_id, which must
+    """REQ-SOC-012 AC1: broke_law is a claim act; an accusation with it carries law_id, which must
     be a law the villager knows; the executor posts it with the law."""
     assert CLAIM_ACTS == ("took_from", "broke_promise", "broke_law", "other")
     state = world(make_world)
@@ -289,3 +290,38 @@ def test_accusing_a_broken_law_needs_a_known_law(registry: Registry, make_world:
         "a", "He broke it", True, "b", "broke_law", "c", "law-1"
     )
     assert view is not None
+
+
+POST_M3B = (
+    "- post: walk to the town-square board and pin a short notice; put the notice in text. "
+    "To accuse a villager, also set accusation to true, about to them, act to took_from, "
+    "broke_promise or other, and victim to who it was done to (or null)"
+)
+
+
+@pytest.mark.req("REQ-SOC-012")
+def test_plan_v5_keeps_its_m3b_vocabulary(registry: Registry, make_world: MakeWorld) -> None:
+    """REQ-SOC-012 AC1: broke_law, law_id, call_meeting and attend exist only from plan.v6: the
+    plan.v5 prompt's post line, action lines and schema keep their M3b values."""
+    state = world(make_world)
+    invite(state, "a")
+    view = view_of(registry, state)
+    ana = state.villagers["a"]
+    catalog = catalog_for(view, ana)
+    template = load_template("plan.v5")
+    user = plan_messages(view, ana, Situation(("idle",), None, 0, None), catalog, template)[1]
+    assert POST_M3B in user.content.splitlines()
+    for word in ("broke_law", "law_id", "call_meeting", "attend"):
+        assert word not in user.content
+    v6 = load_template("plan.v6")
+    shown = plan_messages(view, ana, Situation(("idle",), None, 0, None), catalog, v6)[1].content
+    assert POST_M3B not in shown.splitlines() and "broke_law" in shown and "call_meeting" in shown
+    # the schema and the checks of a plan.v5 catalog
+    old = catalog.for_template("plan.v5")
+    props = plan_schema(old, 50)["$defs"]["Step"]["properties"]
+    assert props["act"]["anyOf"][0]["enum"] == ["took_from", "broke_promise", "other"]
+    for field in ("law_id", "topic", "payload"):
+        assert field not in props
+    assert "call_meeting" not in props["action"]["enum"] and "attend" not in props["action"]["enum"]
+    assert check(old, call_step()) is not None
+    assert check(old, Step(action="post", text="x", accusation=True, about="b", act="broke_law"))
