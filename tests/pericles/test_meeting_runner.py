@@ -25,7 +25,8 @@ from pericles.core.engine import Engine
 from pericles.core.events import Event
 from pericles.core.geometry import Coord
 from pericles.core.intents import HoldMeeting
-from pericles.core.laws import Law, Penalty
+from pericles.core.inventory import Inventory
+from pericles.core.laws import Law, Penalty, Rule, Scope, enact, learn
 from pericles.core.meetings import Meeting
 from pericles.core.state import Villager, WorldState
 from pericles.llm.cache import ResponseCache
@@ -402,3 +403,81 @@ def test_a_watching_partners_claim_and_law_reach_core_and_the_watch_stays(
     learned = [e.data for e in events if e.kind == "law_learned"]
     assert learned == [{"villager": "a", "law_id": "law-1", "version": 1, "how": "told"}]
     assert not [e for e in events if e.kind == "intent_rejected"]
+
+
+TAKE_NOT_MINE = Rule("forbid", "take", Scope(not_may_use=True))
+
+TRUTH_WORDS = ("law_violation", "under_duress", "unaware", "verdict", "unverifiable", "analyst")
+
+
+@pytest.mark.req("REQ-SOC-012")
+def test_law_truth_never_reaches_agents(registry: Registry, make_world: MakeWorld) -> None:
+    """Review focus 1: in a scripted run with an authority law that a villager breaks while a
+    meeting is held, no snapshot of the agents' state and no LLM prompt holds a law_violation,
+    its under_duress or unaware tags, or a verdict. The violation is in the event log."""
+    from pericles.core.events import EventSink
+    from pericles.core.intents import Take
+
+    state = world(make_world, tick=AT - 5)
+    state.buildings["b1"] = Building(
+        "b1",
+        "storehouse",
+        Coord(7, 1),
+        Ownership("personal", ("b",)),
+        complete=True,
+        storage=Inventory({"berries": 5, "wood": 5}),
+    )
+    state.next_building = 2
+    state.villagers["s"].pos = Coord(6, 1)
+    called(state)
+    agents = AgentConfig()
+    prompts: list[str] = []
+    backend = FakeBackend([*everyone(), FakeRule((REST,), kind="plan")])
+    gateway = Gateway(
+        {"m": ModelSpec("f", "fake-model", Sampling(0.7, 0.9, 256))},
+        {"f": backend},
+        ResponseCache(None, "off"),
+        FailurePolicy("wait", 0.0, 2.0, 0.0, 2),
+        None,
+        sleep=lambda s: None,
+    )
+
+    def complete(requests: Sequence[Request]) -> Any:
+        prompts.extend(m.content for r in requests for m in r.messages)
+        return gateway.complete_all(requests)
+
+    social = Social()
+    minds = plan_minds(["m"], complete, agents, 7, social, None)
+    dialogues = Dialogues(complete, agents, 7, social, None)
+    engine = Engine(registry, EngineConfig(**CFG))
+    runner = Meetings(complete, agents, 7, social)
+    controller = scripted_controller(engine.context, agents, minds, None, social, dialogues, runner)
+    no_taking = Law(
+        "",
+        1,
+        "Leave other people's stores alone.",
+        "authority",
+        0,
+        "on_detection",
+        Penalty("fine", (("wood", 1),), "victim"),
+        TAKE_NOT_MINE,
+    )
+    assert enact(engine.context, state, no_taking, "authority", None, EventSink(state.tick)) is None
+    for vid in "abcds":
+        learn(state, vid, "law-1", 1, "universal", EventSink(state.tick))
+    events: list[Event] = []
+    snapshots: list[str] = []
+    for step in range(16):
+        intents = controller.intents(state)
+        if step == 0:
+            intents = [*intents, Take("s", "b1", "berries", 1)]
+        state, made = engine.step(state, intents)
+        controller.observe(state, made)
+        events += made
+        snapshots.append(json.dumps(controller.to_dict(), sort_keys=True))
+    assert [e for e in events if e.kind == "law_violation"], "the take must break the law"
+    assert [e for e in events if e.kind == "meeting_result"], "the meeting must be held"
+    assert prompts and any("Leave other people's stores alone." in p for p in prompts)
+    for text in [*snapshots, *prompts]:
+        lowered = text.lower()
+        assert not [word for word in TRUTH_WORDS if word in lowered]

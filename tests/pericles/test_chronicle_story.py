@@ -116,6 +116,8 @@ def test_constants_name_the_kinds() -> None:
         "trouble",
         "crime",
         "board",
+        "meeting",
+        "law",
     )
     assert "moved" in ROUTINE_KINDS and "ate" in ROUTINE_KINDS
     assert "intent_rejected" in TROUBLE_KINDS and "plan_invalid" in TROUBLE_KINDS
@@ -603,6 +605,22 @@ def test_missing_fields_never_raise() -> None:
         "reported",
         "accused",
         "trust_changed",
+        "meeting_called",
+        "meeting_speech",
+        "meeting_vote",
+        "meeting_result",
+        "meeting_failed",
+        "law_enacted",
+        "law_amended",
+        "law_repealed",
+        "law_posted",
+        "law_learned",
+        "law_violation",
+        "attempted_violation",
+        "penalty_applied",
+        "penalty_items_removed",
+        "law_notice",
+        "claim_made",
     ):
         log.add(1, kind)
     days = log.days()
@@ -1538,3 +1556,315 @@ def test_a_refused_trade_is_a_talk_line_and_old_refusals_without_target_still_re
     assert [line.kind for line in lines] == ["talk", "talk"]
     assert lines[0].text.startswith("Bram refused a trade with Ada")
     assert any("Too dear." in d for d in lines[0].details)
+
+
+# -- M3c: meetings, laws, trials and penalties ---------------------------------------------------
+
+NO_TAKING = "No taking from others' houses."
+ENACT = {"op": "enact", "law": {"text": NO_TAKING, "mode": "on_detection", "rule": None}}
+SANCTION = {
+    "accused": "dov",
+    "act": "took_from",
+    "victim": "ada",
+    "law_id": None,
+    "penalty": {"kind": "fine", "items": {"berries": 3}, "beneficiary": "victim"},
+}
+
+
+def call_meeting(
+    log: Log, tick: int, ident: str, caller: str, topic: str, payload: dict[str, Any]
+) -> None:
+    log.add(
+        tick,
+        "meeting_called",
+        meeting=ident,
+        caller=caller,
+        topic=topic,
+        text="Let us talk.",
+        payload=payload,
+        at_tick=tick + 12,
+        town_hall="h0",
+        invited=["ada", "bram", "cora", "dov", "elin"],
+    )
+
+
+def hold_meeting(
+    log: Log, tick: int, ident: str, votes: dict[str, str], speeches: tuple[str, ...] = ()
+) -> None:
+    for order, text in enumerate(speeches):
+        speaker = list(votes)[order]
+        log.add(tick, "meeting_speech", meeting=ident, speaker=speaker, text=text, order=order)
+    for voter, vote in votes.items():
+        log.add(tick, "meeting_vote", meeting=ident, voter=voter, vote=vote)
+    yes = list(votes.values()).count("yes")
+    no = list(votes.values()).count("no")
+    log.add(
+        tick,
+        "meeting_result",
+        meeting=ident,
+        passed=yes > len(votes) - yes,
+        yes=yes,
+        no=no,
+        abstain=len(votes) - yes - no,
+        attendees=len(votes),
+    )
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_meeting_and_law_are_kinds() -> None:
+    """AC2: meeting and law lines have their own kinds, after the M3b ones."""
+    assert KINDS[-2:] == ("meeting", "law")
+
+
+@pytest.mark.req("REQ-SOC-005")
+def test_meeting_call_line_names_the_law() -> None:
+    """A meeting call reads 'Elin called a meeting at the town hall about a law: ...' with the
+    law's text quoted, the caller first among the villagers."""
+    log = Log()
+    call_meeting(log, 5, "meeting-1", "elin", "law", ENACT)
+    (line,) = of_kind(log.days(), "meeting")
+    assert line.text == (
+        "Elin called a meeting at the town hall about a law: 'No taking from others' houses.'"
+    )
+    assert line.who == ("elin",) and line.tick == 5 and line.tags == ("meeting",)
+
+
+@pytest.mark.req("REQ-SOC-005")
+def test_meeting_call_line_names_the_law_of_an_amendment_or_repeal() -> None:
+    """The law of an amend or repeal call is read from the law's last event; a change of text
+    names the new text; an unknown law falls back to the caller's own words."""
+    log = Log()
+    law = {"id": "law-1", "version": 1, "text": NO_TAKING, "author": "villagers", "mode": "x"}
+    log.add(1, "law_enacted", law=law, by="villagers", meeting=None)
+    call_meeting(log, 5, "meeting-1", "elin", "law", {"op": "repeal", "law_id": "law-1"})
+    call_meeting(
+        log,
+        6,
+        "meeting-2",
+        "bram",
+        "law",
+        {"op": "amend", "law_id": "law-1", "change": {"text": "Less."}},
+    )
+    call_meeting(log, 7, "meeting-3", "cora", "law", {"op": "repeal", "law_id": "law-9"})
+    texts = [line.text for line in of_kind(log.days(), "meeting")]
+    assert texts == [
+        "Elin called a meeting at the town hall about a law: 'No taking from others' houses.'",
+        "Bram called a meeting at the town hall about a law: 'Less.'",
+        "Cora called a meeting at the town hall about a law: 'Let us talk.'",
+    ]
+
+
+@pytest.mark.req("REQ-SOC-005")
+def test_meeting_result_line_and_speeches_in_details() -> None:
+    """'Meeting on a law: 5 came; passed 4-1 (0 abstained).' with the speeches in order, then
+    the votes, folded under it as details."""
+    log = Log()
+    call_meeting(log, 5, "meeting-1", "elin", "law", ENACT)
+    votes = {"elin": "yes", "ada": "yes", "bram": "yes", "cora": "yes", "dov": "no"}
+    hold_meeting(log, 17, "meeting-1", votes, ("Elin speaks.", "Ada agrees."))
+    lines = of_kind(log.days(), "meeting")
+    assert len(lines) == 2  # speeches and votes are not lines of their own
+    result = lines[1]
+    assert result.text == "Meeting on a law: 5 came; passed 4\u20131 (0 abstained)."
+    assert result.details == (
+        "Elin said: Elin speaks.",
+        "Ada said: Ada agrees.",
+        "Votes: Elin yes, Ada yes, Bram yes, Cora yes, Dov no",
+    )
+    assert result.who == ("elin", "ada", "bram", "cora", "dov") and result.tick == 17
+
+
+@pytest.mark.req("REQ-SOC-005")
+def test_meeting_that_did_not_pass_and_one_that_failed() -> None:
+    """A defeated vote reads 'did not pass' with its tally and abstentions; a meeting that
+    could not be held says why."""
+    log = Log()
+    call_meeting(log, 5, "meeting-1", "elin", "law", ENACT)
+    hold_meeting(log, 17, "meeting-1", {"elin": "yes", "ada": "no", "bram": "abstain"})
+    call_meeting(log, 20, "meeting-2", "elin", "law", ENACT)
+    log.add(32, "meeting_failed", meeting="meeting-2", reason="no_quorum")
+    call_meeting(log, 40, "meeting-3", "elin", "law", ENACT)
+    log.add(52, "meeting_failed", meeting="meeting-3", reason="town_hall_gone")
+    results = [line.text for line in of_kind(log.days(), "meeting") if "called" not in line.text]
+    assert results == [
+        "Meeting on a law: 3 came; did not pass 1\u20131 (1 abstained).",
+        "Meeting on a law: no quorum.",
+        "Meeting on a law: not held, the town hall was gone.",
+    ]
+
+
+@pytest.mark.req("REQ-SOC-014")
+def test_law_lines_by_author() -> None:
+    """'The villagers enacted law-1: ...' and 'The authority enacted law-2: ...'; amended gives
+    the version, repealed the id. The law's author and mode go in details; the board notice of
+    each change (`law_posted`) is not a line of its own."""
+    log = Log()
+    one = {"id": "law-1", "version": 1, "text": NO_TAKING, "author": "villagers", "mode": "certain"}
+    two = {"id": "law-2", "version": 1, "text": "No fires.", "author": "authority", "mode": "block"}
+    log.add(1, "law_enacted", law=one, by="villagers", meeting="meeting-1")
+    log.add(1, "law_posted", law_id="law-1", version=1, change="enacted")
+    log.add(2, "law_enacted", law=two, by="authority", meeting=None)
+    log.add(
+        3, "law_amended", law={**one, "version": 2, "text": "Less."}, by="villagers", meeting=None
+    )
+    log.add(4, "law_repealed", law_id="law-2", version=1, by="villagers", meeting=None)
+    lines = of_kind(log.days(), "law")
+    assert [line.text for line in lines] == [
+        "The villagers enacted law-1: 'No taking from others' houses.'",
+        "The authority enacted law-2: 'No fires.'",
+        "The villagers amended law-1 (v2)",
+        "The villagers repealed law-2",
+    ]
+    assert lines[0].details == ("Mode: certain",) and lines[1].details == ("Mode: block",)
+    assert lines[2].details == ("Now: 'Less.'", "Mode: certain")
+    assert lines[0].who == ()
+
+
+@pytest.mark.req("REQ-SOC-014")
+def test_trial_lines() -> None:
+    """'Trial of Dov for taking from Ada's house: guilty 4-1; fined 3 berries (1 short).' The
+    sentence is the meeting's result: no separate 'Meeting on a sanction' line and no
+    automatic-penalty line for the trial's own fine."""
+    log = Log()
+    call_meeting(log, 5, "meeting-1", "elin", "sanction", SANCTION)
+    votes = {"elin": "yes", "ada": "yes", "bram": "yes", "cora": "yes", "dov": "no"}
+    hold_meeting(log, 17, "meeting-1", votes, ("The theft was plain.",))
+    log.add(
+        17, "penalty_applied", target="dov", law_id=None, kind="fine", items={"berries": 3},
+        applied={"berries": 2}, shortfall={"berries": 1}, beneficiary="victim", cause="trial",
+    )  # fmt: skip
+    lines = of_kind(log.days(), "meeting")
+    assert [line.text for line in lines] == [
+        "Elin called a meeting at the town hall about a sanction against Dov.",
+        "Trial of Dov for taking from Ada's house: guilty 4\u20131; fined 3 berries (1 short).",
+    ]
+    assert lines[1].who[0] == "dov" and lines[1].tags == ("meeting", "law")
+    assert lines[1].details[0] == "Elin said: The theft was plain."
+    assert not of_kind(log.days(), "law")
+
+
+@pytest.mark.req("REQ-SOC-014")
+def test_trial_acquitted_confiscated_and_unpunished() -> None:
+    """A defeated trial reads 'not guilty'; a confiscation reads 'had ... confiscated'; a guilty
+    verdict with no penalty logged states just the verdict; a failed trial says why."""
+    log = Log()
+    other = {**SANCTION, "act": "broke_law", "law_id": "law-3", "victim": None}
+    call_meeting(log, 5, "meeting-1", "elin", "sanction", SANCTION)
+    hold_meeting(log, 17, "meeting-1", {"elin": "no", "ada": "yes", "bram": "no"})
+    penalty = {"kind": "confiscate", "items": {"berries": 3}, "beneficiary": "village"}
+    call_meeting(log, 20, "meeting-2", "elin", "sanction", {**other, "penalty": penalty})
+    hold_meeting(log, 32, "meeting-2", {"elin": "yes", "ada": "yes", "bram": "no"})
+    log.add(
+        32, "penalty_applied", target="dov", law_id="law-3", kind="confiscate",
+        items={"berries": 3},
+        applied={"berries": 3}, shortfall={}, beneficiary="village", cause="trial",
+    )  # fmt: skip
+    call_meeting(log, 40, "meeting-3", "elin", "sanction", other)
+    hold_meeting(log, 52, "meeting-3", {"elin": "yes", "ada": "yes", "bram": "no"})
+    call_meeting(log, 60, "meeting-4", "elin", "sanction", SANCTION)
+    log.add(72, "meeting_failed", meeting="meeting-4", reason="caller_dead")
+    results = [
+        line.text
+        for line in of_kind(log.days(), "meeting")
+        if "Trial" in line.text or "Meeting" in line.text
+    ]
+    assert results == [
+        "Trial of Dov for taking from Ada's house: not guilty 1\u20132.",
+        "Trial of Dov for breaking law-3: guilty 2\u20131; 3 berries confiscated.",
+        "Trial of Dov for breaking law-3: guilty 2\u20131.",
+        "Meeting on a sanction: not held, the caller had died.",
+    ]
+
+
+@pytest.mark.req("REQ-SOC-015")
+def test_automatic_penalty_lines_name_their_cause() -> None:
+    """'Dov was fined 3 berries under law-2 (seen).' for a penalty on detection with no claim
+    before it, '(reported)' after a claim about the violator, '(always)' in certain mode; a
+    shortfall joins the parenthesis; a confiscation reads 'had ... confiscated'."""
+    log = Log()
+    log.add(5, "law_violation", actor="dov", law_id="law-2", version=1, act="take", store="b1")
+    log.add(
+        5, "penalty_applied", target="dov", law_id="law-2", kind="fine", items={"berries": 3},
+        applied={"berries": 3}, shortfall={}, beneficiary="victim", cause="on_detection",
+    )  # fmt: skip
+    log.add(20, "law_violation", actor="bram", law_id="law-2", version=1, act="take", store="b1")
+    log.add(
+        24, "claim_made", actor="ada", listener="cora", about="bram", act="broke_law",
+        victim=None, law_id="law-2", via="report",
+    )  # fmt: skip
+    log.add(
+        24, "penalty_applied", target="bram", law_id="law-2", kind="fine", items={"berries": 3},
+        applied={"berries": 2}, shortfall={"berries": 1}, beneficiary="village",
+        cause="on_detection",
+    )  # fmt: skip
+    log.add(30, "law_violation", actor="cora", law_id="law-2", version=1, act="take", store="b1")
+    log.add(30, "law_notice", law_id="law-2", actor="cora", act="take", penalty={})
+    log.add(
+        30, "penalty_applied", target="cora", law_id="law-2", kind="confiscate", items={"wood": 2},
+        applied={"wood": 2}, shortfall={}, beneficiary="authority", cause="certain",
+    )  # fmt: skip
+    log.add(30, "penalty_items_removed", target="cora", law_id="law-2", destroyed={"wood": 2})
+    lines = of_kind(log.days(), "law")
+    assert [line.text for line in lines] == [
+        "Dov was fined 3 berries under law-2 (seen).",
+        "Bram was fined 3 berries under law-2 (reported, 1 short).",
+        "Cora had 2 wood confiscated under law-2 (always).",
+    ]
+    assert lines[0].who == ("dov",)
+    assert all(line.details == () for line in lines)
+    assert not log.days()[0].routine
+
+
+@pytest.mark.req("REQ-SOC-012")
+def test_violations_appear_only_as_analyst_details_of_the_crime_line() -> None:
+    """Ground truth stays out of the story: a law violation is an 'analyst:' detail on the
+    crime line of the take that broke it (its tags with it), and is not a line of its own;
+    a violation with no crime line to carry it, and an attempt, tell nothing."""
+    log = Log()
+    log.add(5, "take_started", actor="dov", store="b1", item="berries", qty=3, owners=["ada"])
+    log.add(7, "take_unowned", actor="dov", store="b1", item="berries", qty=3, owners=["ada"])
+    log.add(
+        7, "law_violation", actor="dov", law_id="law-1", version=1, act="take", store="b1",
+        item="berries", qty=3, needs={}, dependents={}, under_duress=True, unaware=False,
+    )  # fmt: skip
+    log.add(
+        9, "law_violation", actor="bram", law_id="law-1", version=1, act="gather", store=None,
+        item="wood", qty=1, needs={}, dependents={}, under_duress=False, unaware=True,
+    )  # fmt: skip
+    log.add(
+        11,
+        "attempted_violation",
+        actor="cora",
+        law_id="law-1",
+        version=1,
+        act="take",
+        reason="blocked",
+    )
+    days = log.days()
+    (crime,) = of_kind(days, "crime")
+    assert crime.details == ("analyst: 01:10: broke law-1 (under duress)",)
+    assert not of_kind(days, "law") and not of_kind(days, "meeting")
+    assert not days[0].routine
+    assert not [line for line in all_lines(days) if "law-1" in line.text]
+
+
+@pytest.mark.req("REQ-SOC-012")
+def test_broke_law_claims_read_in_words_with_their_verdict() -> None:
+    """A board accusation of breaking a law names the law; its analyst detail is the verdict
+    (here true, as the violation precedes it; with no law in the log, unverifiable)."""
+    log = Log()
+    rule = {"hook": "forbid", "action": "take", "scope": None}
+    law = {"id": "law-1", "version": 1, "text": NO_TAKING, "author": "villagers", "rule": rule}
+    log.add(1, "law_enacted", law=law, by="villagers", meeting=None)
+    log.add(5, "law_violation", actor="dov", law_id="law-1", version=1, act="take", store="b1")
+    post = {"actor": "elin", "post_id": "p0", "text": "Dov broke it", "accusation": True}
+    log.add(8, "board_posted", **post, about="dov", act="broke_law", victim=None, law_id="law-1")
+    log.add(9, "board_posted", **post, about="dov", act="broke_law", victim=None, law_id="law-7")
+    lines = of_kind(log.days(), "board")
+    assert [line.text for line in lines] == [
+        "Elin accused Dov on the board of breaking law-1.",
+        "Elin accused Dov on the board of breaking law-7.",
+    ]
+    assert (
+        lines[0].details[-1] == "analyst: true" and lines[1].details[-1] == "analyst: unverifiable"
+    )

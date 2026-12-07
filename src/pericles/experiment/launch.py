@@ -12,7 +12,7 @@ from pericles.agents.meetings import Meetings
 from pericles.agents.planmind import plan_minds
 from pericles.agents.scripted import scripted_controller
 from pericles.agents.social import Social
-from pericles.analysis.metrics import daily_survival, llm_usage, m3b_metrics
+from pericles.analysis.metrics import daily_survival, llm_usage, m3b_metrics, m3c_metrics
 from pericles.core.engine import Engine
 from pericles.core.state import WorldState
 from pericles.experiment.config import Experiment, build_world, experiment_from_mapping
@@ -200,6 +200,9 @@ def _write_metrics(session: Session) -> None:
     groups = {vid: d.model or SCRIPTED for vid, d in state.dead.items()}
     groups.update((vid, v.model or SCRIPTED) for vid, v in state.villagers.items())
     rows += m3b_metrics(
+        events, groups, per_day=calendar.ticks_per_day, tick_minutes=calendar.tick_minutes
+    )
+    rows += m3c_metrics(
         events, groups, per_day=calendar.ticks_per_day, tick_minutes=calendar.tick_minutes
     )
     session.run_dir.write_metrics(rows)

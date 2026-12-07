@@ -30,6 +30,8 @@ KINDS = (
     "trouble",
     "crime",
     "board",
+    "meeting",
+    "law",
 )
 
 DIALOGUE_KINDS = frozenset(
@@ -144,12 +146,33 @@ ROUTINE_KINDS = frozenset(
 CRIME_KINDS = frozenset({"take_started", "take_unowned", "loss_discovered", "intervened"})
 WATCH_KINDS = frozenset({"watch_started", "watch_ended"})
 BOARD_KIND = "board_posted"
-IGNORED_KINDS = frozenset({"trust_changed"})
+# M3c (REQ-SOC-005, -014, -015): meetings, laws and penalties are told by `_institution_lines`.
+# Votes and speeches fold into the meeting result. Violations and attempts are ground truth: told
+# only as "analyst:" details of a crime line. The other law kinds restate a line already told.
+MEETING_KINDS = frozenset({"meeting_called", "meeting_result", "meeting_failed"})
+LAW_KINDS = frozenset({"law_enacted", "law_amended", "law_repealed"})
+PENALTY_KIND = "penalty_applied"
+INSTITUTION_KINDS = MEETING_KINDS | LAW_KINDS | {PENALTY_KIND}
+IGNORED_KINDS = frozenset(
+    {
+        "trust_changed",
+        "meeting_speech",
+        "meeting_vote",
+        "law_posted",
+        "law_learned",
+        "law_notice",
+        "law_violation",
+        "attempted_violation",
+        "penalty_items_removed",
+        "claim_made",
+    }
+)
 GUARD_VERBS: Mapping[str, str] = {"guard": "guarded", "patrol": "patrolled"}
 # `accused` events that restate a claim already told by a `reported` or `board_posted` event.
 RESTATED_VIA = frozenset({"dialogue", "board"})
 HOUSE = "house"  # what a store is called when the log never names its building kind
 A_BUILDING = "a building"
+VIOLATION_TAGS = (("under_duress", "under duress"), ("unaware", "unaware"))
 VERDICT_LABEL = "analyst"  # verdicts are analysis, never villager knowledge (REQ-SOC-012 AC3)
 CLAIM_ACTS = ("took_from", "broke_promise")
 STORY_KINDS = (
@@ -165,6 +188,7 @@ STORY_KINDS = (
     | CRIME_KINDS
     | WATCH_KINDS
     | IGNORED_KINDS
+    | INSTITUTION_KINDS
     | {CRITICAL_KIND, BOARD_KIND}
 )
 # Routine phrases: event kind -> verb phrase taking a "N times" count.
@@ -519,6 +543,8 @@ def _claim_phrase(ctx: _Ctx, about: str, act: str, data: Mapping[str, Any]) -> s
         return f"{ctx.name(about)} took from {_victim(ctx, data)}'s {HOUSE}"
     if act == "broke_promise":
         return f"{ctx.name(about)} broke a promise to {_victim(ctx, data)}"
+    if act == "broke_law":
+        return f"{ctx.name(about)} broke {_text(data, 'law_id') or 'a law'}"
     return None
 
 
@@ -528,6 +554,8 @@ def _accused_of(ctx: _Ctx, act: str, data: Mapping[str, Any]) -> str:
         return f" of taking from {_victim(ctx, data)}'s {HOUSE}"
     if act == "broke_promise":
         return f" of breaking a promise to {_victim(ctx, data)}"
+    if act == "broke_law":
+        return f" of breaking {_text(data, 'law_id') or 'a law'}"
     return ""
 
 
@@ -1124,6 +1152,29 @@ def _loss_detail(ctx: _Ctx, event: Event) -> str:
     return f"{ctx.calendar.clock(event.tick)}: {items}{_loss_window(ctx, event.data)}"
 
 
+def _act_key(event: Event) -> tuple[int, str, str, str]:
+    d = event.data
+    return event.tick, _text(d, "actor"), _text(d, "store"), _text(d, "item")
+
+
+def _violations(ordered: Sequence[Event]) -> dict[tuple[int, str, str, str], list[Event]]:
+    """Each `law_violation`, by the take it came with (tick, actor, store, item)."""
+    found: dict[tuple[int, str, str, str], list[Event]] = {}
+    for event in ordered:
+        if event.kind == "law_violation":
+            found.setdefault(_act_key(event), []).append(event)
+    return found
+
+
+def _violation_detail(ctx: _Ctx, event: Event) -> str:
+    """A violation as an analyst's detail: ground truth, never villager knowledge."""
+    d = event.data
+    tags = [label for key, label in VIOLATION_TAGS if d.get(key) is True]
+    tail = f" ({', '.join(tags)})" if tags else ""
+    law = _text(d, "law_id") or "a law"
+    return f"{VERDICT_LABEL}: {ctx.calendar.clock(event.tick)}: broke {law}{tail}"
+
+
 def _crime_lines(
     ctx: _Ctx, ordered: Sequence[Event], plans: _Plans, places: _Places
 ) -> list[tuple[int, StoryLine]]:
@@ -1134,6 +1185,7 @@ def _crime_lines(
     takes: dict[tuple[int, str, str, str, str], list[tuple[int, Event]]] = {}
     found: dict[tuple[int, str, str], list[tuple[int, Event]]] = {}
     n = ctx.name
+    broken = _violations(ordered)
 
     def add(pos: int, event: Event, who: tuple[str, ...], text: str, *details: str) -> None:
         line = StoryLine(ctx.calendar.day(event.tick), event.tick, "crime", who, text, details)
@@ -1177,7 +1229,10 @@ def _crime_lines(
         text = f"{n(thief)} took {total} {item} from {places.name(ctx, store, pos)}{mark}"
         text += "." if len(group) == 1 else f" ({len(group)} takes)."
         details = () if len(group) == 1 else tuple(_take_detail(ctx, e) for _, e in group)
-        add(pos, first, _who(thief, *_owners(first.data)), text, *details)
+        analysis = tuple(
+            _violation_detail(ctx, v) for _, e in group for v in broken.get(_act_key(e), ())
+        )
+        add(pos, first, _who(thief, *_owners(first.data)), text, *details, *analysis)
     for (_, owner, store), losses in found.items():
         pos, first = losses[0]
         merged: dict[str, int] = {}
@@ -1378,6 +1433,228 @@ class _Routine:
         return parts
 
 
+# -- meetings, laws and penalties (M3c) --------------------------------------------------------
+
+FAILURES: Mapping[str, str] = {
+    "no_quorum": "no quorum",
+    "town_hall_gone": "not held, the town hall was gone",
+    "caller_dead": "not held, the caller had died",
+    "law_gone": "not held, the law was gone",
+    "invalid_payload": "not held, the proposal was no longer valid",
+}
+DASH = "\u2013"  # an en dash, as in a tally "4-1"
+AUTHORITY = "authority"
+TRIAL_CAUSE = "trial"
+CAUSE_WORDS: Mapping[str, str] = {"on_detection": "seen", "certain": "always", TRIAL_CAUSE: "trial"}
+REPORTED = "reported"
+LAW_VERBS: Mapping[str, str] = {
+    "law_enacted": "enacted",
+    "law_amended": "amended",
+    "law_repealed": "repealed",
+}
+
+
+def _law_text(called: Mapping[str, Any], texts: Mapping[str, str]) -> str:
+    """The text a law meeting is about: the proposed law's, the change's, or the law's own."""
+    payload = called.get("payload")
+    payload = payload if isinstance(payload, Mapping) else {}
+    law = payload.get("law")
+    change = payload.get("change")
+    proposed = _text(law, "text") if isinstance(law, Mapping) else ""
+    changed = _text(change, "text") if isinstance(change, Mapping) else ""
+    return proposed or changed or texts.get(_text(payload, "law_id"), "") or _text(called, "text")
+
+
+def _charge(ctx: _Ctx, data: Mapping[str, Any]) -> str:
+    """What a sanction meeting tries the accused for, e.g. 'taking from Ada's house'."""
+    act = _text(data, "act")
+    if act == "took_from":
+        return f"taking from {_victim(ctx, data)}'s {HOUSE}"
+    if act == "broke_promise":
+        return f"breaking a promise to {_victim(ctx, data)}"
+    if act == "broke_law":
+        return f"breaking {_text(data, 'law_id') or 'a law'}"
+    return act.replace("_", " ") or "something"
+
+
+def _shortfall(data: Mapping[str, Any]) -> str:
+    short = sum(_bundle(data.get("shortfall")).values())
+    return f"{short} short" if short else ""
+
+
+def _penalty_clause(data: Mapping[str, Any]) -> str:
+    """'fined 3 berries' or '3 berries confiscated', as a trial's sentence ends."""
+    items = _items(data.get("items"))
+    return f"{items} confiscated" if _text(data, "kind") == "confiscate" else f"fined {items}"
+
+
+def _penalty_line(ctx: _Ctx, event: Event, cause: str) -> tuple[tuple[str, ...], str]:
+    """(who, text) of an automatic penalty: 'Dov was fined 3 berries under law-2 (seen).'"""
+    d = event.data
+    target, law = _text(d, "target"), _text(d, "law_id")
+    items = _items(d.get("items"))
+    what = f"had {items} confiscated" if _text(d, "kind") == "confiscate" else f"was fined {items}"
+    under = f" under {law}" if law else ""
+    inside = ", ".join(part for part in (cause, _shortfall(d)) if part)
+    return _who(target), f"{ctx.name(target)} {what}{under} ({inside})."
+
+
+def _institution_lines(ctx: _Ctx, ordered: Sequence[Event]) -> list[tuple[int, StoryLine]]:
+    """Meeting calls, results and failures, law changes, trials and automatic penalties.
+
+    A trial is a sanction meeting's result told as its verdict, with the penalty it applied; the
+    votes and speeches of a meeting are details of its result. An automatic penalty names how it
+    came about: `seen` (no claim followed the violation), `reported` (a claim about the violator
+    did) or `always` (certain mode); a log with no violation to compare with reads `seen`."""
+    out: list[tuple[int, StoryLine]] = []
+    called: dict[str, Mapping[str, Any]] = {}
+    speeches: dict[str, list[tuple[int, str, str]]] = defaultdict(list)
+    votes: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    texts: dict[str, str] = {}  # law id -> its latest text
+    violated: dict[tuple[str, str], int] = {}  # (violator, law) -> position of the latest
+    claimed: dict[str, list[int]] = defaultdict(list)  # accused -> positions of claims
+    taken: set[int] = set()  # penalties told as part of a trial
+    n = ctx.name
+
+    def add(
+        pos: int,
+        event: Event,
+        who: tuple[str, ...],
+        kind: str,
+        text: str,
+        *details: str,
+        tags: tuple[str, ...] = (),
+    ) -> None:
+        line = StoryLine(
+            ctx.calendar.day(event.tick), event.tick, kind, who, text, details, tags=tags
+        )
+        out.append((pos, line))
+
+    for pos, event in enumerate(ordered):
+        d, kind = event.data, event.kind
+        ident = _text(d, "meeting")
+        if kind == "meeting_called":
+            called[ident] = d
+            caller, topic = _text(d, "caller"), _text(d, "topic") or "proposal"
+            payload = d.get("payload")
+            accused = _text(payload, "accused") if isinstance(payload, Mapping) else ""
+            if topic == "sanction":
+                about = f"a sanction against {n(accused)}." if accused else "a sanction."
+            else:
+                subject = _law_text(d, texts) if topic == "law" else _text(d, "text")
+                about = f"{_noun(topic)}: {_quote(subject)}"
+            add(
+                pos,
+                event,
+                _who(caller),
+                "meeting",
+                f"{n(caller)} called a meeting at the town hall about {about}",
+            )
+        elif kind == "meeting_speech":
+            speeches[ident].append((_int(d, "order") or 0, _text(d, "speaker"), _text(d, "text")))
+        elif kind == "meeting_vote":
+            votes[ident].append((_text(d, "voter"), _text(d, "vote")))
+        elif kind == "meeting_failed":
+            why = FAILURES.get(_text(d, "reason"), _text(d, "reason").replace("_", " "))
+            topic = _text(called.get(ident, {}), "topic")
+            what = f" on {_noun(topic)}" if topic else ""
+            add(pos, event, (), "meeting", f"Meeting{what}: {why}.")
+        elif kind == "meeting_result":
+            first = called.get(ident, {})
+            topic = _text(first, "topic")
+            yes, no = _int(d, "yes") or 0, _int(d, "no") or 0
+            tally = f"{yes}{DASH}{no}"
+            voters = tuple(v for v, _ in votes[ident])
+            details = [f"{n(who)} said: {say}" for _, who, say in sorted(speeches[ident])]
+            if votes[ident]:
+                details.append(f"Votes: {', '.join(f'{n(v)} {x}' for v, x in votes[ident])}")
+            payload = first.get("payload")
+            payload = payload if isinstance(payload, Mapping) else {}
+            if topic == "sanction" and _text(payload, "accused"):
+                accused = _text(payload, "accused")
+                verdict_ = f"guilty {tally}" if d.get("passed") is True else f"not guilty {tally}"
+                found = next(
+                    (
+                        later
+                        for later, e in enumerate(ordered[pos + 1 :], pos + 1)
+                        if e.kind == PENALTY_KIND
+                        and e.tick == event.tick
+                        and _text(e.data, "cause") == TRIAL_CAUSE
+                        and _text(e.data, "target") == accused
+                    ),
+                    None,
+                )
+                end = ""
+                if d.get("passed") is True and found is not None:
+                    taken.add(found)
+                    short = _shortfall(ordered[found].data)
+                    end = f"; {_penalty_clause(ordered[found].data)}" + (
+                        f" ({short})" if short else ""
+                    )
+                text = f"Trial of {n(accused)} for {_charge(ctx, payload)}: {verdict_}{end}."
+                add(pos, event, _who(accused, *voters), "meeting", text, *details, tags=("law",))
+                continue
+            abstained = _int(d, "abstain") or 0
+            outcome = "passed" if d.get("passed") is True else "did not pass"
+            what = f" on {_noun(topic)}" if topic else ""
+            came = _int(d, "attendees")
+            head = f"Meeting{what}: " + (f"{came} came; " if came is not None else "")
+            text = f"{head}{outcome} {tally} ({abstained} abstained)."
+            add(pos, event, _who(*voters), "meeting", text, *details)
+        elif kind in LAW_KINDS:
+            law = d.get("law")
+            law = law if isinstance(law, Mapping) else {}
+            ident_law = _text(law, "id") or _text(d, "law_id")
+            if kind != "law_repealed":
+                texts[ident_law] = _text(law, "text")
+            author = _text(law, "author") or _text(d, "by")
+            who_made = f"The {author}" if author else "Someone"
+            version = _int(law, "version")
+            head = f"{who_made} {LAW_VERBS[kind]} {ident_law or 'a law'}"
+            details = []
+            if kind == "law_enacted":
+                text = f"{head}: {_quote(_text(law, 'text'))}"
+            elif kind == "law_amended":
+                text = f"{head} (v{version})" if version is not None else head
+                details.append(f"Now: {_quote(_text(law, 'text'))}")
+            else:
+                text = head
+            if kind != "law_repealed":
+                details += _law_details(law)
+            add(pos, event, (), "law", text, *details)
+        elif kind == "law_violation":
+            violated[_text(d, "actor"), _text(d, "law_id")] = pos
+        elif kind == "claim_made" or (kind == BOARD_KIND and d.get("accusation") is True):
+            claimed[_text(d, "about")].append(pos)
+        elif kind == PENALTY_KIND and pos not in taken:
+            target, cause = _text(d, "target"), _text(d, "cause")
+            word = CAUSE_WORDS.get(cause, cause.replace("_", " "))
+            if cause == "on_detection":
+                since = violated.get((target, _text(d, "law_id")), -1)
+                if any(c > since for c in claimed[target]):
+                    word = REPORTED
+            who, text = _penalty_line(ctx, event, word)
+            add(pos, event, who, "law", text)
+    return out
+
+
+def _noun(topic: str) -> str:
+    return f"a {topic}"
+
+
+def _law_details(law: Mapping[str, Any]) -> list[str]:
+    details = []
+    if _text(law, "mode"):
+        details.append(f"Mode: {_text(law, 'mode')}")
+    penalty = law.get("penalty")
+    if isinstance(penalty, Mapping):
+        went = _text(penalty, "beneficiary")
+        details.append(
+            f"Penalty: {_penalty_clause(penalty)}" + (f", to the {went}" if went else "")
+        )
+    return details
+
+
 def _death_from_needs(event: Event) -> bool:
     return event.kind == "died" and _text(event.data, "cause") not in NATURAL_DEATH_CAUSES
 
@@ -1410,13 +1687,18 @@ def narrate(
     lines += _crime_lines(ctx, ordered, plans, places)
     lines += _watch_lines(ctx, ordered, places)
     lines += _board_lines(ctx, ordered)
+    lines += _institution_lines(ctx, ordered)
     promises = {_text(e.data, "id"): e.data for e in ordered if e.kind == "promise_made"}
     routine = _Routine(ctx)
     for pos, event in enumerate(ordered):
         if pos in used or pos in failures or event.kind in BUILDING_KINDS:
             continue
         restated = event.kind == "accused" and _text(event.data, "via") in RESTATED_VIA
-        if restated or event.kind in CRIME_KINDS | WATCH_KINDS | IGNORED_KINDS | {BOARD_KIND}:
+        if (
+            restated
+            or event.kind
+            in CRIME_KINDS | WATCH_KINDS | IGNORED_KINDS | INSTITUTION_KINDS | {BOARD_KIND}
+        ):
             continue  # told by a builder above, or not told at all
         told = _note_line(ctx, event) if event.kind in NOTE_KINDS else _single(ctx, event, promises)
         if told is not None:

@@ -387,3 +387,23 @@ def test_retried_tick_logs_the_law_events_once(tmp_path: Path) -> None:
     session.close()
     assert [e.tick for e in events_of(out, "law_enacted")] == [0]
     assert [e.tick for e in events_of(out, "law_posted")] == [0]
+
+
+@pytest.mark.req("REQ-EXP-006")
+def test_run_writes_m3c_metrics(tmp_path: Path) -> None:
+    """AC1, AC3: a run's metrics file carries the M3c rows computed from its event log; the
+    authority law counts under the village group and every group has the violation metrics."""
+    out = tmp_path / "run"
+    session = start(
+        experiment_from_mapping(with_laws({"initial": [{"ref": "r1", **NO_TAKING}]}), tmp_path), out
+    )
+    advance(session)
+    session.close()
+    run_dir = RunDirectory.open(out)
+    try:
+        metrics = {r.metric: r.value for r in run_dir.read_metrics()}
+    finally:
+        run_dir.close()
+    assert metrics["m3c.village.laws.enacted.authority"] == 1.0
+    assert metrics["m3c.scripted.violations"] == 0.0
+    assert metrics["m3c.scripted.compliance.authority"] == 0.0
