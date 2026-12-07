@@ -14,6 +14,7 @@ from pericles_tools.mutation_gate import (
     package_of,
     parse_results,
     scores,
+    shard,
 )
 
 pytestmark = pytest.mark.req("REQ-NFR-006")
@@ -270,3 +271,91 @@ def test_without_max_children_mutmut_picks_its_own(tmp_path: Path) -> None:
     runner = FakeRunner(results="    pericles.core.world.x_f__mutmut_1: killed\n")
     assert main(["run"], runner=runner, root=tmp_path) == 0
     assert ["mutmut", "run"] in runner.calls
+
+
+def test_shard_takes_every_nth_module_in_sorted_order() -> None:
+    globs = ["pericles.core.b.*", "pericles.core.a.*", "pericles.agents.c.*", "pericles.core.d.*"]
+    assert shard(globs, "1/2") == ["pericles.agents.c.*", "pericles.core.b.*"]
+    assert shard(globs, "2/2") == ["pericles.core.a.*", "pericles.core.d.*"]
+    assert sorted(shard(globs, "1/1")) == sorted(globs)
+
+
+@pytest.mark.parametrize("spec", ["0/2", "3/2", "1/0", "x", "1/2/3"])
+def test_bad_shard_spec_is_rejected(spec: str) -> None:
+    with pytest.raises(ValueError, match="shard"):
+        shard(["pericles.core.a.*"], spec)
+
+
+def make_two_modules(root: Path) -> None:
+    pkg = root / "src/pericles/core"
+    pkg.mkdir(parents=True)
+    for name in ("alpha", "beta"):
+        (pkg / f"{name}.py").write_text("def f() -> int:\n    return 1\n", encoding="utf-8")
+
+
+def test_sharded_run_mutates_only_its_share(tmp_path: Path) -> None:
+    """A shard runs mutmut on its own share of the changed modules (REQ-NFR-006 AC2 in CI)."""
+    make_two_modules(tmp_path)
+    diff = "src/pericles/core/alpha.py\nsrc/pericles/core/beta.py\n"
+    results = (
+        "pericles.core.beta.x_f__mutmut_1: killed\npericles.core.alpha.x_f__mutmut_1: killed\n"
+    )
+    runner = FakeRunner(results=results, diff=diff)
+    args = ["run", "--changed-since", "origin/main", "--shard", "2/2"]
+    assert main(args, runner=runner, root=tmp_path) == 0
+    run_call = next(call for call in runner.calls if call[:2] == ["mutmut", "run"])
+    assert run_call[2:] == ["pericles.core.beta.*"]
+
+
+def test_full_run_can_be_sharded(tmp_path: Path) -> None:
+    make_two_modules(tmp_path)
+    runner = FakeRunner(results="pericles.core.alpha.x_f__mutmut_1: killed\n")
+    assert main(["run", "--shard", "1/2"], runner=runner, root=tmp_path) == 0
+    run_call = next(call for call in runner.calls if call[:2] == ["mutmut", "run"])
+    assert run_call[2:] == ["pericles.core.alpha.*"]
+
+
+def test_empty_shard_passes_and_writes_empty_results(tmp_path: Path) -> None:
+    make_two_modules(tmp_path)
+    out = tmp_path / "shard.txt"
+    runner = FakeRunner(results="", diff="src/pericles/core/alpha.py\n")
+    args = ["run", "--changed-since", "origin/main", "--shard", "2/2", "--results-out", str(out)]
+    assert main(args, runner=runner, root=tmp_path) == 0
+    assert out.read_text(encoding="utf-8") == ""
+    assert not any(call[:2] == ["mutmut", "run"] for call in runner.calls)
+
+
+def test_results_out_writes_scope_and_skips_thresholds(tmp_path: Path) -> None:
+    """A shard below threshold still passes: the score is judged over all shards by `check`."""
+    make_src(tmp_path, with_code=True)
+    out = tmp_path / "shard.txt"
+    low = "pericles.core.world.x_f__mutmut_1: killed\npericles.core.world.x_f__mutmut_2: survived\n"
+    runner = FakeRunner(results=low + "pericles.experiment.run.x_go__mutmut_1: survived\n")
+    assert main(["run", "--results-out", str(out)], runner=runner, root=tmp_path) == 0
+    assert parse_results(out.read_text(encoding="utf-8")) == parse_results(low)
+
+
+def test_results_out_still_fails_on_unchecked_mutants(tmp_path: Path) -> None:
+    make_src(tmp_path, with_code=True)
+    out = tmp_path / "shard.txt"
+    runner = FakeRunner(results="pericles.core.world.x_f__mutmut_1: not checked\n", run_code=1)
+    assert main(["run", "--results-out", str(out)], runner=runner, root=tmp_path) == 1
+
+
+def test_check_judges_all_shards_together(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The combined score decides: 3 killed of 4 core mutants is 75%, below 80%."""
+    one, two = tmp_path / "1.txt", tmp_path / "2.txt"
+    one.write_text("pericles.core.a.x_f__mutmut_1: killed\npericles.core.a.x_f__mutmut_2: killed\n")
+    two.write_text(
+        "pericles.core.b.x_f__mutmut_1: killed\npericles.core.b.x_f__mutmut_2: survived\n"
+    )
+    assert main(["check", str(one), str(two)]) == 1
+    assert "75.0%" in capsys.readouterr().out
+    two.write_text("pericles.core.b.x_f__mutmut_1: killed\n")
+    assert main(["check", str(one), str(two)]) == 0
+
+
+def test_check_with_a_missing_file_fails(tmp_path: Path) -> None:
+    assert main(["check", str(tmp_path / "missing.txt")]) == 1
