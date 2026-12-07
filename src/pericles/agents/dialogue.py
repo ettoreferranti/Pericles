@@ -81,8 +81,9 @@ MAX_SAY = 400
 
 ENDED_LEAVE = "leave"
 ENDED_DECLINED = "declined"
-NO_REASON = "none_given"  # the stated reason of a refusal whose speech is blank (REQ-SOC-014)
 ENDED_MAX_TURNS = "max_turns"
+
+NO_REASON = "none_given"  # the stated reason of a refusal whose speech is blank (REQ-SOC-014)
 DIALOGUE_KIND = "dialogue"
 NO_OUTPUT = "no valid output"  # a result with neither a value nor an error
 OUTCOME_KINDS: dict[type, str] = {
@@ -344,7 +345,7 @@ def apply_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> None:
             talk.outcomes.append(outcome)
         talk.open = None
     elif intent == "reject":
-        if talk.open is not None and _is_trade(talk.open[1]):
+        if talk.open is not None and talk.open[0] != speaker and _is_trade(talk.open[1]):
             data = {"actor": speaker, "target": listener, "reason": _stated_reason(turn)}
             talk.notes.append(("trade_refused", data))
         talk.open = None

@@ -57,3 +57,15 @@ def test_rejecting_something_other_than_a_trade_is_not_a_trade_refusal(view: Vie
     apply_turn(t, "a", Turn(say="A gift.", intent="offer", terms=Terms(give={"wood": 1})), view)
     apply_turn(t, "b", Turn(say="No.", intent="reject"), view)
     assert t.notes == []
+
+
+@pytest.mark.req("REQ-SOC-014")
+def test_withdrawing_your_own_offer_is_not_a_refusal(view: View) -> None:
+    """AC1: only the partner refuses a trade offer; withdrawing your own is no refusal."""
+    t = Talk("t1", "a", "b")
+    apply_turn(t, "a", offer(), view)
+    apply_turn(t, "a", Turn(say="Never mind.", intent="reject"), view)
+    assert t.notes == []
+    apply_turn(t, "b", offer(), view)
+    apply_turn(t, "a", Turn(say="No.", intent="reject"), view)
+    assert t.notes == [("trade_refused", {"actor": "a", "target": "b", "reason": "No."})]
