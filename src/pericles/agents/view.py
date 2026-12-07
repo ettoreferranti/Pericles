@@ -22,8 +22,10 @@ from pericles.core.construction import blocked_tiles
 from pericles.core.context import Context
 from pericles.core.geometry import Coord
 from pericles.core.intents import Intent, MoveTo
+from pericles.core.laws import Law
 from pericles.core.life import at_home, sleeping
 from pericles.core.lifecycle import food_stock
+from pericles.core.meetings import Meeting
 from pericles.core.nodes import Node
 from pericles.core.state import Villager, WorldState
 
@@ -35,6 +37,17 @@ CONSTRUCT = "construct"
 def beds_needed(villager: Villager) -> int:
     """Beds a villager takes when moving in: one, and one more for a child on the way."""
     return 1 + (1 if villager.pregnancy is not None else 0)
+
+
+@dataclass(frozen=True)
+class FamilyMember:
+    """A partner or child in critical state: `needs` at or above the duress level (need ->
+    level) and `health`, as the villager can tell."""
+
+    relation: str
+    villager: Villager
+    needs: Mapping[str, float]
+    health: float
 
 
 @dataclass
@@ -324,6 +337,58 @@ class View:
             return []
         seen = [p for p in reversed(self.social.board) if p.tick <= visited]  # only what was there
         return seen[: self.config.board_visible_posts]
+
+    def known_laws(self, villager: Villager) -> list[Law]:
+        """The laws `villager` knows, each at the version they know (superseded and repealed
+        versions come from the law history), by law id."""
+        state = self.state
+        found: list[Law] = []
+        for law_id, version in sorted(
+            state.law_knowledge.get(villager.id, {}).items(), key=lambda kv: (len(kv[0]), kv[0])
+        ):
+            versions = [*state.law_history, *state.laws.values()]
+            law = next((x for x in versions if x.id == law_id and x.version == version), None)
+            if law is not None:
+                found.append(law)
+        return found
+
+    def meetings_for(self, villager: Villager) -> list[Meeting]:
+        """The pending meetings that invite `villager`, soonest first."""
+        pending = self.state.meetings.pending.values()
+        return sorted(
+            (m for m in pending if villager.id in m.invited), key=lambda m: (m.at_tick, m.id)
+        )
+
+    def town_halls(self) -> tuple[str, ...]:
+        """The ids of the complete town halls."""
+        kind = self.ctx.config.town_hall_building
+        return tuple(
+            sorted(b.id for b in self.state.buildings.values() if b.kind == kind and b.complete)
+        )
+
+    def family_state(self, villager: Villager) -> list[FamilyMember]:
+        """The partner and children of `villager` that they can tell are in critical state:
+        seen within the perception radius or sharing their home, with a need at or above
+        `duress_fraction` of its critical level, or hurt. Partner first, then children by id."""
+        state, ctx = self.state, self.ctx
+        kin = [state.villagers[p] for p in (villager.partner,) if p in state.villagers]
+        kin += [c for _, c in sorted(state.villagers.items()) if villager.id in c.parents]
+        shown = []
+        for member in kin:
+            seen = villager.pos.manhattan(member.pos) <= self.config.perception_radius
+            if not (seen or (villager.home is not None and member.home == villager.home)):
+                continue
+            needs = {
+                need_id: level
+                for need_id, level in sorted(member.needs.items())
+                if level >= ctx.config.duress_fraction * ctx.registry.needs[need_id].critical
+            }
+            if needs or member.damage > 0:
+                relation = "partner" if member.id == villager.partner else "child"
+                shown.append(
+                    FamilyMember(relation, member, needs, ctx.config.max_health - member.damage)
+                )
+        return shown
 
     def watchers(self, villager: Villager) -> list[Villager]:
         """The awake adults who could see `villager`: within their witness range, by id."""

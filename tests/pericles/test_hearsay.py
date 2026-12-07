@@ -98,7 +98,7 @@ def test_report_and_accuse_carry_a_claim(registry: Registry, world: WorldState) 
     # an unknown act does not parse
     with pytest.raises(ValueError):
         Turn(say="x", intent="report", about="hugo", act="stole")
-    assert CLAIM_ACTS == ("took_from", "broke_promise", "other")
+    assert CLAIM_ACTS == ("took_from", "broke_promise", "broke_law", "other")
 
 
 @pytest.mark.req("REQ-SOC-012")

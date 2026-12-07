@@ -285,6 +285,8 @@ class WorldState:
     law_repealed: dict[str, int] = field(default_factory=dict)
     law_knowledge: dict[str, dict[str, int]] = field(default_factory=dict)
     next_law: int = 0
+    # The tick each villager last looked at the town-square board for laws (M3c)
+    board_laws_since: dict[str, int] = field(default_factory=dict)
     # Violations of `on_detection` laws still awaiting a witness or a claim (M3c).
     pending_detection: list[Pending] = field(default_factory=list)
     # Meetings (M3c): the pending ones, each caller's last call and the day's call count.
@@ -351,6 +353,7 @@ class WorldState:
                 for villager, known in sorted(self.law_knowledge.items())
             },
             "next_law": self.next_law,
+            "board_laws_since": dict(sorted(self.board_laws_since.items())),
             "pending_detection": [p.to_dict() for p in self.pending_detection],
             "meetings": self.meetings.to_dict(),
         }
@@ -401,6 +404,7 @@ class WorldState:
                 for villager, known in data.get("law_knowledge", {}).items()
             },
             next_law=int(data.get("next_law", 0)),
+            board_laws_since={str(v): int(t) for v, t in data.get("board_laws_since", {}).items()},
             pending_detection=[Pending.from_dict(x) for x in data.get("pending_detection", ())],
             meetings=Meetings.from_dict(data.get("meetings", {})),
         )

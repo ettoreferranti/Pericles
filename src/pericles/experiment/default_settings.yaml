@@ -186,6 +186,7 @@ agents:
     hearsay:                            # trust change from a claim, times credence in the teller
       took_from: -0.3                   # credence = (trust in the teller + 1) / 2
       broke_promise: -0.2
+      broke_law: -0.3
       other: 0.0
   routine:                              # rule-made plans that skip the LLM (ADR-0021 §1)
     enabled: true                       # false: every plan is asked of the LLM

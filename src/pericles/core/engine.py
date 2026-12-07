@@ -9,6 +9,7 @@ from pericles.core import (
     board,
     construction,
     exchange,
+    laws,
     lessons,
     life,
     lifecycle,
@@ -184,6 +185,7 @@ class Engine:
         lifecycle.witness(self.context, state, sink.events)
         penalties.settle(self.context, state, sink)
         meetings.settle(self.context, state, sink)
+        laws.learn_from_board(self.context, state, sink)
         state.modifiers = expire(state.modifiers, state.tick + 1)
         state.tick += 1
         if before is not None:

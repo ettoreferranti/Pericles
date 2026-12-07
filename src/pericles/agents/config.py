@@ -65,6 +65,8 @@ PLAN_ACTIONS = (
     "keep_watch",
     "intervene",
     "post",
+    "call_meeting",
+    "attend",
 )
 MINUTES_PER_HOUR = 60  # a unit, not a parameter
 HOURS_PER_DAY = 24  # a unit, not a parameter
@@ -165,7 +167,12 @@ class ScriptedConfig:
 
 
 WITNESSED_ACTS = ("take_unowned", "intervened", "gift")  # acts a witness trusts less or more for
-HEARSAY_ACTS = ("took_from", "broke_promise", "other")  # the claim acts (plan.CLAIM_ACTS)
+HEARSAY_ACTS = (
+    "took_from",
+    "broke_promise",
+    "broke_law",
+    "other",
+)  # the claim acts (plan.CLAIM_ACTS)
 VICTIM_ACTS = ("take_unowned",)  # acts whose victim, if present, feels them more
 
 
@@ -174,7 +181,7 @@ def _witnessed() -> dict[str, float]:
 
 
 def _hearsay() -> dict[str, float]:
-    return {"took_from": -0.3, "broke_promise": -0.2, "other": 0.0}
+    return {"took_from": -0.3, "broke_promise": -0.2, "broke_law": -0.3, "other": 0.0}
 
 
 @dataclass(frozen=True)

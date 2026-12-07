@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
+from pericles.core import board, life
 from pericles.core.context import Context
 from pericles.core.events import EventSink
 from pericles.core.state import WorldState
@@ -23,6 +24,8 @@ MODES = ("by_villagers", "on_detection", "certain", "block")
 PENALTY_KINDS = ("fine", "confiscate")
 BENEFICIARIES = ("victim", "village", "authority")
 CHANGE_KEYS = ("text", "mode", "penalty", "rule")
+# How a villager learned a law; named for the board module, not spelled as a content id
+HOW_BOARD = board.__name__.rsplit(".", 1)[-1]
 
 
 @dataclass(frozen=True)
@@ -352,3 +355,27 @@ def law_at(state: WorldState, law_id: str, tick: int) -> Law | None:
     ):
         return None
     return latest
+
+
+def learn_from_board(ctx: Context, state: WorldState, sink: EventSink) -> None:
+    """Each awake adult on the town square learns every law in force (`how` is `board`).
+
+    `state.board_laws_since` holds the tick at which each villager last looked; a villager who
+    looked since the latest change (a law enacted or amended, always before the tick's step
+    ends) has nothing new to learn and is skipped, so a quiet board costs one comparison per
+    villager."""
+    if not state.laws or not board.square_tiles(ctx, state):
+        return
+    latest = max(law.enacted_tick for law in state.laws.values())
+    for villager_id in sorted(state.villagers):
+        villager = state.villagers[villager_id]
+        if not villager.adult or life.sleeping(villager):
+            continue
+        if state.board_laws_since.get(villager_id, -1) >= latest:
+            continue
+        if not board.on_square(ctx, state, villager.pos):
+            continue
+        for law_id in sorted(state.laws, key=lambda i: (len(i), i)):
+            law = state.laws[law_id]
+            learn(state, villager_id, law.id, law.version, HOW_BOARD, sink)
+        state.board_laws_since[villager_id] = state.tick

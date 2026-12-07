@@ -293,7 +293,7 @@ PROBLEMS = [
     (
         "no act",
         say("report", about="b"),
-        "act: report needs act, one of took_from, broke_promise, other",
+        "act: report needs act, one of took_from, broke_promise, broke_law, other",
     ),
     (
         "claim victim",
