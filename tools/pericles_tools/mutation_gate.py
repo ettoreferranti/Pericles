@@ -215,6 +215,7 @@ def _gate(args: argparse.Namespace, runner: Runner, root: Path) -> int:
         globs = module_globs(changed)
         if not globs:
             print("mutation gate: no mutation-tested modules changed")
+            _write(args.results_out, {})
             return 0
         targets = [root / n for n in changed if _is_mutation_tested(n)]
     if args.shard is not None:
@@ -231,6 +232,7 @@ def _gate(args: argparse.Namespace, runner: Runner, root: Path) -> int:
         targets = [p for p in targets if _module_of(p.relative_to(root).as_posix()) in modules]
     if not has_mutable_code(p for p in targets if p.exists()):
         print("mutation gate: no functions to mutate yet")
+        _write(args.results_out, {})
         return 0
 
     workers = [] if args.max_children is None else ["--max-children", str(args.max_children)]

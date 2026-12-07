@@ -325,6 +325,34 @@ def test_empty_shard_passes_and_writes_empty_results(tmp_path: Path) -> None:
     assert not any(call[:2] == ["mutmut", "run"] for call in runner.calls)
 
 
+def test_no_changed_modules_still_writes_empty_results(tmp_path: Path) -> None:
+    """A PR touching no mutation-tested module leaves every shard an empty results file."""
+    make_two_modules(tmp_path)
+    out = tmp_path / "shard.txt"
+    runner = FakeRunner(results="", diff=".github/workflows/ci.yml\n")
+    args = ["run", "--changed-since", "origin/main", "--shard", "1/2", "--results-out", str(out)]
+    assert main(args, runner=runner, root=tmp_path) == 0
+    assert out.read_text(encoding="utf-8") == ""
+
+
+def test_nothing_to_mutate_still_writes_empty_results(tmp_path: Path) -> None:
+    make_src(tmp_path, with_code=False)
+    out = tmp_path / "shard.txt"
+    runner = FakeRunner(results="")
+    args = ["run", "--shard", "1/1", "--results-out", str(out)]
+    assert main(args, runner=runner, root=tmp_path) == 0
+    assert out.read_text(encoding="utf-8") == ""
+
+
+def test_check_passes_when_every_shard_is_empty(tmp_path: Path) -> None:
+    files = []
+    for i in (1, 2):
+        path = tmp_path / f"mutation-{i}.txt"
+        path.write_text("", encoding="utf-8")
+        files.append(str(path))
+    assert main(["check", *files], runner=FakeRunner(results=""), root=tmp_path) == 0
+
+
 def test_results_out_writes_scope_and_skips_thresholds(tmp_path: Path) -> None:
     """A shard below threshold still passes: the score is judged over all shards by `check`."""
     make_src(tmp_path, with_code=True)
