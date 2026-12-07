@@ -13,7 +13,7 @@ model) are never invited and never attend, count or vote.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from operator import attrgetter
 from typing import Any
@@ -394,9 +394,16 @@ def _failure(ctx: Context, state: WorldState, meeting: Meeting) -> str | None:
     return None
 
 
-def _fail(state: WorldState, meeting: Meeting, reason: str, sink: EventSink) -> None:
+def _fail(
+    state: WorldState,
+    meeting: Meeting,
+    reason: str,
+    sink: EventSink,
+    attendees: Sequence[str] = (),
+) -> None:
+    """Close `meeting`; `attendees` are who was present, empty if it never got to attendance."""
     state.meetings.pending.pop(meeting.id, None)
-    sink.emit("meeting_failed", meeting=meeting.id, reason=reason)
+    sink.emit("meeting_failed", meeting=meeting.id, reason=reason, attendees=sorted(attendees))
 
 
 def present_at(ctx: Context, state: WorldState, meeting: Meeting) -> list[str]:
@@ -431,7 +438,7 @@ def hold(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> No
     if reason is None and len(attendees) < ctx.config.meeting_quorum:
         reason = "no_quorum"
     if reason is not None:
-        return _fail(state, meeting, reason, sink)
+        return _fail(state, meeting, reason, sink, attendees)
     del state.meetings.pending[meeting.id]
     _speeches(ctx, intent, meeting, attendees, sink)
     yes, no = _count(intent, meeting, attendees, sink)
@@ -519,4 +526,5 @@ def settle(ctx: Context, state: WorldState, sink: EventSink) -> None:
         if reason is None and state.tick >= meeting.at_tick + 1:
             reason = "no_quorum"
         if reason is not None:
-            _fail(state, meeting, reason, sink)
+            came = present_at(ctx, state, meeting) if reason == "no_quorum" else []
+            _fail(state, meeting, reason, sink, came)

@@ -292,8 +292,8 @@ VILLAGE = "village"  # the group of the metrics no villager owns: laws made, by 
 AUTHORS = ("villagers", "authority")
 MODES = ("by_villagers", "on_detection", "certain", "block")
 LAW_EVENTS = {"law_enacted": "enacted", "law_amended": "amended", "law_repealed": "repealed"}
-DETECTING_CAUSES = ("on_detection", "certain")
-PENALTY_CAUSES = ("on_detection", "certain", "trial")
+DETECTING_CAUSES = ("seen", "reported", "always")
+PENALTY_CAUSES = ("seen", "reported", "always", "trial")
 PENALTY_KINDS = ("fine", "confiscate")
 ATTEMPTS = ("blocked", "interrupted")
 REFUSALS = frozenset({"dialogue_declined", "help_refused", "trade_refused"})
@@ -327,7 +327,7 @@ def _law_days(events: Sequence[Event], per_day: int, last_tick: int) -> dict[str
 
 
 def _detected(events: Sequence[Event], violation: Event, known: frozenset[str]) -> bool:
-    """Whether a later penalty (on detection or certain) for the violator and law, or a later
+    """Whether a later penalty (seen, reported or always) for the violator and law, or a later
     claim (a dialogue claim or an accusing board post) that is true by the verdicts and names
     the violator and the act or the law, exists in `events`."""
     d = violation.data
@@ -366,7 +366,7 @@ def m3c_metrics(
       attendee votes, an invalid vote counting as an abstention);
     - `trials.guilty`, `trials.acquitted` and `trials.failed`: sanction meetings, by the accused;
     - `violations` and its `.under_duress` and `.unaware` tags (ground truth, analysis only),
-      `violations.mode.<mode>`, `violations.law.<id>`, `violations.detected` (a later penalty on
+      `violations.mode.<mode>`, `violations.law.<id>`, `violations.detected` (a later penalty (seen,
       detection or certain, or a true claim) and `violations.undetected`;
     - `compliance.<author>`: violations of laws made by that author, per day those laws were in
       force (zero when there were none);

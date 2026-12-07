@@ -150,7 +150,7 @@ def test_on_detection_by_witness(registry: Registry, make_world: MakeWorld) -> N
         "applied": {"wood": 2},
         "shortfall": {},
         "beneficiary": "victim",
-        "cause": "on_detection",
+        "cause": "seen",
     }
     assert state.villagers["t"].inventory.count("wood") == 0
     assert state.villagers["o"].inventory.count("wood") == 2
@@ -205,7 +205,7 @@ def test_on_detection_by_true_claim(registry: Registry, make_world: MakeWorld) -
         "via": "accuse",
     }
     (found,) = of(events, "penalty_applied")
-    assert (found["target"], found["cause"], found["applied"]) == ("t", "on_detection", {"wood": 2})
+    assert (found["target"], found["cause"], found["applied"]) == ("t", "reported", {"wood": 2})
     assert not state.pending_detection
 
 
@@ -236,7 +236,7 @@ def test_board_accusation_counts_and_late_claim_does_not(
     sink.emit("board_posted", actor="p", accusation=False, about="t", act="took_from", victim="o")
     penalties.settle(engine.context, state, sink)
     (found,) = of(sink.events, "penalty_applied")
-    assert found["cause"] == "on_detection"
+    assert found["cause"] == "reported"
     engine2, state2 = setup(registry, make_world, "on_detection", config)
     steal_exactly(engine2, state2)
     run(engine2, state2, [], 4)
@@ -253,7 +253,7 @@ def test_certain_applies_and_notifies_all(registry: Registry, make_world: MakeWo
     (notice,) = of(events, "law_notice")
     assert notice == {"law_id": "law-1", "actor": "t", "act": "take", "penalty": FINE_WOOD}
     (found,) = of(events, "penalty_applied")
-    assert found["cause"] == "certain" and found["applied"] == {"wood": 2}
+    assert found["cause"] == "always" and found["applied"] == {"wood": 2}
     assert not state.pending_detection
 
 

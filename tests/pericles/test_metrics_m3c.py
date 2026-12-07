@@ -110,9 +110,9 @@ def log() -> list[Event]:
         *voted(6, "meeting-1", elin="yes", bram="yes", hugo="no", cora="abstain"),
         result(6, "meeting-1", True, 2, 1, 1),
         broke(10, "hugo", "law-1", 1, True, False),
-        penalty(11, "hugo", "law-1", "fine", "on_detection", 1, 1),
+        penalty(11, "hugo", "law-1", "fine", "seen", 1, 1),
         called(12, "meeting-2", "hugo", "law", op="repeal"),
-        at(16, "meeting_failed", meeting="meeting-2", reason="no_quorum"),
+        at(16, "meeting_failed", meeting="meeting-2", reason="no_quorum", attendees=[]),
         called(18, "meeting-3", "elin", "sanction", accused="hugo", **sanction),
         *voted(22, "meeting-3", elin="yes", bram="yes", cora="yes", hugo="no"),
         result(22, "meeting-3", True, 3, 1, 0),
@@ -122,7 +122,7 @@ def log() -> list[Event]:
         *voted(30, "meeting-4", elin="no", bram="no", hugo="yes"),
         result(30, "meeting-4", False, 1, 2, 0),
         broke(30, "dov", "law-2", 1, False, True),
-        penalty(30, "dov", "law-2", "confiscate", "certain", 2, 1),
+        penalty(30, "dov", "law-2", "confiscate", "always", 2, 1),
         at(
             31,
             "attempted_violation",
@@ -185,7 +185,7 @@ def test_m3c_metrics_rows() -> None:
     rows = metrics(log())
     llama, mistral, scripted = of(rows, "llama"), of(rows, "mistral"), of(rows, "scripted")
     assert set(llama) == set(mistral) == set(scripted) == set(of(rows, VILLAGE))
-    assert len(llama) == 40
+    assert len(llama) == 41
     assert {k: v for k, v in llama.items() if v} == {
         "meetings.called": 2.0,
         "meetings.failed": 2.0,
@@ -203,7 +203,7 @@ def test_m3c_metrics_rows() -> None:
         "violations.detected": 2.0,
         "violations.undetected": 1.0,
         "penalties.fine": 2.0,
-        "penalties.cause.on_detection": 1.0,
+        "penalties.cause.seen": 1.0,
         "penalties.cause.trial": 1.0,
         "penalties.items": 3.0,
         "penalties.shortfall": 1.0,
@@ -228,7 +228,7 @@ def test_m3c_metrics_rows() -> None:
         "violations.law.law-2": 1.0,
         "violations.detected": 1.0,
         "penalties.confiscate": 1.0,
-        "penalties.cause.certain": 1.0,
+        "penalties.cause.always": 1.0,
         "penalties.items": 1.0,
         "penalties.shortfall": 1.0,
         "compliance.authority": 1.0,
@@ -254,7 +254,7 @@ def test_m3c_metrics_of_a_run_without_laws_are_all_zero() -> None:
 
 @pytest.mark.req("REQ-EXP-006")
 def test_detection_by_penalty_claim_or_neither() -> None:
-    """AC3: a violation counts as detected when a later penalty for it (on detection or certain)
+    """AC3: a violation counts as detected when a later penalty for it (seen, reported or always)
     or a later true claim of it exists; a false claim, a trial penalty or nothing leaves it
     undetected."""
     events = [
@@ -286,7 +286,7 @@ def test_detection_by_penalty_claim_or_neither() -> None:
             law_id="law-1",
         ),
         broke(10, "dov", "law-1", 1, False, False),
-        penalty(11, "dov", "law-1", "fine", "on_detection", 1, 1),
+        penalty(11, "dov", "law-1", "fine", "seen", 1, 1),
     ]
     rows = metrics(events)
     assert of(rows, "llama")["violations.detected"] == 1.0  # cora, by the board accusation

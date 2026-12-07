@@ -1682,13 +1682,15 @@ def test_meeting_that_did_not_pass_and_one_that_failed() -> None:
     call_meeting(log, 5, "meeting-1", "elin", "law", ENACT)
     hold_meeting(log, 17, "meeting-1", {"elin": "yes", "ada": "no", "bram": "abstain"})
     call_meeting(log, 20, "meeting-2", "elin", "law", ENACT)
-    log.add(32, "meeting_failed", meeting="meeting-2", reason="no_quorum")
+    log.add(
+        32, "meeting_failed", meeting="meeting-2", reason="no_quorum", attendees=["ada", "bram"]
+    )
     call_meeting(log, 40, "meeting-3", "elin", "law", ENACT)
     log.add(52, "meeting_failed", meeting="meeting-3", reason="town_hall_gone")
     results = [line.text for line in of_kind(log.days(), "meeting") if "called" not in line.text]
     assert results == [
         "Meeting on a law: 3 came; did not pass 1\u20131 (1 abstained).",
-        "Meeting on a law: no quorum.",
+        "Meeting on a law: 2 came; no quorum.",
         "Meeting on a law: not held, the town hall was gone.",
     ]
 
@@ -1778,14 +1780,13 @@ def test_trial_acquitted_confiscated_and_unpunished() -> None:
 
 @pytest.mark.req("REQ-SOC-015")
 def test_automatic_penalty_lines_name_their_cause() -> None:
-    """'Dov was fined 3 berries under law-2 (seen).' for a penalty on detection with no claim
-    before it, '(reported)' after a claim about the violator, '(always)' in certain mode; a
-    shortfall joins the parenthesis; a confiscation reads 'had ... confiscated'."""
+    """'Dov was fined 3 berries under law-2 (seen).' The parenthesis is the event's cause (seen,
+    reported or always); a shortfall joins it; a confiscation reads 'had ... confiscated'."""
     log = Log()
     log.add(5, "law_violation", actor="dov", law_id="law-2", version=1, act="take", store="b1")
     log.add(
         5, "penalty_applied", target="dov", law_id="law-2", kind="fine", items={"berries": 3},
-        applied={"berries": 3}, shortfall={}, beneficiary="victim", cause="on_detection",
+        applied={"berries": 3}, shortfall={}, beneficiary="victim", cause="seen",
     )  # fmt: skip
     log.add(20, "law_violation", actor="bram", law_id="law-2", version=1, act="take", store="b1")
     log.add(
@@ -1795,13 +1796,13 @@ def test_automatic_penalty_lines_name_their_cause() -> None:
     log.add(
         24, "penalty_applied", target="bram", law_id="law-2", kind="fine", items={"berries": 3},
         applied={"berries": 2}, shortfall={"berries": 1}, beneficiary="village",
-        cause="on_detection",
+        cause="reported",
     )  # fmt: skip
     log.add(30, "law_violation", actor="cora", law_id="law-2", version=1, act="take", store="b1")
     log.add(30, "law_notice", law_id="law-2", actor="cora", act="take", penalty={})
     log.add(
         30, "penalty_applied", target="cora", law_id="law-2", kind="confiscate", items={"wood": 2},
-        applied={"wood": 2}, shortfall={}, beneficiary="authority", cause="certain",
+        applied={"wood": 2}, shortfall={}, beneficiary="authority", cause="always",
     )  # fmt: skip
     log.add(30, "penalty_items_removed", target="cora", law_id="law-2", destroyed={"wood": 2})
     lines = of_kind(log.days(), "law")
@@ -1868,3 +1869,25 @@ def test_broke_law_claims_read_in_words_with_their_verdict() -> None:
     assert (
         lines[0].details[-1] == "analyst: true" and lines[1].details[-1] == "analyst: unverifiable"
     )
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_events_from_before_the_cause_and_attendees_fields_still_read() -> None:
+    """AC5: a meeting_failed with no attendee list says only 'no quorum'; a penalty with no
+    cause (or an older cause word) has no parenthesis, but still shows a shortfall."""
+    log = Log()
+    call_meeting(log, 5, "meeting-1", "elin", "law", ENACT)
+    log.add(17, "meeting_failed", meeting="meeting-1", reason="no_quorum")
+    for tick, cause, short in ((20, None, {}), (21, "on_detection", {"berries": 1})):
+        extra = {} if cause is None else {"cause": cause}
+        log.add(
+            tick, "penalty_applied", target="dov", law_id="law-2", kind="fine",
+            items={"berries": 3}, applied={"berries": 3}, shortfall=short,
+            beneficiary="victim", **extra,
+        )  # fmt: skip
+    texts = [line.text for line in all_lines(log.days()) if "called" not in line.text]
+    assert texts == [
+        "Meeting on a law: no quorum.",
+        "Dov was fined 3 berries under law-2.",
+        "Dov was fined 3 berries under law-2 (1 short).",
+    ]

@@ -297,7 +297,7 @@ def test_no_llm_attendee_still_sends_hold_meeting(
     controller, engine, _ = controller_rig(registry, state, everyone())
     state, events = tick(controller, engine, state)
     (failed,) = [e.data for e in events if e.kind == "meeting_failed"]
-    assert failed == {"meeting": "meeting-1", "reason": "no_quorum"}
+    assert failed == {"meeting": "meeting-1", "reason": "no_quorum", "attendees": []}
     assert not [e for e in events if e.kind == "intent_rejected"]
 
 

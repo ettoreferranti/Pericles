@@ -1445,8 +1445,7 @@ FAILURES: Mapping[str, str] = {
 DASH = "\u2013"  # an en dash, as in a tally "4-1"
 AUTHORITY = "authority"
 TRIAL_CAUSE = "trial"
-CAUSE_WORDS: Mapping[str, str] = {"on_detection": "seen", "certain": "always", TRIAL_CAUSE: "trial"}
-REPORTED = "reported"
+CAUSE_WORDS = frozenset({"seen", "reported", "always", TRIAL_CAUSE})  # `penalty_applied.cause`
 LAW_VERBS: Mapping[str, str] = {
     "law_enacted": "enacted",
     "law_amended": "amended",
@@ -1496,23 +1495,22 @@ def _penalty_line(ctx: _Ctx, event: Event, cause: str) -> tuple[tuple[str, ...],
     what = f"had {items} confiscated" if _text(d, "kind") == "confiscate" else f"was fined {items}"
     under = f" under {law}" if law else ""
     inside = ", ".join(part for part in (cause, _shortfall(d)) if part)
-    return _who(target), f"{ctx.name(target)} {what}{under} ({inside})."
+    tail = f" ({inside})" if inside else ""
+    return _who(target), f"{ctx.name(target)} {what}{under}{tail}."
 
 
 def _institution_lines(ctx: _Ctx, ordered: Sequence[Event]) -> list[tuple[int, StoryLine]]:
     """Meeting calls, results and failures, law changes, trials and automatic penalties.
 
     A trial is a sanction meeting's result told as its verdict, with the penalty it applied; the
-    votes and speeches of a meeting are details of its result. An automatic penalty names how it
-    came about: `seen` (no claim followed the violation), `reported` (a claim about the violator
-    did) or `always` (certain mode); a log with no violation to compare with reads `seen`."""
+    votes and speeches of a meeting are details of its result. An automatic penalty names its
+    `cause` (`seen`, `reported` or `always`); an event without one (an older run) has no
+    parenthesis, and a failed meeting without `attendees` says only that it had no quorum."""
     out: list[tuple[int, StoryLine]] = []
     called: dict[str, Mapping[str, Any]] = {}
     speeches: dict[str, list[tuple[int, str, str]]] = defaultdict(list)
     votes: dict[str, list[tuple[str, str]]] = defaultdict(list)
     texts: dict[str, str] = {}  # law id -> its latest text
-    violated: dict[tuple[str, str], int] = {}  # (violator, law) -> position of the latest
-    claimed: dict[str, list[int]] = defaultdict(list)  # accused -> positions of claims
     taken: set[int] = set()  # penalties told as part of a trial
     n = ctx.name
 
@@ -1558,7 +1556,16 @@ def _institution_lines(ctx: _Ctx, ordered: Sequence[Event]) -> list[tuple[int, S
             why = FAILURES.get(_text(d, "reason"), _text(d, "reason").replace("_", " "))
             topic = _text(called.get(ident, {}), "topic")
             what = f" on {_noun(topic)}" if topic else ""
-            add(pos, event, (), "meeting", f"Meeting{what}: {why}.")
+            came = d.get("attendees")
+            if _text(d, "reason") == "no_quorum" and isinstance(came, list):
+                why = f"{len(came)} came; {why}"
+            add(
+                pos,
+                event,
+                _who(*(c for c in came if isinstance(c, str))) if isinstance(came, list) else (),
+                "meeting",
+                f"Meeting{what}: {why}.",
+            )
         elif kind == "meeting_result":
             first = called.get(ident, {})
             topic = _text(first, "topic")
@@ -1622,18 +1629,9 @@ def _institution_lines(ctx: _Ctx, ordered: Sequence[Event]) -> list[tuple[int, S
             if kind != "law_repealed":
                 details += _law_details(law)
             add(pos, event, (), "law", text, *details)
-        elif kind == "law_violation":
-            violated[_text(d, "actor"), _text(d, "law_id")] = pos
-        elif kind == "claim_made" or (kind == BOARD_KIND and d.get("accusation") is True):
-            claimed[_text(d, "about")].append(pos)
         elif kind == PENALTY_KIND and pos not in taken:
-            target, cause = _text(d, "target"), _text(d, "cause")
-            word = CAUSE_WORDS.get(cause, cause.replace("_", " "))
-            if cause == "on_detection":
-                since = violated.get((target, _text(d, "law_id")), -1)
-                if any(c > since for c in claimed[target]):
-                    word = REPORTED
-            who, text = _penalty_line(ctx, event, word)
+            cause = _text(d, "cause")
+            who, text = _penalty_line(ctx, event, cause if cause in CAUSE_WORDS else "")
             add(pos, event, who, "law", text)
     return out
 

@@ -17,6 +17,7 @@ from pericles.core.intents import CallMeeting, HoldMeeting, Wait
 from pericles.core.inventory import Inventory
 from pericles.core.laws import Law, enact
 from pericles.core.life import SLEEP
+from pericles.core.meetings import present_at
 from pericles.core.state import Activity, Villager, WorldState
 
 MakeWorld = Callable[..., WorldState]
@@ -282,7 +283,9 @@ def test_no_quorum(registry: Registry, make_world: MakeWorld) -> None:
     engine = engine_for(registry, EngineConfig(**CFG, meeting_quorum=5))
     call(engine, state)
     events = hold(engine, state, speeches=(("a", "Hi"),), votes=everyone(YES))
-    assert of(events, "meeting_failed") == [{"meeting": "meeting-1", "reason": "no_quorum"}]
+    assert of(events, "meeting_failed") == [
+        {"meeting": "meeting-1", "reason": "no_quorum", "attendees": ["a", "b", "c", "d"]}
+    ]
     assert not of(events, "meeting_result") and not of(events, "meeting_speech")
     assert not state.laws and not state.meetings.pending
 
@@ -297,7 +300,9 @@ def test_scripted_never_invited_or_counted(registry: Registry, make_world: MakeW
     events = call(engine, state)
     assert of(events, "meeting_called")[0]["invited"] == ["a", "b", "f"]
     events = hold(engine, state, speeches=(("s", "Hello"),), votes=everyone(YES, "abcds"))
-    assert of(events, "meeting_failed") == [{"meeting": "meeting-1", "reason": "no_quorum"}]
+    assert of(events, "meeting_failed") == [
+        {"meeting": "meeting-1", "reason": "no_quorum", "attendees": ["a", "b"]}
+    ]
     state.villagers["c"].model = "m"  # quorum 3 is now met by a, b, c; s still does not count
     call(engine, state, actor="b")
     events = hold(
@@ -389,7 +394,9 @@ def test_meeting_failures_close_cleanly(registry: Registry, make_world: MakeWorl
     engine.kill(state, "a", "illness", EventSink(0))
     state.tick = NOTICE
     events = engine.step(state, [])[1]
-    assert of(events, "meeting_failed") == [{"meeting": "meeting-1", "reason": "caller_dead"}]
+    assert of(events, "meeting_failed") == [
+        {"meeting": "meeting-1", "reason": "caller_dead", "attendees": []}
+    ]
     assert not state.meetings.pending
     # the hall is gone
     state, engine = world(make_world), engine_for(registry)
@@ -414,7 +421,7 @@ def test_meeting_failures_close_cleanly(registry: Registry, make_world: MakeWorl
     state.tick = NOTICE
     assert not of(engine.step(state, [])[1], "meeting_failed")
     assert of(engine.step(state, [])[1], "meeting_failed") == [
-        {"meeting": "meeting-1", "reason": "no_quorum"}
+        {"meeting": "meeting-1", "reason": "no_quorum", "attendees": ["a", "b", "c", "d"]}
     ]
     assert not state.meetings.pending
     # a hold before the start is rejected and leaves the meeting pending
@@ -436,7 +443,9 @@ def test_meeting_on_repealed_law_fails(registry: Registry, make_world: MakeWorld
     call(engine, state, payload={"op": "amend", "law_id": "law-1", "change": {"text": "New."}})
     del state.laws["law-1"]
     events = hold(engine, state, votes=everyone(YES))
-    assert of(events, "meeting_failed") == [{"meeting": "meeting-1", "reason": "law_gone"}]
+    assert of(events, "meeting_failed") == [
+        {"meeting": "meeting-1", "reason": "law_gone", "attendees": []}
+    ]
     assert not of(events, "meeting_result")
     assert enact(engine.context, state, law, "villagers", None, EventSink(0)) is None
     call(engine, state, "sanction", sanction(act="broke_law", law_id="law-2"), actor="b")
@@ -544,7 +553,9 @@ def test_sleeping_holder_not_counted(registry: Registry, make_world: MakeWorld) 
     call(engine, state)
     state.villagers["a"].activity = Activity(SLEEP, SLEEP, None, 0.0, 0.0, 0.0)
     events = hold(engine, state, votes=everyone(YES))
-    assert of(events, "meeting_failed") == [{"meeting": "meeting-1", "reason": "no_quorum"}]
+    assert of(events, "meeting_failed") == [
+        {"meeting": "meeting-1", "reason": "no_quorum", "attendees": ["b", "c", "d"]}
+    ]
     assert not of(events, "work_interrupted")
 
 
@@ -572,3 +583,27 @@ def test_learned_law_is_the_enacted_one(registry: Registry, make_world: MakeWorl
     assert {(d["law_id"], d["version"]) for d in of(events, "law_learned")} == {
         (enacted["law"]["id"], 1)
     }
+
+
+@pytest.mark.req("REQ-SOC-005")
+def test_failed_meeting_names_who_came(registry: Registry, make_world: MakeWorld) -> None:
+    """AC4: meeting_failed lists the sorted ids present, judged as for a held meeting: the two
+    that are present when quorum is lost, nobody when the meeting never got to attendance."""
+    state = world(make_world)
+    engine = engine_for(registry, EngineConfig(**CFG, meeting_quorum=5))
+    call(engine, state)
+    present = present_at(engine.context, state, state.meetings.pending["meeting-1"])
+    assert present and present == sorted(present)
+    (failed,) = of(hold(engine, state), "meeting_failed")
+    assert failed == {"meeting": "meeting-1", "reason": "no_quorum", "attendees": present}
+    state, engine = world(make_world), engine_for(registry)
+    call(engine, state)
+    del state.buildings["h0"]
+    (failed,) = of(hold(engine, state), "meeting_failed")
+    assert failed == {"meeting": "meeting-1", "reason": "town_hall_gone", "attendees": []}
+    state, engine = world(make_world), engine_for(registry)
+    call(engine, state)
+    state.tick = NOTICE
+    engine.step(state, [])
+    (failed,) = of(engine.step(state, [])[1], "meeting_failed")
+    assert failed["reason"] == "no_quorum" and failed["attendees"] == present

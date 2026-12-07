@@ -23,7 +23,8 @@ from pericles.core.laws import Law, Penalty
 from pericles.core.state import Villager, WorldState
 from pericles.core.watch import AT_BUILDING
 
-ON_DETECTION, CERTAIN = "on_detection", "certain"
+ON_DETECTION, CERTAIN = "on_detection", "certain"  # law modes
+SEEN, REPORTED, ALWAYS = "seen", "reported", "always"  # `penalty_applied.cause` (or `trial`)
 TOOK_FROM, BROKE_LAW = "took_from", "broke_law"
 BOARD_POSTED, CLAIM_MADE = "board_posted", "claim_made"
 MINUTES_PER_HOUR = 60  # a unit, not a parameter
@@ -134,7 +135,7 @@ def record(
             act=act,
             penalty=law.penalty.to_dict(),
         )
-        apply_penalty(ctx, state, actor_id, law.penalty, law_id, CERTAIN, victim, sink)
+        apply_penalty(ctx, state, actor_id, law.penalty, law_id, ALWAYS, victim, sink)
         return
     config = ctx.config
     minutes = config.report_window_hours * MINUTES_PER_HOUR
@@ -205,7 +206,7 @@ def settle(ctx: Context, state: WorldState, sink: EventSink) -> None:
                 pending.actor,
                 law.penalty,
                 pending.law_id,
-                ON_DETECTION,
+                SEEN if pending.witnessed else REPORTED,
                 pending.victim,
                 sink,
             )
