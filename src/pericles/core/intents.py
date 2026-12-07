@@ -232,21 +232,25 @@ CLAIM_ACTS = ("took_from", "broke_promise", "broke_law", "other")
 
 @dataclass(frozen=True)
 class ClaimOutcome:
-    """The initiator tells the partner that `about` did `act` (a `broke_law` claim names `law_id`)
-    to `victim`, as a report or, with `accusation`, an accusation."""
+    """`speaker` tells the other party of the conversation that `about` did `act` (a `broke_law`
+    claim names `law_id`) to `victim`, as a report or, with `accusation`, an accusation. A
+    `speaker` of None is the `Converse`'s actor."""
 
     about: str
     act: str
     victim: str | None = None
     law_id: str | None = None
     accusation: bool = False
+    speaker: str | None = None
 
 
 @dataclass(frozen=True)
 class InformLawOutcome:
-    """The initiator tells the partner the law `law_id`, as they know it."""
+    """`speaker` (None: the `Converse`'s actor) tells the other party the law `law_id`, as they
+    know it."""
 
     law_id: str
+    speaker: str | None = None
 
 
 Outcome = (

@@ -366,3 +366,39 @@ def test_law_notice_is_a_memory_of_every_adult(registry: Registry, make_world: M
         (item,) = [m for m in social.memories.of(vid) if "law-1" in m.text]
         assert "Di" in item.text and "fine 2 wood" in item.text and "No taking." in item.text
     assert social.memories.of("k") == []
+
+
+@pytest.mark.req("REQ-SOC-012")
+@pytest.mark.req("REQ-SOC-017")
+def test_a_watching_partners_claim_and_law_reach_core_and_the_watch_stays(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """REQ-SOC-012 AC1, REQ-SOC-017 AC1: what a busy, watching partner accuses or tells in a
+    dialogue reaches core through the initiator's Converse; the partner's watch is untouched."""
+    from pericles.core.laws import Law
+    from pericles.core.state import Activity, Watch
+
+    state = world(make_world, tick=0)
+    state.laws["law-1"] = Law("law-1", 1, "No taking.", "villagers", 0, "by_villagers", None)
+    state.law_knowledge["b"] = {"law-1": 1}
+    bo = state.villagers["b"]
+    bo.watch = Watch("guard", "h0", 999)
+    bo.activity = Activity("action", "gather", None, 100.0, 0.0, 1.0)
+
+    def say(vid: str, n: int, **turn: Any) -> FakeRule:
+        return FakeRule((json.dumps(turn),), kind="dialogue", villager=vid, pattern=rf"Turn {n} of")
+
+    talk = json.dumps({"goal": "g", "steps": [{"action": "talk", "target": "b"}], "reason": "r"})
+    rules = [
+        FakeRule((talk, REST), kind="plan", villager="a"),
+        say("a", 1, say="hello", intent="inform"),
+        say("b", 2, say="a told", intent="inform_law", law_id="law-1"),
+        say("a", 3, say="bye", intent="leave"),
+    ]
+    controller, engine, _ = controller_rig(registry, state, rules)
+    state, events = tick(controller, engine, state)
+    assert state.villagers["b"].watch == Watch("guard", "h0", 999)
+    assert state.villagers["b"].activity is not None
+    learned = [e.data for e in events if e.kind == "law_learned"]
+    assert learned == [{"villager": "a", "law_id": "law-1", "version": 1, "how": "told"}]
+    assert not [e for e in events if e.kind == "intent_rejected"]

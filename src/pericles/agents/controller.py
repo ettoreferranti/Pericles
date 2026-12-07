@@ -218,7 +218,7 @@ class Controller:
                     intents.append(decision.intent)
                 continue
             intents.append(decision.intent)
-        intents.extend(self._converse(view, talks, {i.actor for i in intents}))
+        intents.extend(self._converse(view, talks))
         intents.extend(self._hold_meetings(view))
         return intents
 
@@ -275,13 +275,10 @@ class Controller:
         following = villager.watch is not None and villager.watch.mode == FOLLOW
         return tick + (1 if following else self.config.idle_ticks)
 
-    def _converse(
-        self, view: View, talks: Mapping[str, tuple[Talker, str, str]], acting: set[str]
-    ) -> list[Intent]:
+    def _converse(self, view: View, talks: Mapping[str, tuple[Talker, str, str]]) -> list[Intent]:
         """Pair the talk requests in initiator order, run the dialogues, and hand back the
-        agreements (ADR-0020 §5). What a partner says (claims, laws told) goes to the engine as
-        theirs only when they have no intent of their own this tick and are not busy: a
-        `Converse` takes the actor's turn and stops their work."""
+        agreements (ADR-0020 §5); the initiator's `Converse` also carries what either party said
+        (claims, laws told), each outcome naming its speaker."""
         villagers = view.state.villagers
         paired: dict[str, str] = {}  # each villager in a dialogue -> the other party
         pairs: list[tuple[str, str, str]] = []
@@ -315,20 +312,7 @@ class Controller:
                         mind.fire_dialogue(vid, at)
                         memory = self.memory[vid]  # due then, so the trigger fires
                         memory.idle_until = min(memory.idle_until, at)
-        initiators = {t.id: t.initiator for t in self.dialogues.finished}
-        return [
-            c
-            for c in agreed
-            if c.actor == initiators[c.dialogue] or self._free(view, c.actor, acting)
-        ]
-
-    @staticmethod
-    def _free(view: View, vid: str, acting: set[str]) -> bool:
-        """Whether `vid` has no intent this tick and nothing under way a `Converse` would stop."""
-        villager = view.state.villagers.get(vid)
-        return (
-            villager is not None and vid not in acting and not (villager.activity or villager.path)
-        )
+        return list(agreed)
 
     def _talker(self, villager: Villager) -> Talker | None:
         mind = self.minds.get(villager.model) if villager.model is not None else None

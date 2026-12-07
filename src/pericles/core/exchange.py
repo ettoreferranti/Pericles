@@ -125,6 +125,13 @@ def converse(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -
     if partner is None or partner is actor or sleeping(partner) or not _near(ctx, actor, partner):
         return reject(sink, intent, "partner_gone")
     for outcome in intent.outcomes:
+        if isinstance(outcome, (ClaimOutcome, InformLawOutcome)) and outcome.speaker not in (
+            None,
+            actor.id,
+            partner.id,
+        ):
+            return reject(sink, intent, "bad_speaker")
+    for outcome in intent.outcomes:
         if isinstance(outcome, TradeOutcome):
             _trade(ctx, state, intent, actor, partner, outcome, sink)
         elif isinstance(outcome, GiftOutcome):
@@ -134,9 +141,9 @@ def converse(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -
         elif isinstance(outcome, TeachOutcome):
             _teach(ctx, state, intent, actor, partner, outcome, sink)
         elif isinstance(outcome, ClaimOutcome):
-            _claim(state, actor, partner, outcome, sink)
+            _claim(state, *_sides(actor, partner, outcome.speaker), outcome, sink)
         elif isinstance(outcome, InformLawOutcome):
-            _inform_law(state, actor, partner, outcome, sink)
+            _inform_law(state, *_sides(actor, partner, outcome.speaker), outcome, sink)
         elif isinstance(outcome, CoupleOutcome):
             reason = _couple_problem(ctx, actor, partner) or lifecycle.form_couple(
                 state, actor, partner, sink
@@ -144,6 +151,11 @@ def converse(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -
             if reason is not None:
                 sink.emit("couple_failed", dialogue=intent.dialogue, reason=reason)
     return None
+
+
+def _sides(actor: Villager, partner: Villager, speaker: str | None) -> tuple[Villager, Villager]:
+    """(speaker, listener) of an outcome: the speaker is the actor unless named."""
+    return (partner, actor) if speaker == partner.id else (actor, partner)
 
 
 def _claim(

@@ -93,9 +93,9 @@ def test_law_claims_become_outcomes_by_speaker(
     apply_turn(t, "b", say("report", about="a", act="other"), view)
     apply_turn(t, "a", say("inform_law", law_id="law-1"), view)
     assert t.said == [
-        ("a", ClaimOutcome("c", "broke_law", "b", "law-1", True)),
-        ("b", ClaimOutcome("a", "other", None, None, False)),
-        ("a", InformLawOutcome("law-1")),
+        ("a", ClaimOutcome("c", "broke_law", "b", "law-1", True, "a")),
+        ("b", ClaimOutcome("a", "other", None, None, False, "b")),
+        ("a", InformLawOutcome("law-1", "a")),
     ]
     assert t.outcomes == []
 
@@ -153,14 +153,64 @@ def test_inform_law_outcome_reaches_core(
     dialogues = Dialogues(_complete(script), AgentConfig(), 7, Social(), None)
     view = view_of(world)
     converses = dialogues.run(view, [("a", "b", "")])
-    by_actor = {c.actor: c for c in converses}
-    assert by_actor["a"].partner == "b"
-    assert by_actor["a"].outcomes == (InformLawOutcome("law-1"),)
-    assert by_actor["b"].partner == "a"
-    assert by_actor["b"].outcomes == (ClaimOutcome("c", "took_from", None, None, True),)
+    (converse,) = converses
+    assert (converse.actor, converse.partner) == ("a", "b")
+    assert converse.outcomes == (
+        InformLawOutcome("law-1", "a"),
+        ClaimOutcome("c", "took_from", None, None, True, "b"),
+    )
     engine = Engine(registry, default_config())
-    _, events = engine.step(world, list(by_actor.values()))
+    _, events = engine.step(world, list(converses))
     learned = [e.data for e in events if e.kind == "law_learned"]
     assert learned == [{"villager": "b", "law_id": "law-1", "version": 1, "how": "told"}]
     (claim,) = [e.data for e in events if e.kind == "claim_made"]
     assert claim["actor"] == "b" and claim["act"] == "took_from" and claim["about"] == "c"
+
+
+def _talk(world: WorldState, registry: Registry, outcomes: tuple[Any, ...]) -> list[Any]:
+    from pericles.core.intents import Converse
+
+    engine = Engine(registry, default_config())
+    return engine.step(world, [Converse("a", "b", "t", outcomes)])[1]
+
+
+@pytest.mark.req("REQ-SOC-012")
+def test_partner_speaker_claim_is_recorded_with_the_partner_as_claimant(
+    world: WorldState, registry: Registry
+) -> None:
+    """AC1: a claim whose speaker is the Converse's partner is a claim_made by that partner,
+    heard by the actor."""
+    events = _talk(world, registry, (ClaimOutcome("c", "took_from", None, None, True, "b"),))
+    (claim,) = [e.data for e in events if e.kind == "claim_made"]
+    assert (claim["actor"], claim["listener"], claim["about"]) == ("b", "a", "c")
+    assert claim["via"] == "accuse"
+    own = _talk(world, registry, (ClaimOutcome("c", "took_from"),))
+    (mine,) = [e.data for e in own if e.kind == "claim_made"]
+    assert (mine["actor"], mine["listener"]) == ("a", "b")  # no speaker: the actor
+
+
+@pytest.mark.req("REQ-SOC-017")
+def test_partner_inform_law_teaches_the_initiator(world: WorldState, registry: Registry) -> None:
+    """AC1: a law told by the partner is learnt by the actor, if the partner knows it."""
+    world.law_knowledge = {"b": {"law-1": 1}}
+    events = _talk(world, registry, (InformLawOutcome("law-1", "b"),))
+    learned = [e.data for e in events if e.kind == "law_learned"]
+    assert learned == [{"villager": "a", "law_id": "law-1", "version": 1, "how": "told"}]
+    world.law_knowledge["b"] = {}
+    world.law_knowledge["a"] = {}
+    assert not [
+        e
+        for e in _talk(world, registry, (InformLawOutcome("law-1", "b"),))
+        if e.kind == "law_learned"
+    ]  # b does not know it
+
+
+@pytest.mark.req("REQ-SOC-012")
+def test_speaker_outside_the_conversation_is_rejected(
+    world: WorldState, registry: Registry
+) -> None:
+    """AC1: an outcome naming a speaker who is neither party rejects the Converse."""
+    events = _talk(world, registry, (ClaimOutcome("a", "other", speaker="c"),))
+    (rejected,) = [e.data for e in events if e.kind == "intent_rejected"]
+    assert rejected["reason"] == "bad_speaker"
+    assert not [e for e in events if e.kind == "claim_made"]

@@ -363,7 +363,7 @@ def apply_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> None:
             reported["law_id"] = turn.law_id
             assert turn.about is not None and turn.act is not None
             claimed = ClaimOutcome(
-                turn.about, turn.act, turn.victim, turn.law_id, intent == "accuse"
+                turn.about, turn.act, turn.victim, turn.law_id, intent == "accuse", speaker
             )
             talk.said.append((speaker, claimed))
         talk.notes.append(("reported", reported))
@@ -375,7 +375,7 @@ def apply_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> None:
             talk.notes.append(("accused", claim))
     elif intent == "inform_law":
         assert turn.law_id is not None
-        talk.said.append((speaker, InformLawOutcome(turn.law_id)))
+        talk.said.append((speaker, InformLawOutcome(turn.law_id, speaker)))
     elif intent == "leave":
         if first_reply:
             talk.ended = ENDED_DECLINED
@@ -401,16 +401,10 @@ def _chain(view: View, speaker: str, turn: Turn) -> tuple[str, ...]:
 
 
 def _converses(talk: Talk) -> list[Converse]:
-    """What `talk` sends the engine: the initiator's `Converse` (the agreed outcomes, then what
-    the initiator said), and, when the partner said claims or laws, theirs from their side."""
-    out = []
-    own = tuple(o for who, o in talk.said if who == talk.initiator)
-    if talk.outcomes or own:
-        out.append(Converse(talk.initiator, talk.partner, talk.id, (*talk.outcomes, *own)))
-    theirs = tuple(o for who, o in talk.said if who == talk.partner)
-    if theirs:
-        out.append(Converse(talk.partner, talk.initiator, talk.id, theirs))
-    return out
+    """What `talk` sends the engine: one `Converse` by the initiator carrying the agreed
+    outcomes, then every claim and law told, each naming its speaker."""
+    outcomes = (*talk.outcomes, *(o for _, o in talk.said))
+    return [Converse(talk.initiator, talk.partner, talk.id, outcomes)] if outcomes else []
 
 
 def _one_line(text: str) -> str:
