@@ -1526,3 +1526,15 @@ def test_starting_buildings_are_named_from_the_first_snapshot() -> None:
     assert "the house" in next(
         x.text for x in of_kind(log.days(), "crime")
     )  # no snapshot: as before
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_a_refused_trade_is_a_talk_line_and_old_refusals_without_target_still_render() -> None:
+    """AC3: a trade refusal is told on its own; a refusal missing its fields never raises."""
+    log = Log()
+    log.add(5, "trade_refused", actor="bram", target="ada", reason="Too dear.")
+    log.add(6, "trade_refused", actor="cora")
+    lines = all_lines(log.days())
+    assert [line.kind for line in lines] == ["talk", "talk"]
+    assert lines[0].text.startswith("Bram refused a trade with Ada")
+    assert any("Too dear." in d for d in lines[0].details)

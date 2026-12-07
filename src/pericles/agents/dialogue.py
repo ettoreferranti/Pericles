@@ -81,6 +81,7 @@ MAX_SAY = 400
 
 ENDED_LEAVE = "leave"
 ENDED_DECLINED = "declined"
+NO_REASON = "none_given"  # the stated reason of a refusal whose speech is blank (REQ-SOC-014)
 ENDED_MAX_TURNS = "max_turns"
 DIALOGUE_KIND = "dialogue"
 NO_OUTPUT = "no valid output"  # a result with neither a value nor an error
@@ -343,9 +344,12 @@ def apply_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> None:
             talk.outcomes.append(outcome)
         talk.open = None
     elif intent == "reject":
+        if talk.open is not None and _is_trade(talk.open[1]):
+            data = {"actor": speaker, "target": listener, "reason": _stated_reason(turn)}
+            talk.notes.append(("trade_refused", data))
         talk.open = None
     elif intent == "refuse_help":
-        data = {"actor": speaker, "target": listener, "reason": _one_line(turn.say)}
+        data = {"actor": speaker, "target": listener, "reason": _stated_reason(turn)}
         talk.notes.append(("help_refused", data))
     elif intent in ("report", "accuse"):
         chain = _chain(view, speaker, turn)
@@ -379,7 +383,7 @@ def apply_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> None:
     elif intent == "leave":
         if first_reply:
             talk.ended = ENDED_DECLINED
-            data = {"actor": speaker, "target": listener, "reason": _one_line(turn.say)}
+            data = {"actor": speaker, "target": listener, "reason": _stated_reason(turn)}
             talk.notes.append(("dialogue_declined", data))
         else:
             talk.ended = ENDED_LEAVE
@@ -405,6 +409,16 @@ def _converses(talk: Talk) -> list[Converse]:
     outcomes, then every claim and law told, each naming its speaker."""
     outcomes = (*talk.outcomes, *(o for _, o in talk.said))
     return [Converse(talk.initiator, talk.partner, talk.id, outcomes)] if outcomes else []
+
+
+def _is_trade(offer: Turn) -> bool:
+    """An offer that asks for something in return (a gift or promise is not a trade)."""
+    return offer.intent == "offer" and offer.terms is not None and bool(offer.terms.get)
+
+
+def _stated_reason(turn: Turn) -> str:
+    """The refuser's stated reason, or a fixed code when their speech is blank."""
+    return _one_line(turn.say) or NO_REASON
 
 
 def _one_line(text: str) -> str:

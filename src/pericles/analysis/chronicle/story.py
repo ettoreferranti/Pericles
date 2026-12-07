@@ -51,7 +51,9 @@ FOLDED_KINDS = frozenset(
 )
 # Dialogue notes without a dialogue id: matched to a dialogue of the same tick and pair.
 # Dialogue notes: folded by dialogue id, else by same tick and pair, else told on their own.
-NOTE_KINDS = frozenset({"dialogue_declined", "help_refused", "reported", "accused"})
+NOTE_KINDS = frozenset(
+    {"dialogue_declined", "help_refused", "trade_refused", "reported", "accused"}
+)
 FAMILY_KINDS = frozenset(
     {"couple_formed", "conceived", "born", "died", "pregnancy_lost", "came_of_age"}
 )
@@ -483,6 +485,9 @@ def _outcome(ctx: _Ctx, event: Event) -> tuple[str | None, str | None]:
     if kind == "help_refused":
         target = ctx.name(_text(data, "target"))
         return None, f"{actor} refused to help {target}: {_text(data, 'reason')}"
+    if kind == "trade_refused":
+        target = ctx.name(_text(data, "target"))
+        return None, f"{actor} refused {target}'s trade: {_text(data, 'reason')}"
     if kind == "accused" and _text(data, "via") in RESTATED_VIA:
         return None, None  # the `reported` or `board_posted` event tells it
     about = ctx.name(_text(data, "about"))
@@ -558,13 +563,20 @@ def _accusation(event: Event) -> bool:
     return event.kind == "accused" or event.data.get("accusation") is True
 
 
+_REFUSAL_VERBS = {
+    "dialogue_declined": "declined to talk with",
+    "help_refused": "refused to help",
+    "trade_refused": "refused a trade with",
+}
+
+
 def _note_line(ctx: _Ctx, event: Event) -> tuple[str, tuple[str, ...], str, tuple[str, ...]]:
     """A dialogue note with no dialogue to join, told on its own talk line."""
     data, n = event.data, ctx.name
     actor = _text(data, "actor")
-    if event.kind in ("dialogue_declined", "help_refused"):
+    if event.kind in _REFUSAL_VERBS:
         target = _text(data, "target")
-        verb = "declined to talk with" if event.kind == "dialogue_declined" else "refused to help"
+        verb = _REFUSAL_VERBS[event.kind]
         reason = _text(data, "reason")
         details = (f"{n(actor)} said: {reason}",) if reason else ()
         return "talk", _who(actor, target), f"{n(actor)} {verb} {n(target)}.", details
