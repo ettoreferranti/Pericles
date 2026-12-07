@@ -1891,3 +1891,16 @@ def test_events_from_before_the_cause_and_attendees_fields_still_read() -> None:
         "Dov was fined 3 berries under law-2.",
         "Dov was fined 3 berries under law-2 (1 short).",
     ]
+
+
+@pytest.mark.req("REQ-SOC-014")
+def test_a_repeal_reads_by_who_made_it() -> None:
+    """A repeal event has no law, only `by`: the villagers' repeal and the authority's read
+    'The villagers repealed law-1' and 'The authority repealed law-2'."""
+    log = Log()
+    log.add(1, "law_repealed", law_id="law-1", version=1, by="villagers", meeting="meeting-1")
+    log.add(2, "law_repealed", law_id="law-2", version=1, by="authority", meeting=None)
+    assert [line.text for line in of_kind(log.days(), "law")] == [
+        "The villagers repealed law-1",
+        "The authority repealed law-2",
+    ]

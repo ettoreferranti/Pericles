@@ -475,6 +475,7 @@ def test_law_truth_never_reaches_agents(registry: Registry, make_world: MakeWorl
         controller.observe(state, made)
         events += made
         snapshots.append(json.dumps(controller.to_dict(), sort_keys=True))
+        snapshots.append(repr(dialogues.finished))  # the talks held, outside the snapshot
     assert [e for e in events if e.kind == "law_violation"], "the take must break the law"
     assert [e for e in events if e.kind == "meeting_result"], "the meeting must be held"
     assert prompts and any("Leave other people's stores alone." in p for p in prompts)

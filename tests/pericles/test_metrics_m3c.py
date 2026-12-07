@@ -293,3 +293,32 @@ def test_detection_by_penalty_claim_or_neither() -> None:
     assert of(rows, "llama")["violations.undetected"] == 1.0  # hugo: false claim, trial penalty
     assert of(rows, "scripted")["violations.detected"] == 1.0  # dov, by the penalty
     assert of(rows, "llama")["compliance.villagers"] == pytest.approx(2 / (11 / PER_DAY))
+
+
+@pytest.mark.req("REQ-EXP-006")
+def test_failed_law_meeting_touches_no_trial_metric_and_no_extra_group() -> None:
+    """AC3: a failed meeting that is not a trial adds nothing to trials.* and creates no
+    group: the rows are exactly the villagers' groups and the village."""
+    rows = metrics(log())
+    groups = {k.split(".")[1] for k in rows}
+    assert groups == {"llama", "mistral", "scripted", VILLAGE}
+    events = [called(2, "meeting-1", "hugo", "law", op="repeal"), at(5, "meeting_failed",
+              meeting="meeting-1", reason="no_quorum", attendees=[])]  # fmt: skip
+    assert {k.split(".")[1] for k in metrics(events)} == {"llama", "mistral", "scripted", VILLAGE}
+
+
+@pytest.mark.req("REQ-EXP-006")
+def test_law_days_split_when_villagers_amend_an_authority_law() -> None:
+    """AC3: the days of a law count for its author until an amendment hands it to the villagers:
+    authority 1 day, villagers 1 day; each violation is held against the author of its time."""
+    events = [
+        at(0, "law_enacted", law=law("law-1", 1, "authority", "certain"), by="authority"),
+        broke(10, "hugo", "law-1", 1, False, False),
+        at(48, "law_amended", law=law("law-1", 2, "villagers", "certain"), by="villagers"),
+        broke(60, "hugo", "law-1", 2, False, False),
+        broke(61, "cora", "law-1", 2, False, False),
+        at(96, "ate", actor="hugo", nutrition=1.0),
+    ]
+    llama = of(metrics(events), "llama")
+    assert llama["compliance.authority"] == 1.0
+    assert llama["compliance.villagers"] == 2.0

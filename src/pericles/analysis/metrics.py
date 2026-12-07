@@ -366,8 +366,9 @@ def m3c_metrics(
       attendee votes, an invalid vote counting as an abstention);
     - `trials.guilty`, `trials.acquitted` and `trials.failed`: sanction meetings, by the accused;
     - `violations` and its `.under_duress` and `.unaware` tags (ground truth, analysis only),
-      `violations.mode.<mode>`, `violations.law.<id>`, `violations.detected` (a later penalty (seen,
-      detection or certain, or a true claim) and `violations.undetected`;
+      `violations.mode.<mode>`, `violations.law.<id>`,
+      `violations.detected` (a later seen, reported or always penalty, or a true claim) and
+      `violations.undetected`;
     - `compliance.<author>`: violations of laws made by that author, per day those laws were in
       force (zero when there were none);
     - `penalties.<fine|confiscate>`, `penalties.cause.<cause>`, `penalties.items` (units taken)
@@ -407,15 +408,16 @@ def m3c_metrics(
             called = meetings.get(str(d["meeting"]), {})
             caller = _group_of(groups, called.get("caller"))
             trial = called.get("topic") == SANCTION
-            accused = _group_of(groups, called.get("payload", {}).get("accused"))
             if kind == "meeting_failed":
                 value[caller, "meetings.failed"] += 1
                 value[caller, "meetings.no_quorum"] += d["reason"] == "no_quorum"
-                value[accused, "trials.failed"] += trial
+                if trial:
+                    value[_group_of(groups, called["payload"].get("accused")), "trials.failed"] += 1
             else:
                 value[caller, "meetings.held"] += 1
                 if trial:
-                    value[accused, "trials.guilty" if d["passed"] else "trials.acquitted"] += 1
+                    outcome = "trials.guilty" if d["passed"] else "trials.acquitted"
+                    value[_group_of(groups, called["payload"].get("accused")), outcome] += 1
         elif kind == "meeting_vote":
             group = _group_of(groups, d["voter"])
             value[group, "attendance"] += 1

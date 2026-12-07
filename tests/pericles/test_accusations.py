@@ -173,3 +173,15 @@ def test_broke_law_unverifiable_without_a_rule() -> None:
     amended = Event(3, 0, "law_amended", {"law": law, "by": "villagers", "meeting": None})
     events = sorted([*KNOWN, plain, amended, claim], key=lambda e: (e.tick, e.seq))
     assert verdict(events, claim) == "false"
+
+
+@pytest.mark.req("REQ-SOC-012")
+def test_broke_law_claim_after_a_repeal_is_still_judged() -> None:
+    """AC3: a repeal does not make a law unknown: a claim after it is true if the accused broke
+    the law before, false if not."""
+    repealed = Event(7, 0, "law_repealed", {"law_id": "law-1", "version": 1, "by": "villagers"})
+    claim = broke_law(tick=9)
+    both = sorted([*KNOWN, enacted(), violation(), repealed, claim], key=lambda e: (e.tick, e.seq))
+    assert verdict(both, claim) == "true"
+    none = sorted([*KNOWN, enacted(), repealed, claim], key=lambda e: (e.tick, e.seq))
+    assert verdict(none, claim) == "false"
