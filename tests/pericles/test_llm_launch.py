@@ -383,7 +383,7 @@ def test_template_version_is_in_meta_json(tmp_path: Path) -> None:
     assert meta["templates"] == {
         "plan": "plan.v6",
         "reflect": "reflect.v1",
-        "dialogue": "dialogue.v3",
+        "dialogue": "dialogue.v4",
     }
     assert meta["llm_mode"] == "wait"  # the gateway's run metadata stays
 
@@ -479,7 +479,7 @@ def test_runs_with_an_embedder_log_embed_calls_and_meta_lists_reflect(tmp_path: 
     assert meta["templates"] == {
         "plan": "plan.v6",
         "reflect": "reflect.v1",
-        "dialogue": "dialogue.v3",
+        "dialogue": "dialogue.v4",
     }
 
 
@@ -612,14 +612,14 @@ def test_runs_with_dialogue_log_dialogue_calls_and_meta_lists_it(tmp_path: Path)
     turns = [e for e in events if e.kind == "dialogue_turn"]
     assert [e.data["speaker"] for e in turns] == ["a", "b", "a"]
     assert [e.data["intent"] for e in turns] == ["offer", "accept", "leave"]
-    assert len(rows) == 3 and all(r.valid and r.template == "dialogue.v3" for r in rows)
+    assert len(rows) == 3 and all(r.valid and r.template == "dialogue.v4" for r in rows)
     (trade,) = [e for e in events if e.kind == "trade_executed"]
     assert trade.data["dialogue"] == turns[0].data["dialogue"]
     meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
     assert meta["templates"] == {
         "plan": "plan.v6",
         "reflect": "reflect.v1",
-        "dialogue": "dialogue.v3",
+        "dialogue": "dialogue.v4",
     }
 
 

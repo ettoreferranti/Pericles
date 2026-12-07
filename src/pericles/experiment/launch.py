@@ -8,6 +8,7 @@ from pathlib import Path
 
 from pericles.agents.controller import Controller
 from pericles.agents.dialogue import Dialogues
+from pericles.agents.meetings import Meetings
 from pericles.agents.planmind import plan_minds
 from pericles.agents.scripted import scripted_controller
 from pericles.agents.social import Social
@@ -70,11 +71,18 @@ def _controller(experiment: Experiment, engine: Engine, gateway: Gateway) -> Con
         limit,
         experiment.llm.roles,
     )
-    dialogues = None
+    dialogues = meetings = None
     if minds:
         dialogues = Dialogues(gateway.complete_all, agents, experiment.seed, social, embed, limit)
+        meetings = Meetings(gateway.complete_all, agents, experiment.seed, social)
     return scripted_controller(
-        engine.context, agents, minds, embed=embed, social=social, dialogues=dialogues
+        engine.context,
+        agents,
+        minds,
+        embed=embed,
+        social=social,
+        dialogues=dialogues,
+        meetings=meetings,
     )
 
 

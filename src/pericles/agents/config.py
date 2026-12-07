@@ -130,6 +130,9 @@ def _memory_importance() -> dict[str, int]:
         "dialogue_declined": 3,
         "loss_discovered": 7,
         "intervened": 7,
+        "law_notice": 7,
+        "meeting_speech": 4,
+        "meeting_result": 6,
     }
 
 
@@ -259,7 +262,9 @@ class AgentConfig:
     max_dialogue_turns: int = 6
     dialogue_turn_minutes: int = 5
     dialogues_per_day: int = 2
-    dialogue_template: str = "dialogue.v3"
+    dialogue_template: str = "dialogue.v4"
+    # Meetings (M3c): a speech is cut to this many characters before it is sent
+    meeting_speech_max_chars: int = 300
     witness_radius: int = 6
     witness_importance: dict[str, int] = field(default_factory=_witness_importance)
     # Watching (M3b): guards and patrollers witness from `watch_radius`; each watch lasts
@@ -402,6 +407,7 @@ def _problems(c: AgentConfig) -> list[str]:
             "plan_template and steering phrases must be non-empty",
         ),
         (bool(c.dialogue_template), "dialogue_template must be non-empty"),
+        (c.meeting_speech_max_chars >= 1, "meeting_speech_max_chars must be at least 1"),
         (c.memory_top_k >= 1, "memory_top_k must be at least 1"),
         (c.memory_max >= 1, "memory_max must be at least 1"),
         (

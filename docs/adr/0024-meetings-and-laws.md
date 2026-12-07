@@ -28,3 +28,5 @@ Core stays deterministic and imports nothing from agents, llm, experiment, serve
 To be filled in by Task 11.
 
 Golden replay re-pinned in Task 1 (2026-12-06): the default plan template changed from plan.v5 to plan.v6, which `plan_made` events record; with the default set back to plan.v5 the previous digest still matches.
+
+Task 8 (2026-12-07): the default dialogue template changed from dialogue.v3 to dialogue.v4 (law claims, inform_law; meeting_speech.v1 and meeting_vote.v1 added). The golden replay passed unchanged, because no event it records carries the dialogue template name, so no re-pin was needed. dialogue.v3 is untouched; its turn schema and prompts are byte-identical.

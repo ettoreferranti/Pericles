@@ -11,6 +11,7 @@ from pericles.agents.memories import (
     Embed,
     MemoryItem,
     MemoryStore,
+    bundle,
     claim_text,
     discovered,
     notable,
@@ -29,6 +30,9 @@ from pericles.llm.backend import BackendError
 from pericles.llm.types import EmbedRequest, Vector
 
 WITNESSED = "witnessed"
+NOTICE = "notice"  # a public notice the engine published (REQ-SOC-015 AC3)
+LAW_NOTICE, MEETING_RESULT = "law_notice", "meeting_result"
+SPEECH, VOTE = "meeting_speech", "meeting_vote"  # event kinds; SPEECH also names an importance
 HEARSAY = "hearsay"
 REPORTED = "reported"
 ACCUSED = "accused"
@@ -59,10 +63,17 @@ def _you(vid: str, listener: str, names: Mapping[str, str]) -> str:
     return "you" if vid == listener else names.get(vid, vid)
 
 
-def _said(about: str, act: str, victim: str | None, listener: str, names: Mapping[str, str]) -> str:
+def _said(
+    about: str,
+    act: str,
+    victim: str | None,
+    listener: str,
+    names: Mapping[str, str],
+    law_id: str | None = None,
+) -> str:
     """ "Hugo took something from Cora": a claim as the listener hears it."""
     who = None if victim is None else _you(victim, listener, names)
-    return f"{_you(about, listener, names)} {claim_text(act, who)}"
+    return f"{_you(about, listener, names)} {claim_text(act, who, law_id)}"
 
 
 def _accuses(event: Event) -> bool:
@@ -272,6 +283,8 @@ class Social:
                 heard = self._hearsay(event, names, config)
                 if heard is not None:
                     added.append((str(event.data["listener"]), heard))
+        added.extend(self._notices(state, events, names, config))
+        added.extend(self._meetings(events, names, config))
         self.ensure_vectors((item.text for _, item in added), state.tick, embed)
         for vid, item in added:
             self.memories.add(vid, item, config.memory_max)
@@ -306,6 +319,68 @@ class Social:
         return added
 
     @staticmethod
+    def _notices(
+        state: WorldState, events: Sequence[Event], names: Mapping[str, str], config: AgentConfig
+    ) -> list[tuple[str, MemoryItem]]:
+        """The public notice of a `certain` law (REQ-SOC-015 AC3): every living adult remembers
+        who broke which law and the penalty, as the engine published it, and nothing more."""
+        importance = config.memory_importance.get(LAW_NOTICE)
+        if importance is None:
+            return []
+        added: list[tuple[str, MemoryItem]] = []
+        for event in events:
+            if event.kind != LAW_NOTICE:
+                continue
+            d = event.data
+            actor, law_id, penalty = str(d["actor"]), str(d["law_id"]), d["penalty"]
+            law = state.laws.get(law_id)
+            quoted = "" if law is None else f" ('{law.text}')"
+            cost = (
+                ""
+                if penalty is None
+                else f"; penalty: {penalty['kind']} {bundle(penalty['items'])}"
+                f", to {penalty['beneficiary']}"
+            )
+            text = (
+                f"{names.get(actor, actor)} broke the law {law_id}{quoted}, "
+                f"by the act '{d['act']}'{cost}."
+            )
+            item = MemoryItem(event.tick, text, importance, (actor,), NOTICE)
+            added.extend((vid, item) for vid, v in sorted(state.villagers.items()) if v.adult)
+        return added
+
+    @staticmethod
+    def _meetings(
+        events: Sequence[Event], names: Mapping[str, str], config: AgentConfig
+    ) -> list[tuple[str, MemoryItem]]:
+        """What each attendee of a held meeting heard: every speech, who said it, and the result
+        with the votes. The attendees are the ones whose votes were counted."""
+        added: list[tuple[str, MemoryItem]] = []
+        for result in (e for e in events if e.kind == MEETING_RESULT):
+            meeting = str(result.data["meeting"])
+            of = [e for e in events if e.data.get("meeting") == meeting]
+            voters = [(str(e.data["voter"]), str(e.data["vote"])) for e in of if e.kind == VOTE]
+            made: list[MemoryItem] = []
+            speech_importance = config.memory_importance.get(SPEECH)
+            for e in of:
+                if e.kind == SPEECH and speech_importance is not None:
+                    speaker, text = str(e.data["speaker"]), e.data["text"]
+                    said = f"At the meeting {meeting}, {names.get(speaker, speaker)} said: '{text}'"
+                    made.append(MemoryItem(e.tick, said, speech_importance, (speaker,), WITNESSED))
+            d = result.data
+            outcome = "passed" if d["passed"] else "did not pass"
+            votes = ", ".join(f"{names.get(v, v)} {vote}" for v, vote in voters)
+            text = (
+                f"The meeting {meeting} {outcome}: {d['yes']} yes, {d['no']} no, "
+                f"{d['abstain']} abstained ({d['attendees']} present). Votes: {votes}."
+            )
+            importance = config.memory_importance.get(MEETING_RESULT)
+            if importance is not None:
+                made.append(MemoryItem(result.tick, text, importance, (), WITNESSED))
+            added.extend((vid, item) for vid, _ in voters for item in made)
+        return added
+
+    @staticmethod
     def _hearsay(event: Event, names: Mapping[str, str], config: AgentConfig) -> MemoryItem | None:
         """What the listener of a `reported` event now holds: the claim, with the speaker added
         in front of the chain the speaker had it by (REQ-SOC-012)."""
@@ -313,7 +388,8 @@ class Social:
         speaker, listener, about, act = (str(d[k]) for k in ("actor", "listener", "about", "act"))
         victim = None if d["victim"] is None else str(d["victim"])
         chain = (speaker, *(str(c) for c in d["chain"]))[: config.hearsay_chain_max]
-        what = _said(about, act, victim, listener, names)
+        law_id = d.get("law_id")
+        what = _said(about, act, victim, listener, names, None if law_id is None else str(law_id))
         text = f"{names.get(speaker, speaker)} told you that {what}: '{d['say']}'"
         item = MemoryItem(event.tick, text, config.hearsay_importance, (about,), HEARSAY)
         return replace(item, chain=chain, claim=(act, victim))

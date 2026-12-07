@@ -417,7 +417,7 @@ def test_dialogue_rounds_batch_speakers_across_dialogues(
         ["a", "c"],
     ]
     first = sim.batches[0][0]
-    assert first.kind == "dialogue" and first.model == "m" and first.template == "dialogue.v3"
+    assert first.kind == "dialogue" and first.model == "m" and first.template == "dialogue.v4"
 
 
 @pytest.mark.req("REQ-SOC-003")

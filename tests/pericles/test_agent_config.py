@@ -3,7 +3,14 @@ import math
 
 import pytest
 
-from pericles.agents.config import RELIEFS, STEERING, TRIGGERS, AgentConfig, ticks_for_hours
+from pericles.agents.config import (
+    RELIEFS,
+    STEERING,
+    TRIGGERS,
+    AgentConfig,
+    ReputationConfig,
+    ticks_for_hours,
+)
 
 
 @pytest.mark.req("REQ-AGT-008")
@@ -148,6 +155,9 @@ def test_memory_and_reflection_defaults() -> None:
         "dialogue_declined": 3,
         "loss_discovered": 7,
         "intervened": 7,
+        "law_notice": 7,
+        "meeting_speech": 4,
+        "meeting_result": 6,
     }
     assert (c.reflection_hour, c.reflection_template, c.reflection_recent) == (21, "reflect.v1", 20)
     assert (c.reflection_max_memories, c.reflection_max_goals) == (3, 3)
@@ -206,7 +216,7 @@ def test_dialogue_and_exchange_defaults() -> None:
     """REQ-SOC-001 AC1, REQ-SOC-011 AC1: dialogue, exchange and witnessing defaults (ADR-0020)."""
     c = AgentConfig()
     assert (c.max_dialogue_turns, c.dialogue_turn_minutes, c.dialogues_per_day) == (6, 5, 2)
-    assert c.dialogue_template == "dialogue.v3"
+    assert c.dialogue_template == "dialogue.v4"
     assert c.witness_radius == 6
     assert c.witness_importance == {
         "item_taken": 3,
@@ -275,3 +285,22 @@ def test_routine_defaults_and_validation() -> None:
     with pytest.raises(ValueError, match=r"routine\.max_in_row must be at least 1"):
         bad(max_in_row=0)
     assert bad(needs=(), repeatable=()).routine.needs == ()
+
+
+@pytest.mark.req("REQ-SOC-005")
+def test_meeting_speech_setting() -> None:
+    """AC2: a meeting speech is cut to meeting_speech_max_chars (default 300, at least 1)."""
+    assert AgentConfig().meeting_speech_max_chars == 300
+    with pytest.raises(ValueError, match="meeting_speech_max_chars must be at least 1"):
+        AgentConfig(meeting_speech_max_chars=0)
+
+
+@pytest.mark.req("REQ-SOC-013")
+def test_hearsay_weight_for_broke_law_is_validated() -> None:
+    """AC1: hearsay gives broke_law a weight of -0.3, and the weight stays within the cap."""
+    assert AgentConfig().reputation.hearsay["broke_law"] == -0.3
+    heavy = {**ReputationConfig().hearsay, "broke_law": -0.5}
+    with pytest.raises(
+        ValueError, match=r"reputation\.hearsay: a weight exceeds opinion_max_delta"
+    ):
+        AgentConfig(reputation=ReputationConfig(hearsay=heavy))

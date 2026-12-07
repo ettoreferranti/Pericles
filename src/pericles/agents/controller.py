@@ -14,14 +14,25 @@ from pericles.agents.social import Social
 from pericles.agents.view import Decision, Memory, NodeIndex, OriginCache, View
 from pericles.core.context import Context
 from pericles.core.events import Event
-from pericles.core.intents import Construct, Intent, MoveTo, Sleep, StartAction, Take, Wait
+from pericles.core.intents import (
+    Construct,
+    HoldMeeting,
+    Intent,
+    MoveTo,
+    Sleep,
+    StartAction,
+    Take,
+    Wait,
+)
 from pericles.core.life import SLEEP
+from pericles.core.meetings import present_at
 from pericles.core.nodes import Node
 from pericles.core.state import Villager, WorldState
 from pericles.core.watch import FOLLOW
 
 if TYPE_CHECKING:
     from pericles.agents.dialogue import Dialogues
+    from pericles.agents.meetings import Meetings
 
 FAILURES = ("intent_rejected", "move_failed")
 INTERRUPTED, ENGINE_CAUSE = "work_interrupted", "engine"
@@ -124,6 +135,7 @@ class Controller:
         embed: Embed | None = None,
         social: Social | None = None,
         dialogues: Dialogues | None = None,
+        meetings: Meetings | None = None,
     ) -> None:
         self.ctx = ctx
         self.embed = embed
@@ -134,6 +146,7 @@ class Controller:
         self.memory: dict[str, Memory] = {}
         self.social = Social() if social is None else social  # shared with the plan minds
         self.dialogues = dialogues
+        self.meetings = meetings
         self.fallbacks = 0
         self._heard: list[Event] = []  # dialogue notes for the end-of-tick `observe`
         self._notes: list[tuple[str, dict[str, Any]]] = []  # events of rule-made plans
@@ -205,8 +218,31 @@ class Controller:
                     intents.append(decision.intent)
                 continue
             intents.append(decision.intent)
-        intents.extend(self._converse(view, talks))
+        intents.extend(self._converse(view, talks, {i.actor for i in intents}))
+        intents.extend(self._hold_meetings(view))
         return intents
+
+    def _hold_meetings(self, view: View) -> list[Intent]:
+        """A `HoldMeeting` for each meeting that starts this tick, with the speeches and votes
+        of the attendees present at the start of it (REQ-SOC-005). One is sent even when too few
+        are present, so the engine closes the meeting for want of a quorum; nothing is asked of
+        the LLM then, or when the meeting cannot be held at all (its hall is gone, its caller is
+        dead: the engine closes it itself)."""
+        state, runner = view.state, self.meetings
+        if runner is None:
+            return []
+        out: list[Intent] = []
+        for meeting in sorted(state.meetings.pending.values(), key=lambda m: m.id):
+            if meeting.at_tick != state.tick or meeting.caller not in state.villagers:
+                continue
+            if meeting.town_hall not in state.buildings:
+                continue
+            present = present_at(self.ctx, state, meeting)
+            if len(present) < self.ctx.config.meeting_quorum:
+                out.append(HoldMeeting(meeting.caller, meeting.id))
+            else:
+                out.append(runner.run(view, meeting, present))
+        return out
 
     def _note_plan(self, villager: Villager, decision: Decision) -> None:
         """`plan_made` for a plan a scripted rule made (REQ-AGT-008 AC3): no model, no ask."""
@@ -239,9 +275,13 @@ class Controller:
         following = villager.watch is not None and villager.watch.mode == FOLLOW
         return tick + (1 if following else self.config.idle_ticks)
 
-    def _converse(self, view: View, talks: Mapping[str, tuple[Talker, str, str]]) -> list[Intent]:
+    def _converse(
+        self, view: View, talks: Mapping[str, tuple[Talker, str, str]], acting: set[str]
+    ) -> list[Intent]:
         """Pair the talk requests in initiator order, run the dialogues, and hand back the
-        agreements (ADR-0020 §5)."""
+        agreements (ADR-0020 §5). What a partner says (claims, laws told) goes to the engine as
+        theirs only when they have no intent of their own this tick and are not busy: a
+        `Converse` takes the actor's turn and stops their work."""
         villagers = view.state.villagers
         paired: dict[str, str] = {}  # each villager in a dialogue -> the other party
         pairs: list[tuple[str, str, str]] = []
@@ -275,7 +315,20 @@ class Controller:
                         mind.fire_dialogue(vid, at)
                         memory = self.memory[vid]  # due then, so the trigger fires
                         memory.idle_until = min(memory.idle_until, at)
-        return list(agreed)
+        initiators = {t.id: t.initiator for t in self.dialogues.finished}
+        return [
+            c
+            for c in agreed
+            if c.actor == initiators[c.dialogue] or self._free(view, c.actor, acting)
+        ]
+
+    @staticmethod
+    def _free(view: View, vid: str, acting: set[str]) -> bool:
+        """Whether `vid` has no intent this tick and nothing under way a `Converse` would stop."""
+        villager = view.state.villagers.get(vid)
+        return (
+            villager is not None and vid not in acting and not (villager.activity or villager.path)
+        )
 
     def _talker(self, villager: Villager) -> Talker | None:
         mind = self.minds.get(villager.model) if villager.model is not None else None
@@ -307,6 +360,8 @@ class Controller:
             out.extend(planner.take_events())
         if self.dialogues is not None:
             out.extend(self.dialogues.take_events())
+        if self.meetings is not None:
+            out.extend(self.meetings.take_events())
         out.extend(self.social.take_events())
         return out
 

@@ -32,7 +32,7 @@ KIN_STATE, MEETINGS = LAWS + 1, LAWS + 2  # plan.v6 sections: trimmed after the 
 # The dialogue prompt's own ranks, first trimmed to last: teachables, memories (3), said lines.
 TEACHABLE, SAID = 1, 4
 # How a memory that was not witnessed is marked, by its source.
-MARKED = {"hearsay": " (heard)", "reflection": " (your thought)"}
+MARKED = {"hearsay": " (heard)", "reflection": " (your thought)", "notice": " (public notice)"}
 HEARD_FROM = "heard from"
 # What relieves a need, by its relief; eating works only from `act_at["eat"]` (the executor).
 RELIEVED_BY = {

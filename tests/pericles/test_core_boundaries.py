@@ -189,6 +189,7 @@ AGENT_ALLOWED_NUMBERS[("planmind.py", "<module>", 4)] = "request seed width in b
 AGENT_ALLOWED_NUMBERS[("planmind.py", "<module>", 8)] = "bits per byte, for the seed range"
 AGENT_ALLOWED_NUMBERS[("memories.py", "score", 2)] = "maps cosine in [-1, 1] onto [0, 1]"
 AGENT_ALLOWED_NUMBERS[("dialogue.py", "<module>", 400)] = "longest line a turn schema accepts"
+AGENT_ALLOWED_NUMBERS[("dialogue.py", "<module>", 4)] = "first dialogue version with laws"
 AGENT_PARAMETER_MODULES = {"config.py"}
 
 

@@ -146,6 +146,9 @@ agents:
     dialogue_declined: 3
     loss_discovered: 7
     intervened: 7
+    law_notice: 7
+    meeting_speech: 4
+    meeting_result: 6
   reflection_hour: 21                   # hour of the day, 0..23
   reflection_template: reflect.v1
   reflection_recent: 20                 # recent memories shown to the reflection
@@ -162,7 +165,8 @@ agents:
   max_dialogue_turns: 6                 # turns of one dialogue, at least 2
   dialogue_turn_minutes: 5              # minutes each turn charges the initiator
   dialogues_per_day: 2                  # dialogues a villager may start per day
-  dialogue_template: dialogue.v3
+  dialogue_template: dialogue.v4
+  meeting_speech_max_chars: 300         # a meeting speech is cut to this many characters
   witness_radius: 6                     # Manhattan distance within which an awake adult witnesses
   watch_radius: 12                      # the same for a guard or patroller; must exceed witness_radius
   watch_minutes: 120                    # how long a guard, patrol, follow or keep_watch lasts

@@ -1,0 +1,5 @@
+$sections
+
+It is time to vote on the proposal.
+
+How do you vote?

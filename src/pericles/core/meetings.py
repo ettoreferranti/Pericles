@@ -399,7 +399,7 @@ def _fail(state: WorldState, meeting: Meeting, reason: str, sink: EventSink) -> 
     sink.emit("meeting_failed", meeting=meeting.id, reason=reason)
 
 
-def _attendees(ctx: Context, state: WorldState, meeting: Meeting) -> list[str]:
+def present_at(ctx: Context, state: WorldState, meeting: Meeting) -> list[str]:
     """The invited model adults who are alive, awake and within reach of the hall."""
     hall = state.buildings[meeting.town_hall]
     present = []
@@ -427,7 +427,7 @@ def hold(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> No
     if state.tick < meeting.at_tick:
         return reject(sink, intent, "not_due")
     reason = _failure(ctx, state, meeting)
-    attendees = _attendees(ctx, state, meeting) if reason is None else []
+    attendees = present_at(ctx, state, meeting) if reason is None else []
     if reason is None and len(attendees) < ctx.config.meeting_quorum:
         reason = "no_quorum"
     if reason is not None:

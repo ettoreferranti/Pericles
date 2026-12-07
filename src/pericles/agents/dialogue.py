@@ -27,6 +27,7 @@ from pericles.agents.prompt import (
     Template,
     _bundle,
     _goals,
+    _laws,
     _memories,
     _name,
     _needs,
@@ -42,9 +43,11 @@ from pericles.agents.view import View
 from pericles.core.context import knows
 from pericles.core.intents import (
     Bundle,
+    ClaimOutcome,
     Converse,
     CoupleOutcome,
     GiftOutcome,
+    InformLawOutcome,
     Outcome,
     PromiseOutcome,
     TeachOutcome,
@@ -67,6 +70,7 @@ Intent = Literal[
     "accuse",
     "refuse_help",
     "leave",
+    "inform_law",  # dialogue.v4 on: tell the other a law you know
 ]
 NEEDS_TERMS = frozenset({"offer", "promise"})
 NEEDS_ABOUT = frozenset({"teach", "report", "accuse"})
@@ -107,6 +111,16 @@ class Turn(BaseModel):
     about: str | None = None
     act: ClaimAct | None = None  # for report and accuse: what `about` did
     victim: str | None = None  # for report and accuse: to whom
+    law_id: str | None = None  # dialogue.v4 on: the law of a broke_law claim, or the one told
+
+
+LAWS_FROM = 4  # the first dialogue template version with laws
+
+
+def uses_law_vocabulary(version: str) -> bool:
+    """Whether the dialogue template `version` (dialogue.vN) has laws: from dialogue.v4."""
+    head, _, number = version.rpartition(".v")
+    return head == "dialogue" and number.isdigit() and int(number) >= LAWS_FROM
 
 
 def turn_schema(
@@ -114,10 +128,12 @@ def turn_schema(
     about: Sequence[str],
     limit: int,
     victims: Sequence[str] | None = None,
+    laws: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """`Turn`'s JSON schema with the trade items, `about` and `victim` limited to the given ids
     (ADR-0021 §2; `victims` defaults to `about`); `check_turn` stays the authority on
-    ownership and knowledge."""
+    ownership and knowledge. `laws` are the law ids the speaker knows: given (dialogue.v4 on),
+    the schema offers broke_law, `law_id` and inform_law; None keeps dialogue.v3's schema."""
     schema = copy.deepcopy(Turn.model_json_schema())
     terms = schema["$defs"]["Terms"]["properties"]
     for side in ("give", "get"):
@@ -128,7 +144,13 @@ def turn_schema(
                 "additionalProperties": False,
             }
     props = schema["properties"]
-    props["act"]["anyOf"][0]["enum"] = list(M3B_CLAIM_ACTS)
+    if laws is None:
+        props["act"]["anyOf"][0]["enum"] = list(M3B_CLAIM_ACTS)
+        del props["law_id"]
+        props["intent"]["enum"].remove("inform_law")
+    else:
+        props["act"]["anyOf"][0]["enum"] = list(CLAIM_ACTS)
+        props["law_id"] = nullable_enum(sorted(laws), limit, props["law_id"])
     props["about"] = nullable_enum(sorted(about), limit, props["about"])
     props["victim"] = nullable_enum(
         sorted(about if victims is None else victims), limit, props["victim"]
@@ -149,6 +171,9 @@ class Talk:
     notes: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     ended: str | None = None
     reason: str = ""  # the initiator's plan goal: why they started this talk
+    law: bool = False  # dialogue.v4 on: law claims and telling laws are part of the dialogue
+    # what each speaker says that is not agreed: claims and laws told (speaker, outcome)
+    said: list[tuple[str, ClaimOutcome | InformLawOutcome]] = field(default_factory=list)
 
 
 def _pairs(items: dict[str, int]) -> Bundle:
@@ -216,9 +241,22 @@ def _lacking(view: View, vid: str, bundle: Mapping[str, int]) -> str | None:
     return None
 
 
+def _law_problem(view: View, speaker: str, law_id: str | None, intent: str) -> str | None:
+    """Why `law_id` cannot be named by `speaker` in `intent`: it must be given and known."""
+    if law_id is None:
+        return f"law_id: {intent} needs law_id"
+    if law_id not in view.state.law_knowledge.get(speaker, {}):
+        return f"law_id: you do not know the law '{law_id}'"
+    return None
+
+
 def check_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> str | None:
     """The first problem with `turn`, or None when the engine can apply it."""
     intent = turn.intent
+    if not talk.law and (intent == "inform_law" or turn.law_id is not None):
+        return "law_id: laws are not part of this dialogue"
+    if intent == "inform_law":
+        return _law_problem(view, speaker, turn.law_id, intent)
     if intent == "accept":
         if talk.open is None or talk.open[0] == speaker:
             return "accept: nothing to accept"
@@ -248,8 +286,15 @@ def check_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> str | None:
     if intent in CLAIMS and about is not None:
         if about == speaker or not _known_villager(view, about):
             return f"about: '{about}' is not a villager you know"
-        if turn.act not in M3B_CLAIM_ACTS:  # dialogue.v3 keeps its M3b acts
-            return f"act: {intent} needs act, one of {', '.join(M3B_CLAIM_ACTS)}"
+        acts = CLAIM_ACTS if talk.law else M3B_CLAIM_ACTS  # dialogue.v3 keeps its M3b acts
+        if turn.act not in acts:
+            return f"act: {intent} needs act, one of {', '.join(acts)}"
+        if turn.act == "broke_law":
+            problem = _law_problem(view, speaker, turn.law_id, "a broke_law claim")
+            if problem is not None:
+                return problem
+        elif turn.law_id is not None:
+            return "law_id: only a broke_law claim names a law"
         if turn.victim is not None and not _known_villager(view, turn.victim):
             return f"victim: '{turn.victim}' is not a villager you know"
     if intent == "teach" and about is not None:
@@ -314,11 +359,23 @@ def apply_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> None:
             "victim": turn.victim,
             "chain": list(chain),
         }
+        if talk.law:
+            reported["law_id"] = turn.law_id
+            assert turn.about is not None and turn.act is not None
+            claimed = ClaimOutcome(
+                turn.about, turn.act, turn.victim, turn.law_id, intent == "accuse"
+            )
+            talk.said.append((speaker, claimed))
         talk.notes.append(("reported", reported))
         if intent == "accuse":
             claim = {k: reported[k] for k in ("actor", "listener", "about")}
             claim |= {"act": turn.act, "victim": turn.victim, "via": "dialogue"}
+            if talk.law:
+                claim["law_id"] = turn.law_id
             talk.notes.append(("accused", claim))
+    elif intent == "inform_law":
+        assert turn.law_id is not None
+        talk.said.append((speaker, InformLawOutcome(turn.law_id)))
     elif intent == "leave":
         if first_reply:
             talk.ended = ENDED_DECLINED
@@ -341,6 +398,19 @@ def _chain(view: View, speaker: str, turn: Turn) -> tuple[str, ...]:
         if m.source == "hearsay" and m.about == (turn.about,) and m.claim == (turn.act, turn.victim)
     ]
     return max(held, key=MemoryItem.sort_key).chain if held else ()
+
+
+def _converses(talk: Talk) -> list[Converse]:
+    """What `talk` sends the engine: the initiator's `Converse` (the agreed outcomes, then what
+    the initiator said), and, when the partner said claims or laws, theirs from their side."""
+    out = []
+    own = tuple(o for who, o in talk.said if who == talk.initiator)
+    if talk.outcomes or own:
+        out.append(Converse(talk.initiator, talk.partner, talk.id, (*talk.outcomes, *own)))
+    theirs = tuple(o for who, o in talk.said if who == talk.partner)
+    if theirs:
+        out.append(Converse(talk.partner, talk.initiator, talk.id, theirs))
+    return out
 
 
 def _one_line(text: str) -> str:
@@ -420,6 +490,7 @@ def dialogue_messages(
         _carrying(speaker),
         _item_ids(view),
         Section("What you could teach", teachable, TEACHABLE),
+        *([_laws(view, speaker)] if talk.law else []),
         *_partner(view, talk, speaker, recall),
         *_reason(talk, speaker),
         Section("Said so far", said, SAID, trim_front=True),
@@ -463,6 +534,7 @@ class Dialogues:
         self.social = social
         self.embed = embed
         self.template = load_template(config.dialogue_template)
+        self.law = uses_law_vocabulary(self.template.version)
         self.finished: list[Talk] = []  # the dialogues of the last `run`, in request order
         self._events: list[Note] = []
 
@@ -473,7 +545,9 @@ class Dialogues:
     def run(self, view: View, requests: Sequence[tuple[str, str, str]]) -> list[Converse]:
         """Run a dialogue for each `(initiator, partner, goal)`, the goal being why the
         initiator came to talk; the `Converse` of each that agreed something, in request order."""
-        runs = [_Run(Talk(f"{view.tick}-{i}", i, p, reason=g)) for i, p, g in requests]
+        runs = [
+            _Run(Talk(f"{view.tick}-{i}", i, p, reason=g, law=self.law)) for i, p, g in requests
+        ]
         recalls = self._recalls(view, [r.talk for r in runs])
         live = list(runs)
         while live:
@@ -485,11 +559,7 @@ class Dialogues:
         for run in runs:
             self._log(run)
         self.finished = [r.talk for r in runs]
-        return [
-            Converse(t.initiator, t.partner, t.id, tuple(t.outcomes))
-            for t in self.finished
-            if t.outcomes
-        ]
+        return [c for t in self.finished for c in _converses(t)]
 
     def _recalls(self, view: View, talks: Sequence[Talk]) -> dict[str, Recall]:
         """What each party recalls of the other, by `talk id/speaker`; one embed call."""
@@ -536,8 +606,13 @@ class Dialogues:
         state = view.state
         known = {*state.villagers, *state.dead}
         about = {*speaker.knowledge, *state.village_knowledge, *(known - {speaker.id})}
+        laws = sorted(state.law_knowledge.get(speaker.id, {})) if talk.law else None
         return turn_schema(
-            sorted(view.ctx.registry.items), sorted(about), self.max_enum_values, sorted(known)
+            sorted(view.ctx.registry.items),
+            sorted(about),
+            self.max_enum_values,
+            sorted(known),
+            laws,
         )
 
     def _settle(self, view: View, run: _Run, result: Result) -> None:
