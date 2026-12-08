@@ -10,6 +10,32 @@ env:
 
 jobs:
   python:
+    # Shards side by side: the full run was nearing GitHub's 6-hour job limit.
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: uv sync --locked
+      - name: Mutation testing (full, one shard)
+        # cap each process at 2 GiB so a runaway mutant fails instead of exhausting the runner
+        run: |
+          ulimit -d 2097152
+          uv run python -m pericles_tools.mutation_gate run --shard ${{ matrix.shard }}/4 --results-out mutation-${{ matrix.shard }}.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mutation-${{ matrix.shard }}
+          path: mutation-${{ matrix.shard }}.txt
+
+  python-gate:
+    needs: python
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,11 +44,13 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: uv sync --locked
-      - name: Mutation testing (full)
-        # cap each process at 2 GiB so a runaway mutant fails instead of exhausting the runner
-        run: |
-          ulimit -d 2097152
-          uv run python -m pericles_tools.mutation_gate run
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mutation-*
+          merge-multiple: true
+          path: mutation-results
+      - name: Mutation scores over all shards
+        run: uv run python -m pericles_tools.mutation_gate check mutation-results/mutation-*.txt
 
   viewer:
     runs-on: ubuntu-latest

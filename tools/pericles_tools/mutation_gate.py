@@ -93,6 +93,27 @@ def module_globs(changed_files: Iterable[str]) -> list[str]:
     return globs
 
 
+def shard(globs: Iterable[str], spec: str) -> list[str]:
+    """Shard `I/N` (1-based) of `globs`: every Nth glob in sorted order, starting at the Ith."""
+    parts = spec.split("/")
+    if len(parts) != 2 or not all(p.isdigit() for p in parts):
+        raise ValueError(f"shard must look like I/N, got {spec!r}")
+    index, count = int(parts[0]), int(parts[1])
+    if not 1 <= index <= count:
+        raise ValueError(f"shard {spec!r}: need 1 <= I <= N")
+    return [g for k, g in enumerate(sorted(globs)) if k % count == index - 1]
+
+
+def _module_of(path: str) -> str:
+    """`src/pericles/core/__init__.py` -> `pericles.core`; other files map to their module."""
+    module = path.removeprefix("src/").removesuffix(".py").replace("/", ".")
+    return module.removesuffix(".__init__")
+
+
+def _module_of_glob(glob: str) -> str:
+    return glob.removesuffix(".x*") if glob.endswith(".x*") else glob.removesuffix(".*")
+
+
 def has_mutable_code(files: Iterable[Path]) -> bool:
     for path in files:
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -134,7 +155,53 @@ def main(argv: Sequence[str] | None = None, runner: Runner = _run, root: Path = 
     run = sub.add_parser("run")
     run.add_argument("--changed-since", default=None, help="git ref; mutate only changed modules")
     run.add_argument("--max-children", type=int, default=None, help="cap mutmut's parallel workers")
+    run.add_argument("--shard", default=None, help="I/N: mutate only this share of the modules")
+    run.add_argument(
+        "--results-out", default=None, help="write the results here; `check` judges the scores"
+    )
+    check = sub.add_parser("check", help="judge the scores of the results files of all shards")
+    check.add_argument("files", nargs="+")
     args = parser.parse_args(argv)
+    if args.command == "check":
+        return _check(args.files)
+    try:
+        return _gate(args, runner, root)
+    except ValueError as error:
+        print(f"mutation gate: {error}")
+        return 1
+
+
+def _report(in_scope: Mapping[str, str]) -> int:
+    result = scores(in_scope, THRESHOLDS)
+    for pkg in sorted(result):
+        score = result[pkg]
+        if score.total:
+            need = THRESHOLDS[pkg]
+            print(f"{pkg}: {score.ratio:.1%} ({score.killed}/{score.total}), need {need:.0%}")
+    messages = failures(result, THRESHOLDS)
+    for message in messages:
+        print(f"error: {message}")
+    return 1 if messages else 0
+
+
+def _check(files: Sequence[str]) -> int:
+    combined: dict[str, str] = {}
+    for name in files:
+        path = Path(name)
+        if not path.exists():
+            print(f"mutation gate: results file {name} is missing")
+            return 1
+        combined.update(parse_results(path.read_text(encoding="utf-8")))
+    return _report(combined)
+
+
+def _write(path: str | None, in_scope: Mapping[str, str]) -> None:
+    if path is not None:
+        lines = [f"{name}: {in_scope[name]}\n" for name in sorted(in_scope)]
+        Path(path).write_text("".join(lines), encoding="utf-8")
+
+
+def _gate(args: argparse.Namespace, runner: Runner, root: Path) -> int:
 
     globs: list[str] = []
     targets = _package_files(root)
@@ -148,10 +215,24 @@ def main(argv: Sequence[str] | None = None, runner: Runner = _run, root: Path = 
         globs = module_globs(changed)
         if not globs:
             print("mutation gate: no mutation-tested modules changed")
+            _write(args.results_out, {})
             return 0
         targets = [root / n for n in changed if _is_mutation_tested(n)]
+    if args.shard is not None:
+        if not globs:
+            excluded = excluded_files(root)
+            names = [p.relative_to(root).as_posix() for p in targets]
+            globs = module_globs(n for n in names if n not in excluded)
+        globs = shard(globs, args.shard)
+        if not globs:
+            print(f"mutation gate: shard {args.shard} has no modules")
+            _write(args.results_out, {})
+            return 0
+        modules = {_module_of_glob(g) for g in globs}
+        targets = [p for p in targets if _module_of(p.relative_to(root).as_posix()) in modules]
     if not has_mutable_code(p for p in targets if p.exists()):
         print("mutation gate: no functions to mutate yet")
+        _write(args.results_out, {})
         return 0
 
     workers = [] if args.max_children is None else ["--max-children", str(args.max_children)]
@@ -166,6 +247,7 @@ def main(argv: Sequence[str] | None = None, runner: Runner = _run, root: Path = 
     if not in_scope:
         if run_proc.returncode == 0 or NO_TESTS_FOUND in run_proc.stdout:
             print("mutation gate: mutmut generated no mutants for the selected code")
+            _write(args.results_out, {})
             return 0
         print(f"mutation gate: mutmut produced no results (exit {run_proc.returncode})")
         print(run_proc.stdout[-2000:], run_proc.stderr[-2000:])
@@ -176,16 +258,11 @@ def main(argv: Sequence[str] | None = None, runner: Runner = _run, root: Path = 
         print("\n".join(f"  {n}: {in_scope[n]}" for n in unchecked[:20]))
         print(run_proc.stdout[-2000:], run_proc.stderr[-2000:])
         return 1
-    result = scores(in_scope, THRESHOLDS)
-    for pkg in sorted(result):
-        score = result[pkg]
-        if score.total:
-            need = THRESHOLDS[pkg]
-            print(f"{pkg}: {score.ratio:.1%} ({score.killed}/{score.total}), need {need:.0%}")
-    messages = failures(result, THRESHOLDS)
-    for message in messages:
-        print(f"error: {message}")
-    return 1 if messages else 0
+    if args.results_out is not None:
+        _write(args.results_out, in_scope)
+        print(f"mutation gate: {len(in_scope)} result(s) written to {args.results_out}")
+        return 0
+    return _report(in_scope)
 
 
 if __name__ == "__main__":

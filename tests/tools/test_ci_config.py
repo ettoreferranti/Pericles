@@ -51,3 +51,20 @@ def test_mutation_runs_cap_memory_per_process() -> None:
         commands = run_commands(workflow)
         assert "ulimit -d 2097152\n" in commands
         assert commands.index("ulimit -d") < commands.index("mutation_gate run")
+
+
+@pytest.mark.req("REQ-NFR-006")
+def test_mutation_is_sharded_and_judged_over_all_shards() -> None:
+    """AC2: each workflow runs mutation in shards that fit GitHub's 6-hour job limit, and a
+    final step judges the thresholds over every shard's results together."""
+    for workflow in (".github/workflows/ci.yml", ".github/workflows/mutation-nightly.yml"):
+        data: dict[str, Any] = yaml.safe_load((ROOT / workflow).read_text(encoding="utf-8"))
+        commands = run_commands(workflow)
+        assert "--shard ${{ matrix.shard }}/" in commands
+        assert "--results-out" in commands
+        assert "mutation_gate check" in commands
+        jobs = data["jobs"].values()
+        sharded = [job for job in jobs if "shard" in job.get("strategy", {}).get("matrix", {})]
+        assert len(sharded) == 1
+        assert sharded[0]["timeout-minutes"] < 360
+        assert sharded[0]["strategy"]["fail-fast"] is False

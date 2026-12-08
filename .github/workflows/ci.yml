@@ -42,9 +42,17 @@ jobs:
           path: docs/requirements/traceability.md
 
   mutation:
+    # Split into shards that run side by side: one run of every changed module took longer
+    # than GitHub's 6-hour job limit. Each shard writes its results; `mutation-gate` judges
+    # the scores over all shards together.
     if: github.event_name == 'pull_request'
     needs: python
     runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,20 +60,52 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
+      - name: Install
+        run: uv sync --locked
+      - name: Mutation testing (changed modules, one shard)
+        # cap each process at 2 GiB: a runaway mutant then fails (counted killed) instead of
+        # exhausting the runner's memory (it was killed with exit 143); real tests need ~150 MB
+        run: |
+          ulimit -d 2097152
+          uv run python -m pericles_tools.mutation_gate run --changed-since origin/${{ github.base_ref }} --shard ${{ matrix.shard }}/6 --results-out mutation-${{ matrix.shard }}.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mutation-${{ matrix.shard }}
+          path: mutation-${{ matrix.shard }}.txt
+
+  mutation-gate:
+    if: github.event_name == 'pull_request'
+    needs: mutation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: uv sync --locked
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mutation-*
+          merge-multiple: true
+          path: mutation-results
+      - name: Mutation scores over all shards
+        run: uv run python -m pericles_tools.mutation_gate check mutation-results/mutation-*.txt
+
+  viewer-mutation:
+    if: github.event_name == 'pull_request'
+    needs: viewer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
         with:
           version: 11
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install
-        run: uv sync --locked
-      - name: Mutation testing (changed modules)
-        # cap each process at 2 GiB: a runaway mutant then fails (counted killed) instead of
-        # exhausting the runner's memory (it was killed with exit 143); real tests need ~150 MB
-        run: |
-          ulimit -d 2097152
-          uv run python -m pericles_tools.mutation_gate run --changed-since origin/${{ github.base_ref }}
       - name: Viewer mutation testing (if viewer changed)
         run: |
           if git diff --name-only origin/${{ github.base_ref }}...HEAD | grep -q '^viewer/src/'; then
