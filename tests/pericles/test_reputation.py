@@ -269,6 +269,27 @@ def test_repeated_claim_moves_trust_once(world: WorldState, registry: Registry) 
 
 
 @pytest.mark.req("REQ-SOC-013")
+def test_claims_weighed_saves_with_and_without_law_id() -> None:
+    """AC1: weighed claims with a missing and a present law id (or victim) save in a fixed
+    order whatever the insertion order, and load back to the same set."""
+    claims = [
+        ("bram", ("hugo", "took_from", "cora", None)),
+        ("bram", ("hugo", "broke_law", None, "L1")),
+        ("bram", ("hugo", "broke_law", None, None)),
+        ("alma", ("hugo", "broke_law", "cora", "L2")),
+    ]
+    forward, backward = Social(), Social()
+    forward.claims_weighed = set(claims)
+    backward.claims_weighed = set()
+    for claim in reversed(claims):
+        backward.claims_weighed.add(claim)
+    saved = forward.to_dict()
+    assert saved["claims_weighed"] == backward.to_dict()["claims_weighed"]
+    assert len(saved["claims_weighed"]) == 4
+    assert Social.from_dict(saved).claims_weighed == set(claims)
+
+
+@pytest.mark.req("REQ-SOC-013")
 def test_reputation_weights_validated() -> None:
     """AC1: a weight times the victim factor above the opinion cap, or a hearsay weight above
     it, is rejected; so are unknown kinds and a victim factor below 1."""

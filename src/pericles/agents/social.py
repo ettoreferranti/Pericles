@@ -573,8 +573,10 @@ class Social:
         if self.read_posts:
             out["read_posts"] = [list(pair) for pair in sorted(self.read_posts)]
         if self.claims_weighed:
+            rows = [[holder, *claim] for holder, claim in self.claims_weighed]
+            # a claim's victim or law id may be None: sort those before any string
             out["claims_weighed"] = sorted(
-                [holder, *claim] for holder, claim in self.claims_weighed
+                rows, key=lambda row: [(x is not None, x or "") for x in row]
             )
         return out
 
