@@ -66,8 +66,8 @@ def test_the_law_files_add_only_the_town_hall_to_the_lean_village() -> None:
 @pytest.mark.req("REQ-EXP-011")
 @pytest.mark.parametrize("path", (*LAW, *IMPOSED), ids=lambda p: p.stem)
 def test_law_experiments_budget_forty_calls_per_adult_day(path: Path) -> None:
-    """AC4: the live check is held to at most 40 calls per adult per day; the M3b lean
-    village keeps the default."""
+    """AC4: the live check is held to a three-day mean of at most 40 calls per adult per day;
+    the M3b lean village keeps the default."""
     assert load_experiment(path).llm.budget_per_adult_day == LAW_BUDGET
     for lean_path in LEAN:
         assert (
