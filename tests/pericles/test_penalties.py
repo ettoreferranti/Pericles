@@ -409,7 +409,7 @@ def test_beneficiaries(registry: Registry, make_world: MakeWorld) -> None:
 
 @pytest.mark.req("REQ-SOC-015")
 def test_penalty_uses_version_at_act(registry: Registry, make_world: MakeWorld) -> None:
-    """The version in force at the act decides the penalty, even if the law is amended or
+    """AC2: The version in force at the act decides the penalty, even if the law is amended or
     repealed before detection."""
     engine, state = setup(registry, make_world, "on_detection", FAR)
     ctx = engine.context

@@ -1618,7 +1618,7 @@ def test_meeting_and_law_are_kinds() -> None:
 
 @pytest.mark.req("REQ-SOC-005")
 def test_meeting_call_line_names_the_law() -> None:
-    """A meeting call reads 'Elin called a meeting at the town hall about a law: ...' with the
+    """AC1: A meeting call reads 'Elin called a meeting at the town hall about a law: ...' with the
     law's text quoted, the caller first among the villagers."""
     log = Log()
     call_meeting(log, 5, "meeting-1", "elin", "law", ENACT)
@@ -1631,7 +1631,7 @@ def test_meeting_call_line_names_the_law() -> None:
 
 @pytest.mark.req("REQ-SOC-005")
 def test_meeting_call_line_names_the_law_of_an_amendment_or_repeal() -> None:
-    """The law of an amend or repeal call is read from the law's last event; a change of text
+    """AC1: The law of an amend or repeal call is read from the law's last event; a change of text
     names the new text; an unknown law falls back to the caller's own words."""
     log = Log()
     law = {"id": "law-1", "version": 1, "text": NO_TAKING, "author": "villagers", "mode": "x"}
@@ -1656,7 +1656,8 @@ def test_meeting_call_line_names_the_law_of_an_amendment_or_repeal() -> None:
 
 @pytest.mark.req("REQ-SOC-005")
 def test_meeting_result_line_and_speeches_in_details() -> None:
-    """'Meeting on a law: 5 came; passed 4-1 (0 abstained).' with the speeches in order, then
+    """AC2/AC3: 'Meeting on a law: 5 came; passed 4-1 (0 abstained).' with the speeches in order,
+    then
     the votes, folded under it as details."""
     log = Log()
     call_meeting(log, 5, "meeting-1", "elin", "law", ENACT)
@@ -1676,7 +1677,7 @@ def test_meeting_result_line_and_speeches_in_details() -> None:
 
 @pytest.mark.req("REQ-SOC-005")
 def test_meeting_that_did_not_pass_and_one_that_failed() -> None:
-    """A defeated vote reads 'did not pass' with its tally and abstentions; a meeting that
+    """AC3/AC4: A defeated vote reads 'did not pass' with its tally and abstentions; a meeting that
     could not be held says why."""
     log = Log()
     call_meeting(log, 5, "meeting-1", "elin", "law", ENACT)
@@ -1697,7 +1698,7 @@ def test_meeting_that_did_not_pass_and_one_that_failed() -> None:
 
 @pytest.mark.req("REQ-SOC-014")
 def test_law_lines_by_author() -> None:
-    """'The villagers enacted law-1: ...' and 'The authority enacted law-2: ...'; amended gives
+    """AC2: 'The villagers enacted law-1: ...' and 'The authority enacted law-2: ...'; amended gives
     the version, repealed the id. The law's author and mode go in details; the board notice of
     each change (`law_posted`) is not a line of its own."""
     log = Log()
@@ -1724,7 +1725,7 @@ def test_law_lines_by_author() -> None:
 
 @pytest.mark.req("REQ-SOC-014")
 def test_trial_lines() -> None:
-    """'Trial of Dov for taking from Ada's house: guilty 4-1; fined 3 berries (1 short).' The
+    """AC2: 'Trial of Dov for taking from Ada's house: guilty 4-1; fined 3 berries (1 short).' The
     sentence is the meeting's result: no separate 'Meeting on a sanction' line and no
     automatic-penalty line for the trial's own fine."""
     log = Log()
@@ -1747,7 +1748,8 @@ def test_trial_lines() -> None:
 
 @pytest.mark.req("REQ-SOC-014")
 def test_trial_acquitted_confiscated_and_unpunished() -> None:
-    """A defeated trial reads 'not guilty'; a confiscation reads 'had ... confiscated'; a guilty
+    """AC2: A defeated trial reads 'not guilty'; a confiscation reads 'had ... confiscated'; a
+    guilty
     verdict with no penalty logged states just the verdict; a failed trial says why."""
     log = Log()
     other = {**SANCTION, "act": "broke_law", "law_id": "law-3", "victim": None}
@@ -1780,7 +1782,8 @@ def test_trial_acquitted_confiscated_and_unpunished() -> None:
 
 @pytest.mark.req("REQ-SOC-015")
 def test_automatic_penalty_lines_name_their_cause() -> None:
-    """'Dov was fined 3 berries under law-2 (seen).' The parenthesis is the event's cause (seen,
+    """AC2/AC3: 'Dov was fined 3 berries under law-2 (seen).' The parenthesis is the event's cause
+    (seen,
     reported or always); a shortfall joins it; a confiscation reads 'had ... confiscated'."""
     log = Log()
     log.add(5, "law_violation", actor="dov", law_id="law-2", version=1, act="take", store="b1")
@@ -1847,7 +1850,7 @@ def test_penalty_on_a_dead_target_is_not_told_as_a_fine() -> None:
 
 @pytest.mark.req("REQ-SOC-012")
 def test_violations_appear_only_as_analyst_details_of_the_crime_line() -> None:
-    """Ground truth stays out of the story: a law violation is an 'analyst:' detail on the
+    """AC3: Ground truth stays out of the story: a law violation is an 'analyst:' detail on the
     crime line of the take that broke it (its tags with it), and is not a line of its own;
     a violation with no crime line to carry it, and an attempt, tell nothing."""
     log = Log()
@@ -1880,7 +1883,7 @@ def test_violations_appear_only_as_analyst_details_of_the_crime_line() -> None:
 
 @pytest.mark.req("REQ-SOC-012")
 def test_broke_law_claims_read_in_words_with_their_verdict() -> None:
-    """A board accusation of breaking a law names the law; its analyst detail is the verdict
+    """AC3: A board accusation of breaking a law names the law; its analyst detail is the verdict
     (here true, as the violation precedes it; with no law in the log, unverifiable)."""
     log = Log()
     rule = {"hook": "forbid", "action": "take", "scope": None}
@@ -1924,7 +1927,7 @@ def test_events_from_before_the_cause_and_attendees_fields_still_read() -> None:
 
 @pytest.mark.req("REQ-SOC-014")
 def test_a_repeal_reads_by_who_made_it() -> None:
-    """A repeal event has no law, only `by`: the villagers' repeal and the authority's read
+    """AC2: A repeal event has no law, only `by`: the villagers' repeal and the authority's read
     'The villagers repealed law-1' and 'The authority repealed law-2'."""
     log = Log()
     log.add(1, "law_repealed", law_id="law-1", version=1, by="villagers", meeting="meeting-1")

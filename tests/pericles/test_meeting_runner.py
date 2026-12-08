@@ -160,7 +160,8 @@ def test_speech_order_seeded_caller_first(registry: Registry, make_world: MakeWo
 
 @pytest.mark.req("REQ-SOC-006")
 def test_accused_offered_defence(registry: Registry, make_world: MakeWorld) -> None:
-    """A trial: the caller speaks, then the accused is offered the next turn."""
+    """REQ-SOC-005 AC5 / REQ-SOC-006 AC4: A trial: the caller speaks, then the accused is offered
+    the next turn."""
     for seed in range(8):
         state = world(make_world)
         rig = Rig(registry, state, everyone(), seed=seed)
@@ -214,7 +215,7 @@ def test_speeches_are_cut_to_the_setting(registry: Registry, make_world: MakeWor
 def test_meeting_prompts_state_facts_without_steering(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """The prompts give topic, payload in words, the caller's text and the speeches so far, and
+    """AC2: The prompts give topic, payload in words, the caller's text and the speeches so far, and
     never tell anyone how to vote or whether to obey, break or report a law."""
     state = world(make_world)
     rig = Rig(registry, state, everyone(), seed=1)
@@ -303,7 +304,7 @@ def test_no_llm_attendee_still_sends_hold_meeting(
 
 @pytest.mark.req("REQ-NFR-004")
 def test_meeting_calls_counted(registry: Registry, make_world: MakeWorld, tmp_path: Path) -> None:
-    """Speech and vote calls are logged like any other call and count in the per-adult
+    """AC1: Speech and vote calls are logged like any other call and count in the per-adult
     metrics, by kind."""
     state = world(make_world)
     called(state)
@@ -412,7 +413,7 @@ TRUTH_WORDS = ("law_violation", "under_duress", "unaware", "verdict", "unverifia
 
 @pytest.mark.req("REQ-SOC-012")
 def test_law_truth_never_reaches_agents(registry: Registry, make_world: MakeWorld) -> None:
-    """Review focus 1: in a scripted run with an authority law that a villager breaks while a
+    """AC3: Review focus 1: in a scripted run with an authority law that a villager breaks while a
     meeting is held, no snapshot of the agents' state and no LLM prompt holds a law_violation,
     its under_duress or unaware tags, or a verdict. The violation is in the event log."""
     from pericles.core.events import EventSink

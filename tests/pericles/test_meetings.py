@@ -313,7 +313,8 @@ def test_no_quorum(registry: Registry, make_world: MakeWorld) -> None:
 
 @pytest.mark.req("REQ-SOC-005")
 def test_scripted_never_invited_or_counted(registry: Registry, make_world: MakeWorld) -> None:
-    """Note: a scripted adult is not invited, does not attend, does not count towards quorum and
+    """AC2/AC4 (M3c note): Note: a scripted adult is not invited, does not attend, does not count
+    towards quorum and
     its votes and speeches are ignored."""
     state, engine = world(make_world), engine_for(registry)
     for vid in "cd":
@@ -380,7 +381,8 @@ def test_trial_fines_the_accused(registry: Registry, make_world: MakeWorld) -> N
 
 @pytest.mark.req("REQ-SOC-005")
 def test_scripted_accused_not_invited(registry: Registry, make_world: MakeWorld) -> None:
-    """Note: a scripted accused is not invited and has no defence turn, but the trial still
+    """AC5 (M3c note): Note: a scripted accused is not invited and has no defence turn, but the
+    trial still
     runs and can pass."""
     state, engine = world(make_world), engine_for(registry)
     state.villagers["s"].inventory = Inventory({"wood": 4})
@@ -456,7 +458,8 @@ def test_meeting_failures_close_cleanly(registry: Registry, make_world: MakeWorl
 
 @pytest.mark.req("REQ-SOC-005")
 def test_meeting_on_repealed_law_fails(registry: Registry, make_world: MakeWorld) -> None:
-    """A meeting about a law that was repealed (or a sanction citing one) between the call and the
+    """AC4: A meeting about a law that was repealed (or a sanction citing one) between the call and
+    the
     start fails with `law_gone` and changes nothing."""
     state, engine = world(make_world), engine_for(registry)
     law = Law.from_dict({**LAW_DRAFT, "author": "villagers"})
@@ -533,7 +536,8 @@ def test_payload_problem_is_the_validator(registry: Registry, make_world: MakeWo
 def test_meeting_state_round_trips_and_old_snapshots_load(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """A pending meeting, the cooldowns and the counter survive to_dict/from_dict; a snapshot
+    """AC2/AC4: A pending meeting, the cooldowns and the counter survive to_dict/from_dict; a
+    snapshot
     from before meetings loads with none."""
     state, engine = world(make_world), engine_for(registry)
     call(engine, state)
