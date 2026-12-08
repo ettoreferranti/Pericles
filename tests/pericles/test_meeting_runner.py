@@ -158,6 +158,7 @@ def test_speech_order_seeded_caller_first(registry: Registry, make_world: MakeWo
     assert len(speech_calls) == 2  # an attendee with no turn makes only the vote call
 
 
+@pytest.mark.req("REQ-SOC-005")
 @pytest.mark.req("REQ-SOC-006")
 def test_accused_offered_defence(registry: Registry, make_world: MakeWorld) -> None:
     """REQ-SOC-005 AC5 / REQ-SOC-006 AC4: A trial: the caller speaks, then the accused is offered

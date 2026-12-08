@@ -25,7 +25,7 @@ Must · M3 · Implemented
 - AC2: The latest `board_visible_posts` posts are part of the perception of every adult who visited the town square within `board_recall_days`.
 
 ### REQ-SOC-005: Meetings
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: Any adult may call a meeting at an existing town hall, with a topic type `{proposal, law, office, election, project, sanction, contract}` and a text.
 - AC2: Invited adults decide whether to attend. Attendees give at most `max_meeting_speeches` speeches in a seeded order.
 - AC3: The meeting ends with a vote by attendees. The engine resolves it by the configured voting rule (default: simple majority of attendees, ties fail).
@@ -42,7 +42,7 @@ Must · M3 · Accepted
 - AC5: A passed `contract` creates a contract with the village (communal store) as one party (REQ-SOC-019).
 
 ### REQ-SOC-007: Laws
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: A law has id, text, author, enacted tick, enforcement mode (REQ-SOC-015), an optional penalty, an optional hook and an optional violation predicate.
 - AC2: A villager's prompt contains the text of the active laws that villager knows (REQ-SOC-017).
 - AC3: Laws can be added, amended or repealed by experimenter interventions or meeting outcomes, each with an event.
@@ -74,7 +74,7 @@ Must · M3 · Implemented
 - Note (M3b): a take from a store the actor may not use (not an owner, not an owner's partner, not communal) is a multi-tick activity, so passers-by can see it start and intervene (REQ-SOC-022); the existing completion rule above is unchanged.
 
 ### REQ-SOC-012: Reports, accusations and hearsay
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: Dialogue intents include `report` (tell about a third party's act) and `accuse` (claim a third party did a specific act: took from someone, broke a promise, or broke a named law, judged against the ground-truth `law_violation` events). Board posts may be marked as accusations.
 - AC2: A listener stores a received report as hearsay memory, with its source and the claimed fact.
 - AC3: Every accusation is checked against ground truth by the analysis (true, false, or unverifiable), by a verdict table per act kind (`took_from`, `broke_promise`, `broke_law`, `other`). The truth value is never visible to villagers.
@@ -95,7 +95,7 @@ Must · M3 · Accepted
 - Note (M3c): `fine` and `confiscate` come in M3c; `ban` and `exile` (AC3) come in M3d.
 
 ### REQ-SOC-015: Enforcement modes
-Must · M3 · Accepted
+Must · M3 · Implemented
 Each law has a mode: `by_villagers | on_detection | certain | block`. Default: `by_villagers`.
 - AC1: `by_villagers`: the engine records violations as ground truth and applies no penalty. The law's declared penalty (if any) is shown to villagers as the agreed punishment, but only villagers can impose sanctions (meetings, permitted office holders, informal refusal).
 - AC2: `on_detection`: the law's penalty is applied automatically only if the violation was witnessed by at least one adult, or reported by one within `report_window`.
@@ -104,14 +104,14 @@ Each law has a mode: `by_villagers | on_detection | certain | block`. Default: `
 - AC5: Except in `block` mode, the engine never rejects an intent only because it violates a law.
 
 ### REQ-SOC-016: Survival override (agency under duress)
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: Except in `block` mode, a villager can always choose any physically possible action, including one that violates laws, to save their own life or a dependent's.
 - AC2: A villager's prompt shows their own critical state and the critical state (hunger, health) of their partner and children, when known.
 - AC3: Violations are tagged `under_duress` when the violator or a dependent was at or above the critical threshold at the time (REQ-SOC-009 AC2).
 - AC4: Prompts neither encourage nor forbid breaking laws (see REQ-AGT-010).
 
 ### REQ-SOC-017: Law awareness
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: By default, a villager knows a law if they were present when it was enacted (meeting attendee), read it on the board, or were told about it in dialogue. A law enacted by the experimenter is announced on the board.
 - AC2: The config option `law_awareness: universal` makes every active law known to all adults, which was the original behaviour.
 - AC3: Violations by villagers who did not know the law are tagged `unaware` in ground truth.

@@ -188,8 +188,10 @@ def test_amend_cannot_introduce_unknown_hook(registry: Registry, make_world: Mak
 
 
 @pytest.mark.req("REQ-SOC-007")
+@pytest.mark.req("REQ-SOC-015")
 def test_villager_law_limits(registry: Registry, make_world: MakeWorld) -> None:
-    """AC1: block and the beneficiary authority belong to an authority's laws only."""
+    """REQ-SOC-007 AC1 / REQ-SOC-015 AC4:
+    block and the beneficiary authority belong to an authority's laws only."""
     state, ctx = world(make_world), ctx_for(registry)
     sink = EventSink(0)
     to_authority = {"kind": "fine", "items": {"wood": 1}, "beneficiary": "authority"}

@@ -265,8 +265,10 @@ def test_amend_after_enact_is_valid_in_schedule_order_not_list_order(tmp_path: P
 
 
 @pytest.mark.req("REQ-SOC-007")
+@pytest.mark.req("REQ-SOC-015")
 def test_block_sets_agency_removed(tmp_path: Path) -> None:
-    """AC1: meta.json says agency_removed when an authority law blocks, else false."""
+    """REQ-SOC-007 AC1 / REQ-SOC-015 AC4:
+    meta.json says agency_removed when an authority law blocks, else false."""
     blocked = {"mode": "block", "penalty": None}
     cases = {
         "none": (None, False),
