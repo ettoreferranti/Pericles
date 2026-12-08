@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from pericles.core import penalties
+from pericles.core import inspection, penalties
 from pericles.core.buildings import Building, Ownership
 from pericles.core.config import EngineConfig
 from pericles.core.content.registry import Registry
@@ -314,6 +314,62 @@ def test_fine_draws_household_store(registry: Registry, make_world: MakeWorld) -
     assert state.buildings["b0"].storage.count("wood") == 2  # then the household store
     assert state.buildings["b2"].storage.count("wood") == 9
     assert state.villagers["w"].inventory.count("wood") == 5
+
+
+@pytest.mark.req("REQ-SOC-023")
+@pytest.mark.req("REQ-SOC-014")
+def test_fine_drawn_from_a_store_is_not_a_loss(registry: Registry, make_world: MakeWorld) -> None:
+    """REQ-SOC-023 AC1 / REQ-SOC-014 AC4: wood a fine took from a store, the owner's own or one
+    shared through the partner, is explained to every owner: inspecting later finds nothing
+    missing, while a real theft after the fine is still found."""
+    engine, state = setup(registry, make_world, "by_villagers")
+    inspection.seed_views(state)
+    sink = EventSink(0)
+    penalty = Penalty("fine", (("wood", 3),), "village")
+    apply_penalty(engine.context, state, "o", penalty, "law-1", "trial", None, sink)
+    assert state.buildings["b0"].storage.count("wood") == 2
+    state.tick = 10
+    inspection.inspect_store(state, "o", state.buildings["b0"], sink)
+    assert not of(sink.events, "loss_discovered")
+    state.buildings["b0"].storage.remove("wood", 1)  # a theft nobody explains
+    state.tick = 20
+    inspection.inspect_store(state, "o", state.buildings["b0"], sink)
+    (found,) = of(sink.events, "loss_discovered")
+    assert found["items"] == {"wood": 1}
+
+
+@pytest.mark.req("REQ-SOC-023")
+@pytest.mark.req("REQ-SOC-014")
+def test_fine_delivered_into_a_home_is_not_masked(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """REQ-SOC-023 AC1 / REQ-SOC-014 AC2: items a fine delivers into the victim's home store
+    raise their view of it, so a theft of exactly those items is still found; a home that is not
+    complete takes nothing."""
+    engine, state = setup(registry, make_world, "by_villagers")
+    state.buildings["h"] = Building(
+        "h", "house", Coord(7, 0), Ownership("personal", ("w",)), complete=True
+    )
+    state.villagers["w"].home = "h"
+    inspection.seed_views(state)
+    state.villagers["w"].inventory.add(registry, "wood", 30)  # hands full: it goes to the home
+    sink = EventSink(0)
+    penalty = Penalty("fine", (("wood", 2),), "victim")
+    apply_penalty(engine.context, state, "t", penalty, "law-1", "trial", "w", sink)
+    state.villagers["t"].inventory.add(registry, "wood", 2)
+    apply_penalty(engine.context, state, "t", penalty, "law-1", "trial", "w", sink)
+    delivered = state.buildings["h"].storage.count("wood")
+    assert delivered > 0
+    state.buildings["h"].storage.remove("wood", delivered)  # stolen again before w looks
+    state.tick = 10
+    inspection.inspect_store(state, "w", state.buildings["h"], sink)
+    (found,) = of(sink.events, "loss_discovered")
+    assert found["items"] == {"wood": delivered}
+    state.buildings["h"].complete = False
+    state.villagers["t"].inventory.add(registry, "wood", 2)
+    apply_penalty(engine.context, state, "t", penalty, "law-1", "trial", "w", sink)
+    assert state.buildings["h"].storage.count("wood") == 0
+    assert of(sink.events, "penalty_items_removed")[-1]["destroyed"] == {"wood": 2}
 
 
 @pytest.mark.req("REQ-SOC-014")

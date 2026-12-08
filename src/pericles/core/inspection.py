@@ -35,6 +35,16 @@ def moved(
                 seen[item] = seen.get(item, 0) + delta
 
 
+def shifted(state: WorldState, building: Building, item: str, delta: int) -> None:
+    """Note that `delta` of `item` went into (+) or out of (-) `building` by the world's own
+    doing (a penalty), not anyone's use: every owner's view shifts by it, so the change is never
+    found later as a loss and never hides an earlier one."""
+    for owner in building.ownership.owners:
+        seen = _view_of(state, owner, building.id)
+        if seen is not None:
+            seen[item] = max(0, seen.get(item, 0) + delta)
+
+
 def inspect_store(state: WorldState, owner: str, building: Building, sink: EventSink) -> None:
     """The explicit inspection of `building` by `owner`; anyone else does nothing."""
     if owner in building.ownership.owners:

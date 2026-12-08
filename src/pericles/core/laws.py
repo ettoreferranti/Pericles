@@ -341,9 +341,7 @@ def learn(
     sink.emit("law_learned", villager=villager_id, law_id=law_id, version=version, how=how)
 
 
-def forget(
-    state: WorldState, villager_id: str, law_id: str, how: str, sink: EventSink
-) -> None:
+def forget(state: WorldState, villager_id: str, law_id: str, how: str, sink: EventSink) -> None:
     """Record that `villager_id` has heard `law_id` was repealed: they no longer know it. A
     villager who has not heard keeps knowing the law as they last learned it."""
     known = state.law_knowledge.get(villager_id)
@@ -383,9 +381,7 @@ def learn_from_board(ctx: Context, state: WorldState, sink: EventSink) -> None:
     villager."""
     if not (state.laws or state.law_repealed) or not board.square_tiles(ctx, state):
         return
-    latest = max(
-        [law.enacted_tick for law in state.laws.values()], default=-1
-    )
+    latest = max([law.enacted_tick for law in state.laws.values()], default=-1)
     latest = max(latest, *state.law_repealed.values(), -1)
     for villager_id in sorted(state.villagers):
         villager = state.villagers[villager_id]

@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from pericles.core import inspection
 from pericles.core.buildings import COMMUNAL, Building, may_use, storage_capacity
 from pericles.core.context import Context
 from pericles.core.events import Event, EventSink
@@ -212,7 +213,10 @@ def settle(ctx: Context, state: WorldState, sink: EventSink) -> None:
             )
 
 
-def _sources(state: WorldState, target: Villager) -> list[Inventory]:
+Source = tuple[Inventory, Building | None]  # what is drawn from, and the store it belongs to
+
+
+def _sources(state: WorldState, target: Villager) -> list[Source]:
     """Where a penalty is drawn from: what the target carries, the stores they own, then the
     other stores they may use through their partner (communal stores are no one's to fine),
     each by id."""
@@ -223,17 +227,20 @@ def _sources(state: WorldState, target: Villager) -> list[Inventory]:
     ]
     own = [b for b in stores if target.id in b.ownership.owners]
     household = [b for b in stores if target.id not in b.ownership.owners]
-    return [target.inventory, *(b.storage for b in own), *(b.storage for b in household)]
+    return [(target.inventory, None), *((b.storage, b) for b in [*own, *household])]
 
 
-def _draw(sources: list[Inventory], item: str, qty: int) -> tuple[int, list[Tool]]:
-    """Remove up to `qty` of `item` from `sources` in order; return how many and any tools."""
+def _draw(state: WorldState, sources: list[Source], item: str, qty: int) -> tuple[int, list[Tool]]:
+    """Remove up to `qty` of `item` from `sources` in order; return how many and any tools.
+    A store's owners are told the loss is explained (REQ-SOC-023)."""
     taken, tools = 0, []
-    for source in sources:
+    for source, store in sources:
         count = min(qty - taken, source.count(item))
         if count:
             tools += source.remove(item, count)
             taken += count
+            if store is not None:
+                inspection.shifted(state, store, item, -count)
     return taken, tools
 
 
@@ -270,7 +277,7 @@ def _deliver(
         _put(ctx, person.inventory, item, fit, tools)
         qty -= fit
         if person.home is not None and person.home in state.buildings:
-            homes = [state.buildings[person.home]]
+            homes = [b for b in [state.buildings[person.home]] if b.complete]
     elif beneficiary == "village":
         homes = [
             b
@@ -280,6 +287,7 @@ def _deliver(
     for store in homes:
         fit = min(qty, _room(ctx, store))
         _put(ctx, store.storage, item, fit, tools)
+        inspection.shifted(state, store, item, fit)
         qty -= fit
     return qty
 
@@ -326,7 +334,7 @@ def apply_penalty(
     applied: dict[str, int] = {}
     destroyed: dict[str, int] = {}
     for item, qty in wanted.items():
-        taken, tools = _draw(sources, item, qty)
+        taken, tools = _draw(state, sources, item, qty)
         if not taken:
             continue
         applied[item] = taken
