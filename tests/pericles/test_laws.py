@@ -233,9 +233,7 @@ def test_universal_awareness_covers_repeals(registry: Registry, make_world: Make
     sink = EventSink(3)
     assert repeal(ctx, state, "law-1", "villagers", None, sink) is None
     forgotten = [e.data for e in sink.events if e.kind == "law_forgotten"]
-    assert forgotten == [
-        {"villager": v, "law_id": "law-1", "how": "universal"} for v in ("a", "b")
-    ]
+    assert forgotten == [{"villager": v, "law_id": "law-1", "how": "universal"} for v in ("a", "b")]
     assert state.law_knowledge == {"a": {}, "b": {}}
     quiet, plain = world(make_world), ctx_for(registry)
     assert enact(plain, quiet, draft(), "villagers", None, EventSink(0)) is None
