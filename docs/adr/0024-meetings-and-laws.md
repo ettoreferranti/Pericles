@@ -19,13 +19,26 @@ M3b let villagers see, tell, suspect and guard. M3c lets the village take a coll
 6. **Agents and prompts.** New plan and dialogue template versions; plan.v4 and plan.v5 stay pinned. The prompt lists the laws the villager knows (text, author, mode, declared penalty) and the meetings they are invited to. New plan actions are `call_meeting` and `attend`; speeches and votes are LLM calls the engine asks for, counted in the budget of 30 calls per adult per day. No prompt text nudges villagers to call meetings, propose laws, vote a certain way, obey, break or report laws. Accusations gain the act kind `broke_law` with a law id, judged against `law_violation` ground truth (true, false or unverifiable), which never reaches a villager.
 7. **M3b follow-ups.** A claim (about, act, victim, law id) moves a holder's trust once, however many memories carry it: `Social` keeps a serialised set of (holder, claim key) pairs, and old snapshots without it load. From `plan.v6` the board shows an accusation post as "Elin accuses Dov of taking from Ada's house: text"; the line lives in the prompt code and is gated on the template version, so `plan.v5` prompts are unchanged. The chronicle tells a villager guarding a house they own as "their house".
 8. **Analysis and chronicle.** Metrics per model group cover meetings (called, held, failed for want of quorum), attendance, laws by author and change, violations by law, mode and tag, detected and undetected, trials and outcomes, fines and confiscations with shortfalls, refusals, and compliance (violations per law-day) by author. The chronicle gains the kinds `meeting` and `law`, with speeches folded under their meeting and ground truth only in analyst details.
-9. **Live check.** `lean-village-law` (the lean village with a town hall pre-built) and `lean-village-imposed` (the same plus an authority law "no taking from a store you may not use", an `on_detection` fine paid to the authority, from day 2), each for llama3.1:8b and mistral-small3.2:24b, reporting the metrics above and calls per adult per day (per day, at most 30).
+9. **Live check.** `lean-village-law` (the lean village with a town hall pre-built) and `lean-village-imposed` (the same plus an authority law "no taking from a store you may not use", an `on_detection` fine paid to the authority, from day 2), each for llama3.1:8b and mistral-small3.2:24b, reporting the metrics above and calls per adult per day (per day, at most 40; see Consequences).
 
 Core stays deterministic and imports nothing from agents, llm, experiment, server or analysis. Defaults leave laws empty and meetings unused, so the golden replay keeps its meaning.
 
 ## Consequences
 
-To be filled in by Task 11.
+Live check (Task 11, 2026-12-08), three days on each model, 8 villagers (6 with a model):
+
+| Run | Calls per adult per day (days 1, 2, 3) | Mean | Meetings called / held / failed | Laws by villagers | Violations |
+|-----|------|------|------|------|------|
+| law-llama | 28.0, 26.1, 43.0 | 32.4 | 2 / 0 / 2 (no quorum) | 0 | 0 |
+| law-mistral | 32.9, 39.0, 38.4 | 36.8 | 4 / 4 / 0 | 0 | 0 |
+| imposed-llama | 28.0, 28.4, 36.1 | 30.8 | 1 / 0 / 1 (no quorum) | 0 | 4 (all detected, fined) |
+| imposed-mistral | 32.9, 37.8, 35.6 | 35.4 | 4 / 3 / 1 | 0 | 0 recorded (2 trials guilty, on claims) |
+
+Nobody died. All meetings were called by LLM villagers from their own plans. No law was enacted by villagers: the llama law meetings failed for want of quorum, and the mistral meetings were trials that mostly acquitted.
+
+**Budget decision.** The M3c lean configs set `llm.budget_per_adult_day: 40` (REQ-EXP-011 AC4, was 30); the global default stays 30 and the M3b lean configs keep it. The measured means were law-llama 32.4, law-mistral 36.8, imposed-llama 30.8 and imposed-mistral 35.4 calls per adult per day. The overage comes from plan calls, not from meetings: by call kind in `llm_calls.sqlite`, plan calls were 20.5 to 34 per adult per day, while meeting speeches and votes added at most about 2 per adult per day (1.0 speeches plus 1.0 votes on a mistral day with a held meeting; none in the llama runs, where no meeting reached quorum). M3b's mistral run was already at 33.5 on its first day, over the old 30. Decided by the user on 2026-12-08; the runs were accepted as they are and not repeated with fewer speeches or meetings.
+
+Known gap, deferred to the final M3 review: law violations without a crime line, and `attempted_violation` events, are not narrated in the chronicle.
 
 Golden replay re-pinned in Task 1 (2026-12-06): the default plan template changed from plan.v5 to plan.v6, which `plan_made` events record; with the default set back to plan.v5 the previous digest still matches.
 

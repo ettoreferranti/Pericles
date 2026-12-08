@@ -21,6 +21,7 @@ LEAN = (EXPERIMENTS / "lean-village.yaml", EXPERIMENTS / "lean-village-mistral.y
 DAYS = 3
 SEEDS = (1, 2, 3)
 ENACT_DAY, ENACT_HOUR = 2, 6  # the schedule is 1-based, as the chronicle's "Day 2"
+LAW_BUDGET = 40.0  # calls per adult per day; the M3b lean village keeps the default 30 (ADR-0024)
 
 
 def without_model(experiment: Experiment) -> Experiment:
@@ -55,8 +56,23 @@ def test_the_law_files_add_only_the_town_hall_to_the_lean_village() -> None:
         assert law.map == lean.map
         assert law.agents == lean.agents
         assert law.population == lean.population
-        assert law.llm == lean.llm
+        assert (
+            dataclasses.replace(law.llm, budget_per_adult_day=lean.llm.budget_per_adult_day)
+            == lean.llm
+        )
         assert law.laws == lean.laws
+
+
+@pytest.mark.req("REQ-EXP-011")
+@pytest.mark.parametrize("path", (*LAW, *IMPOSED), ids=lambda p: p.stem)
+def test_law_experiments_budget_forty_calls_per_adult_day(path: Path) -> None:
+    """AC4: the live check is held to at most 40 calls per adult per day; the M3b lean
+    village keeps the default."""
+    assert load_experiment(path).llm.budget_per_adult_day == LAW_BUDGET
+    for lean_path in LEAN:
+        assert (
+            load_experiment(lean_path).llm.budget_per_adult_day == LLMConfig().budget_per_adult_day
+        )
 
 
 @pytest.mark.req("REQ-EXP-011")

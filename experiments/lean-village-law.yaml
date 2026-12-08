@@ -53,6 +53,7 @@ llm:
   models:
     llama: {backend: local, name: "llama3.1:8b"}
   embedder: {backend: local, name: nomic-embed-text}
+  budget_per_adult_day: 40  # meetings add calls; raised from the default 30 (ADR-0024)
 run:
   days: 3
   snapshot_every_days: 1
