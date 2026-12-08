@@ -201,6 +201,31 @@ def test_board_teaches_law(registry: Registry, make_world: MakeWorld) -> None:
     assert sorted(learned(events)) == [("b", first, 2, "board"), ("b", second, 1, "board")]
 
 
+@pytest.mark.req("REQ-SOC-007")
+@pytest.mark.req("REQ-SOC-017")
+def test_repealed_law_is_forgotten_on_the_board(registry: Registry, make_world: MakeWorld) -> None:
+    """REQ-SOC-007 AC2 / REQ-SOC-017 AC1: a villager who reads the board after a repeal stops
+    knowing the law, so it leaves their prompt and the law ids the plan may name; one who has
+    not been to the board still knows it."""
+    state = world(make_world)
+    engine = Engine(registry, EngineConfig(**CFG))
+    law_id = make_law(registry, state)
+    engine.step(state, [])
+    assert state.law_knowledge["a"] == {law_id: 1}
+    learn(state, "b", law_id, 1, "told", EventSink(0))  # Bo is off the square
+    state.tick = 3
+    assert repeal(ctx_of(registry), state, law_id, "villagers", None, EventSink(3)) is None
+    events = engine.step(state, [])[1]
+    forgotten = [e.data for e in events if e.kind == "law_forgotten"]
+    assert {(d["villager"], d["how"]) for d in forgotten} == {("a", "board"), ("s", "board")}
+    view = view_of(registry, state)
+    assert view.known_laws(state.villagers["a"]) == []
+    assert catalog_for(view, state.villagers["a"]).laws == ()
+    assert "Laws you know" not in prompt(registry, state, "a")
+    assert [law.id for law in view.known_laws(state.villagers["b"])] == [law_id]
+    assert catalog_for(view, state.villagers["b"]).laws == (law_id,)
+
+
 @pytest.mark.req("REQ-SOC-017")
 def test_board_learning_is_cheap_and_saved(registry: Registry, make_world: MakeWorld) -> None:
     """REQ-SOC-017 AC1: the check is skipped for a villager who looked since the last change

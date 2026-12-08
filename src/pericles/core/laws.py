@@ -317,6 +317,10 @@ def repeal(
     state.law_history.append(current)
     state.law_repealed[law_id] = state.tick
     _publish(sink, current, "law_repealed", "repealed", by, meeting)
+    if ctx.config.law_awareness == "universal":
+        for villager_id in sorted(state.villagers):
+            if state.villagers[villager_id].adult:
+                forget(state, villager_id, law_id, "universal", sink)
     return None
 
 
@@ -335,6 +339,18 @@ def learn(
         return
     known[law_id] = version
     sink.emit("law_learned", villager=villager_id, law_id=law_id, version=version, how=how)
+
+
+def forget(
+    state: WorldState, villager_id: str, law_id: str, how: str, sink: EventSink
+) -> None:
+    """Record that `villager_id` has heard `law_id` was repealed: they no longer know it. A
+    villager who has not heard keeps knowing the law as they last learned it."""
+    known = state.law_knowledge.get(villager_id)
+    if known is None or law_id not in known:
+        return
+    del known[law_id]
+    sink.emit("law_forgotten", villager=villager_id, law_id=law_id, how=how)
 
 
 def law_at(state: WorldState, law_id: str, tick: int) -> Law | None:
@@ -358,15 +374,19 @@ def law_at(state: WorldState, law_id: str, tick: int) -> Law | None:
 
 
 def learn_from_board(ctx: Context, state: WorldState, sink: EventSink) -> None:
-    """Each awake adult on the town square learns every law in force (`how` is `board`).
+    """Each awake adult on the town square learns every law in force (`how` is `board`) and
+    forgets the ones they knew that were repealed.
 
     `state.board_laws_since` holds the tick at which each villager last looked; a villager who
-    looked since the latest change (a law enacted or amended, always before the tick's step
-    ends) has nothing new to learn and is skipped, so a quiet board costs one comparison per
+    looked since the latest change (a law enacted, amended or repealed, always before the tick's
+    step ends) has nothing new to learn and is skipped, so a quiet board costs one comparison per
     villager."""
-    if not state.laws or not board.square_tiles(ctx, state):
+    if not (state.laws or state.law_repealed) or not board.square_tiles(ctx, state):
         return
-    latest = max(law.enacted_tick for law in state.laws.values())
+    latest = max(
+        [law.enacted_tick for law in state.laws.values()], default=-1
+    )
+    latest = max(latest, *state.law_repealed.values(), -1)
     for villager_id in sorted(state.villagers):
         villager = state.villagers[villager_id]
         if not villager.adult or life.sleeping(villager):
@@ -378,4 +398,6 @@ def learn_from_board(ctx: Context, state: WorldState, sink: EventSink) -> None:
         for law_id in sorted(state.laws, key=lambda i: (len(i), i)):
             law = state.laws[law_id]
             learn(state, villager_id, law.id, law.version, HOW_BOARD, sink)
+        for law_id in sorted(state.law_repealed, key=lambda i: (len(i), i)):
+            forget(state, villager_id, law_id, HOW_BOARD, sink)
         state.board_laws_since[villager_id] = state.tick

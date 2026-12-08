@@ -24,7 +24,17 @@ from pericles.core.context import Context, reject
 from pericles.core.events import EventSink
 from pericles.core.geometry import Coord
 from pericles.core.intents import CLAIM_ACTS, CallMeeting, HoldMeeting, Intent
-from pericles.core.laws import CHANGE_KEYS, Law, Penalty, amend, enact, law_problem, learn, repeal
+from pericles.core.laws import (
+    CHANGE_KEYS,
+    Law,
+    Penalty,
+    amend,
+    enact,
+    forget,
+    law_problem,
+    learn,
+    repeal,
+)
 from pericles.core.penalties import BROKE_LAW, MINUTES_PER_HOUR, apply_penalty
 from pericles.core.state import Villager, WorldState
 
@@ -497,7 +507,9 @@ def _carry_out(
         return
     op = payload["op"]
     if op == "repeal":
-        repeal(ctx, state, payload["law_id"], "villagers", meeting.id, sink)
+        if repeal(ctx, state, payload["law_id"], "villagers", meeting.id, sink) is None:
+            for vid in attendees:
+                forget(state, vid, payload["law_id"], MEETING, sink)
         return
     if op == "enact":
         law = _draft(payload["law"])

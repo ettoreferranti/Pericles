@@ -224,6 +224,26 @@ def test_universal_awareness(registry: Registry, make_world: MakeWorld) -> None:
     assert quiet.law_knowledge == {}
 
 
+@pytest.mark.req("REQ-SOC-017")
+def test_universal_awareness_covers_repeals(registry: Registry, make_world: MakeWorld) -> None:
+    """AC2: with universal awareness every adult hears of a repeal at once and stops knowing the
+    law; with known awareness a repeal teaches nobody."""
+    state, ctx = world(make_world), ctx_for(registry, law_awareness="universal")
+    assert enact(ctx, state, draft(), "villagers", None, EventSink(0)) is None
+    sink = EventSink(3)
+    assert repeal(ctx, state, "law-1", "villagers", None, sink) is None
+    forgotten = [e.data for e in sink.events if e.kind == "law_forgotten"]
+    assert forgotten == [
+        {"villager": v, "law_id": "law-1", "how": "universal"} for v in ("a", "b")
+    ]
+    assert state.law_knowledge == {"a": {}, "b": {}}
+    quiet, plain = world(make_world), ctx_for(registry)
+    assert enact(plain, quiet, draft(), "villagers", None, EventSink(0)) is None
+    learn(quiet, "a", "law-1", 1, "told", EventSink(0))
+    assert repeal(plain, quiet, "law-1", "villagers", None, EventSink(3)) is None
+    assert quiet.law_knowledge == {"a": {"law-1": 1}}
+
+
 @pytest.mark.req("REQ-SOC-007")
 def test_learn_keeps_highest_version(make_world: MakeWorld) -> None:
     """AC2: knowledge is the highest version seen; learning it again is a no-op."""

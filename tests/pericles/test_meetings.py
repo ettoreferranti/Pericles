@@ -15,7 +15,7 @@ from pericles.core.events import Event, EventSink
 from pericles.core.geometry import Coord
 from pericles.core.intents import CallMeeting, HoldMeeting, Wait
 from pericles.core.inventory import Inventory
-from pericles.core.laws import Law, enact
+from pericles.core.laws import Law, enact, learn
 from pericles.core.life import SLEEP
 from pericles.core.meetings import present_at
 from pericles.core.state import Activity, Villager, WorldState
@@ -240,6 +240,27 @@ def test_meeting_amends_and_repeals(registry: Registry, make_world: MakeWorld) -
     call(engine, state, payload={"op": "repeal", "law_id": "law-1"}, actor="b")
     events = hold(engine, state, "meeting-2", votes=everyone(YES))
     assert of(events, "law_repealed")[0]["by"] == "villagers" and not state.laws
+
+
+@pytest.mark.req("REQ-SOC-006")
+@pytest.mark.req("REQ-SOC-007")
+def test_meeting_repeal_is_heard_by_attendees_only(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """REQ-SOC-006 AC1 / REQ-SOC-007 AC2: the attendees of a passed repeal stop knowing the law
+    (law_forgotten, how meeting); a villager who was not there still knows it."""
+    state, engine = world(make_world), engine_for(registry)
+    law = Law.from_dict({**LAW_DRAFT, "author": "villagers"})
+    assert enact(engine.context, state, law, "villagers", None, EventSink(0)) is None
+    for vid in "abcdf":
+        learn(state, vid, "law-1", 1, "board", EventSink(0))
+    call(engine, state, payload={"op": "repeal", "law_id": "law-1"})
+    events = hold(engine, state, votes=everyone(YES))
+    assert [(d["villager"], d["how"]) for d in of(events, "law_forgotten")] == [
+        (v, "meeting") for v in "abcd"
+    ]
+    assert all("law-1" not in state.law_knowledge[v] for v in "abcd")
+    assert state.law_knowledge["f"] == {"law-1": 1}
 
 
 @pytest.mark.req("REQ-SOC-005")
