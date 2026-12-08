@@ -1816,6 +1816,35 @@ def test_automatic_penalty_lines_name_their_cause() -> None:
     assert not log.days()[0].routine
 
 
+@pytest.mark.req("REQ-SOC-015")
+def test_penalty_on_a_dead_target_is_not_told_as_a_fine() -> None:
+    """AC1: a penalty that found its target dead (`reason: dead`) reads 'Dov had died; nothing
+    was taken under law-2 (seen).', not 'was fined', whatever the kind."""
+    log = Log()
+    log.add(5, "law_violation", actor="dov", law_id="law-2", version=1, act="take", store="b1")
+    log.add(
+        6, "penalty_applied", target="dov", law_id="law-2", kind="fine", items={"berries": 3},
+        applied={}, shortfall={"berries": 3}, beneficiary="victim", cause="seen", reason="dead",
+    )  # fmt: skip
+    log.add(
+        7, "penalty_applied", target="dov", law_id="law-2", kind="confiscate", items={"wood": 2},
+        applied={}, shortfall={"wood": 2}, beneficiary="village", cause="reported", reason="dead",
+    )  # fmt: skip
+    lines = of_kind(log.days(), "law")
+    assert [line.text for line in lines] == [
+        "Dov had died; nothing was taken under law-2 (seen).",
+        "Dov had died; nothing was taken under law-2 (reported).",
+    ]
+    call_meeting(log, 20, "meeting-1", "elin", "sanction", SANCTION)
+    hold_meeting(log, 32, "meeting-1", {"elin": "yes", "ada": "yes", "bram": "no"})
+    log.add(
+        32, "penalty_applied", target="dov", law_id=None, kind="fine", items={"berries": 3},
+        applied={}, shortfall={"berries": 3}, beneficiary="victim", cause="trial", reason="dead",
+    )  # fmt: skip
+    (trial,) = [m for m in of_kind(log.days(), "meeting") if "Trial" in m.text]
+    assert trial.text.endswith("guilty 2\u20131; the accused had died, nothing taken.")
+
+
 @pytest.mark.req("REQ-SOC-012")
 def test_violations_appear_only_as_analyst_details_of_the_crime_line() -> None:
     """Ground truth stays out of the story: a law violation is an 'analyst:' detail on the

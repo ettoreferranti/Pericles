@@ -1493,8 +1493,11 @@ def _penalty_line(ctx: _Ctx, event: Event, cause: str) -> tuple[tuple[str, ...],
     target, law = _text(d, "target"), _text(d, "law_id")
     items = _items(d.get("items"))
     what = f"had {items} confiscated" if _text(d, "kind") == "confiscate" else f"was fined {items}"
+    dead = _text(d, "reason") == "dead"
+    if dead:
+        what = "had died; nothing was taken"
     under = f" under {law}" if law else ""
-    inside = ", ".join(part for part in (cause, _shortfall(d)) if part)
+    inside = ", ".join(part for part in (cause, "" if dead else _shortfall(d)) if part)
     tail = f" ({inside})" if inside else ""
     return _who(target), f"{ctx.name(target)} {what}{under}{tail}."
 
@@ -1594,10 +1597,11 @@ def _institution_lines(ctx: _Ctx, ordered: Sequence[Event]) -> list[tuple[int, S
                 end = ""
                 if d.get("passed") is True and found is not None:
                     taken.add(found)
-                    short = _shortfall(ordered[found].data)
-                    end = f"; {_penalty_clause(ordered[found].data)}" + (
-                        f" ({short})" if short else ""
-                    )
+                    sentence = ordered[found].data
+                    short = _shortfall(sentence)
+                    end = f"; {_penalty_clause(sentence)}" + (f" ({short})" if short else "")
+                    if _text(sentence, "reason") == "dead":
+                        end = "; the accused had died, nothing taken"
                 text = f"Trial of {n(accused)} for {_charge(ctx, payload)}: {verdict_}{end}."
                 add(pos, event, _who(accused, *voters), "meeting", text, *details, tags=("law",))
                 continue
