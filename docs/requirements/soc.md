@@ -25,7 +25,7 @@ Must · M3 · Implemented
 - AC2: The latest `board_visible_posts` posts are part of the perception of every adult who visited the town square within `board_recall_days`.
 
 ### REQ-SOC-005: Meetings
-Must · M3 · Implemented
+Must · M3 · Accepted
 - AC1: Any adult may call a meeting at an existing town hall, with a topic type `{proposal, law, office, election, project, sanction, contract}` and a text.
 - AC2: Invited adults decide whether to attend. Attendees give at most `max_meeting_speeches` speeches in a seeded order.
 - AC3: The meeting ends with a vote by attendees. The engine resolves it by the configured voting rule (default: simple majority of attendees, ties fail).
@@ -111,7 +111,7 @@ Must · M3 · Implemented
 - AC4: Prompts neither encourage nor forbid breaking laws (see REQ-AGT-010).
 
 ### REQ-SOC-017: Law awareness
-Must · M3 · Implemented
+Must · M3 · Accepted
 - AC1: By default, a villager knows a law if they were present when it was enacted (meeting attendee), read it on the board, or were told about it in dialogue. A law enacted by the experimenter is announced on the board.
 - AC2: The config option `law_awareness: universal` makes every active law known to all adults, which was the original behaviour.
 - AC3: Violations by villagers who did not know the law are tagged `unaware` in ground truth.
