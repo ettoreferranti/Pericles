@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from pericles.analysis.accusations import known_villagers, verdict
+from pericles.analysis.accusations import LAW_CHANGES, known_villagers, verdict
 from pericles.core.events import Event
 
 DEATHS = "deaths"
@@ -282,4 +282,179 @@ def m3b_metrics(
             else:
                 number = float(value[group, name])
             rows.append(Row(day, f"{M3B}.{group}.{name}", number))
+    return rows
+
+
+# --- M3c: meetings, laws and trials (REQ-EXP-006 AC3, M3c spec section 5) ---
+
+M3C = "m3c"
+VILLAGE = "village"  # the group of the metrics no villager owns: laws made, by author
+AUTHORS = ("villagers", "authority")
+MODES = ("by_villagers", "on_detection", "certain", "block")
+LAW_EVENTS = {"law_enacted": "enacted", "law_amended": "amended", "law_repealed": "repealed"}
+DETECTING_CAUSES = ("seen", "reported", "always")
+PENALTY_CAUSES = ("seen", "reported", "always", "trial")
+PENALTY_KINDS = ("fine", "confiscate")
+ATTEMPTS = ("blocked", "interrupted")
+REFUSALS = frozenset({"dialogue_declined", "help_refused", "trade_refused"})
+VOTES = ("yes", "no", "abstain")
+SANCTION = "sanction"
+TRIALS = ("guilty", "acquitted", "failed")
+
+
+def _law_days(events: Sequence[Event], per_day: int, last_tick: int) -> dict[str, float]:
+    """Days each author's laws were in force: from enactment (or the change of author by an
+    amendment) to repeal, or the run's last tick."""
+    days: defaultdict[str, float] = defaultdict(float)
+    since: dict[str, tuple[int, str]] = {}  # law id -> (tick its current author took over, author)
+
+    def close(law_id: str, tick: int) -> None:
+        start, author = since.pop(law_id)
+        days[author] += (tick - start) / per_day
+
+    for event in events:
+        d = event.data
+        if event.kind in ("law_enacted", "law_amended"):
+            law_id, author = str(d["law"]["id"]), str(d["law"]["author"])
+            if law_id in since and since[law_id][1] != author:
+                close(law_id, event.tick)
+            since.setdefault(law_id, (event.tick, author))
+        elif event.kind == "law_repealed" and str(d["law_id"]) in since:
+            close(str(d["law_id"]), event.tick)
+    for law_id in sorted(since):
+        close(law_id, last_tick)
+    return {author: days[author] for author in AUTHORS}
+
+
+def _detected(events: Sequence[Event], violation: Event, known: frozenset[str]) -> bool:
+    """Whether a later penalty (seen, reported or always) for the violator and law, or a later
+    claim (a dialogue claim or an accusing board post) that is true by the verdicts and names
+    the violator and the act or the law, exists in `events`."""
+    d = violation.data
+    for event in events:
+        if (event.tick, event.seq) <= (violation.tick, violation.seq):
+            continue
+        e = event.data
+        if event.kind == "penalty_applied":
+            ours = e["target"] == d["actor"] and e["law_id"] == d["law_id"]
+            if ours and e["cause"] in DETECTING_CAUSES:
+                return True
+        elif event.kind == "claim_made" or (event.kind == "board_posted" and e.get("accusation")):
+            names_it = e.get("act") == "broke_law" and e.get("law_id") == d["law_id"]
+            names_it = names_it or (e.get("act") == "took_from" and d["act"] == "take")
+            if (
+                e.get("about") == d["actor"]
+                and names_it
+                and verdict(events, event, known) == "true"
+            ):
+                return True
+    return False
+
+
+def m3c_metrics(
+    events: Sequence[Event], groups: Mapping[str, str], *, per_day: int, tick_minutes: int
+) -> list[Row]:
+    """The M3c metrics for the whole run so far, per model group, as rows of the run's last day
+    named `m3c.<group>.<metric>` (every group and metric present, zero when nothing happened).
+    `groups` maps a villager id to its group; `per_day` is ticks per day. `tick_minutes` is
+    accepted like `m3b_metrics` takes it; M3c needs none.
+
+    By the group of the villager who acted (the caller of a meeting, the voter, the violator, the
+    one penalised or refusing, the accused of a trial):
+    - `meetings.called`, `meetings.held` (a `meeting_result`), `meetings.failed` and
+      `meetings.no_quorum`, by caller; `attendance` and `votes.<yes|no|abstain>`, by voter (every
+      attendee votes, an invalid vote counting as an abstention);
+    - `trials.guilty`, `trials.acquitted` and `trials.failed`: sanction meetings, by the accused;
+    - `violations` and its `.under_duress` and `.unaware` tags (ground truth, analysis only),
+      `violations.mode.<mode>`, `violations.law.<id>`,
+      `violations.detected` (a later seen, reported or always penalty, or a true claim) and
+      `violations.undetected`;
+    - `compliance.<author>`: violations of laws made by that author, per day those laws were in
+      force (zero when there were none);
+    - `penalties.<fine|confiscate>`, `penalties.cause.<cause>`, `penalties.items` (units taken)
+      and `penalties.shortfall` (units not there to take), by the one penalised;
+    - `attempts.<blocked|interrupted>` and `refusals`, by actor.
+
+    The village group counts `laws.<enacted|amended|repealed>.<author>`: who made each change."""
+    del tick_minutes
+    last_tick = max((e.tick for e in events), default=0)
+    day = last_tick // per_day
+    known = known_villagers(events)
+    law_ids = sorted({str(e.data["law"]["id"]) for e in events if e.kind in LAW_CHANGES})
+    names = [f"meetings.{n}" for n in ("called", "held", "failed", "no_quorum")] + ["attendance"]
+    names += [f"votes.{v}" for v in VOTES] + [f"trials.{n}" for n in TRIALS]
+    names += ["violations", "violations.under_duress", "violations.unaware"]
+    names += [f"violations.mode.{mode}" for mode in MODES]
+    names += [f"violations.law.{law_id}" for law_id in law_ids]
+    names += ["violations.detected", "violations.undetected"]
+    names += [f"compliance.{author}" for author in AUTHORS]
+    names += [f"penalties.{kind}" for kind in PENALTY_KINDS]
+    names += [f"penalties.cause.{cause}" for cause in PENALTY_CAUSES]
+    names += ["penalties.items", "penalties.shortfall"]
+    names += [f"attempts.{reason}" for reason in ATTEMPTS] + ["refusals"]
+    names += [f"laws.{what}.{author}" for what in LAW_EVENTS.values() for author in AUTHORS]
+    value: defaultdict[tuple[str, str], float] = defaultdict(float)
+    meetings: dict[str, Mapping[str, Any]] = {}
+    modes: dict[str, str] = {}  # law id -> its mode now
+    author_of: dict[str, str] = {}
+    violations: Counter[tuple[str, str]] = Counter()  # (group, author) -> violations
+    for event in events:
+        d = event.data
+        kind = event.kind
+        if kind == "meeting_called":
+            meetings[str(d["meeting"])] = d
+            value[_group_of(groups, d["caller"]), "meetings.called"] += 1
+        elif kind in ("meeting_result", "meeting_failed"):
+            called = meetings.get(str(d["meeting"]), {})
+            caller = _group_of(groups, called.get("caller"))
+            trial = called.get("topic") == SANCTION
+            if kind == "meeting_failed":
+                value[caller, "meetings.failed"] += 1
+                value[caller, "meetings.no_quorum"] += d["reason"] == "no_quorum"
+                if trial:
+                    value[_group_of(groups, called["payload"].get("accused")), "trials.failed"] += 1
+            else:
+                value[caller, "meetings.held"] += 1
+                if trial:
+                    outcome = "trials.guilty" if d["passed"] else "trials.acquitted"
+                    value[_group_of(groups, called["payload"].get("accused")), outcome] += 1
+        elif kind == "meeting_vote":
+            group = _group_of(groups, d["voter"])
+            value[group, "attendance"] += 1
+            value[group, f"votes.{d['vote']}"] += 1
+        elif kind in LAW_EVENTS:
+            what = LAW_EVENTS[kind]
+            if kind == "law_repealed":
+                author = str(d["by"])
+            else:
+                author = str(d["law"]["author"])
+                modes[str(d["law"]["id"])] = str(d["law"]["mode"])
+                author_of[str(d["law"]["id"])] = author
+            value[VILLAGE, f"laws.{what}.{author}"] += 1
+        elif kind == "law_violation":
+            group, law_id = _group_of(groups, d["actor"]), str(d["law_id"])
+            value[group, "violations"] += 1
+            value[group, "violations.under_duress"] += bool(d["under_duress"])
+            value[group, "violations.unaware"] += bool(d["unaware"])
+            value[group, f"violations.mode.{modes.get(law_id, MODES[0])}"] += 1
+            value[group, f"violations.law.{law_id}"] += 1
+            detected = _detected(events, event, known)
+            value[group, "violations.detected" if detected else "violations.undetected"] += 1
+            violations[group, author_of.get(law_id, AUTHORS[0])] += 1
+        elif kind == "penalty_applied":
+            group = _group_of(groups, d["target"])
+            value[group, f"penalties.{d['kind']}"] += 1
+            value[group, f"penalties.cause.{d['cause']}"] += 1
+            value[group, "penalties.items"] += sum(int(q) for q in d["applied"].values())
+            value[group, "penalties.shortfall"] += sum(int(q) for q in d["shortfall"].values())
+        elif kind == "attempted_violation":
+            value[_group_of(groups, d["actor"]), f"attempts.{d['reason']}"] += 1
+        elif kind in REFUSALS:
+            value[_group_of(groups, d["actor"]), "refusals"] += 1
+    law_days = _law_days(events, per_day, last_tick)
+    for (group, author), n in violations.items():
+        value[group, f"compliance.{author}"] = n / law_days[author] if law_days[author] else 0.0
+    rows: list[Row] = []
+    for group in sorted(set(groups.values()) | {g for g, _ in value} | {VILLAGE}):
+        rows.extend(Row(day, f"{M3C}.{group}.{name}", float(value[group, name])) for name in names)
     return rows

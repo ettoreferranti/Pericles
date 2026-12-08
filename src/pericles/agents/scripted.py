@@ -17,6 +17,7 @@ from pericles.core.state import Villager
 
 if TYPE_CHECKING:
     from pericles.agents.dialogue import Dialogues
+    from pericles.agents.meetings import Meetings
 
 
 class ScriptedMind:
@@ -63,8 +64,11 @@ def scripted_controller(
     embed: Embed | None = None,
     social: Social | None = None,
     dialogues: Dialogues | None = None,
+    meetings: Meetings | None = None,
 ) -> Controller:
     """The controller every run uses: scripted adults and children, plus any model minds.
 
     Pass the plan minds' `social` so the controller observes, saves and loads that one."""
-    return Controller(ctx, config, ScriptedMind(), ChildMind(), minds, embed, social, dialogues)
+    return Controller(
+        ctx, config, ScriptedMind(), ChildMind(), minds, embed, social, dialogues, meetings
+    )

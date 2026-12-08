@@ -37,6 +37,7 @@ class MemoryItem:
     source: str
     chain: tuple[str, ...] = ()  # hearsay: who told whom, the teller first (REQ-SOC-012)
     claim: tuple[str, str | None] | None = None  # hearsay: (act, victim)
+    law_id: str | None = None  # hearsay: the law a `broke_law` claim names
 
     def sort_key(self) -> tuple[int, str, str, int, tuple[str, ...]]:
         """Chronological, ties by text, then the rest, so a list's order is fully determined."""
@@ -54,6 +55,8 @@ class MemoryItem:
             data["chain"] = list(self.chain)
         if self.claim is not None:
             data["claim"] = list(self.claim)
+        if self.law_id is not None:
+            data["law_id"] = self.law_id
         return data
 
     @classmethod
@@ -66,6 +69,7 @@ class MemoryItem:
             source=str(data["source"]),
             chain=tuple(str(c) for c in data.get("chain", ())),
             claim=_claim(data.get("claim")),
+            law_id=None if data.get("law_id") is None else str(data["law_id"]),
         )
 
 
@@ -75,9 +79,12 @@ def _claim(raw: Sequence[Any] | None) -> tuple[str, str | None] | None:
     return str(raw[0]), None if raw[1] is None else str(raw[1])
 
 
-def claim_text(act: str, victim: str | None) -> str:
+def claim_text(act: str, victim: str | None, law_id: str | None = None) -> str:
     """What the accused is said to have done, for a hearsay memory; `victim` is how the
-    listener would name them."""
+    listener would name them, `law_id` the law a `broke_law` claim names."""
+    if act == "broke_law":
+        broke = f"broke the law {law_id}" if law_id else "broke a law"
+        return f"{broke}, to the harm of {victim}" if victim else broke
     if act == "took_from":
         return f"took something from {victim}" if victim else "took something"
     if act == "broke_promise":

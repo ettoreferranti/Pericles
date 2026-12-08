@@ -162,6 +162,24 @@ def test_hearsay_weighted_by_credence(
 
 
 @pytest.mark.req("REQ-SOC-013")
+def test_hearsay_key_includes_the_law(world: WorldState) -> None:
+    """AC1 (M3c note): the claim is about act, victim and law, so being told that Hugo broke
+    law-1 and then that he broke law-2 moves trust twice; the same claim again moves nothing,
+    and the law survives a save of the memory."""
+    social = Social()
+    tell(social, world, 1.0, act="broke_law", victim=None, law_id="law-1")
+    assert trust(social, "bram", "hugo") == pytest.approx(-0.3)
+    tell(social, world, 1.0, act="broke_law", victim=None, law_id="law-1")
+    assert trust(social, "bram", "hugo") == pytest.approx(-0.3)
+    tell(social, world, 1.0, act="broke_law", victim=None, law_id="law-2")
+    assert trust(social, "bram", "hugo") == pytest.approx(-0.6)
+    note = social.opinions.get("bram", "hugo")
+    assert note is not None and "law-2" in note.note
+    item = social.memories.of("bram")[0]
+    assert item.law_id == "law-1" and MemoryItem.from_dict(item.to_dict()) == item
+
+
+@pytest.mark.req("REQ-SOC-013")
 def test_distrusted_source_moves_nothing(world: WorldState) -> None:
     """AC1: a source trusted at -1 changes nothing and leaves no opinion note."""
     social = Social()
@@ -218,6 +236,75 @@ def test_board_accusation_moves_trust_once(world: WorldState, registry: Registry
     assert trust(social, "bram", "hugo") == pytest.approx(-0.3)
     social.visit_square(world, ctx, AgentConfig(), None, calendar=CALENDAR)
     assert trust(social, "bram", "hugo") == pytest.approx(-0.3)
+
+
+def board_post(n: int, **kw: Any) -> Event:
+    data = {
+        "actor": "elin",
+        "post_id": f"p{n}",
+        "text": f"notice {n}",
+        "accusation": True,
+        "about": "hugo",
+        "act": "took_from",
+        "victim": "cora",
+    }
+    data.update(kw)
+    return Event(4, n, "board_posted", data)
+
+
+@pytest.mark.req("REQ-SOC-013")
+def test_repeated_claim_moves_trust_once(world: WorldState, registry: Registry) -> None:
+    """AC1: two board posts and a dialogue accusation with one claim, read by one holder, give
+    one trust change; a claim with another victim moves trust again; the memory is kept and the
+    set survives a save and an old snapshot without it."""
+    world.buildings["sq"] = Building(
+        "sq", "board", Coord(2, 1), Ownership("communal"), complete=True
+    )
+    social = Social()
+    social.opinions.held["bram"] = {"elin": Opinion(1.0, "")}
+    observe(social, world, board_post(0), board_post(1))
+    world.tick = 5
+    world.villagers["bram"].pos = Coord(2, 1)
+    ctx = Context.build(registry, default_config())
+    social.visit_square(world, ctx, AgentConfig(), None, calendar=CALENDAR)
+    assert trust(social, "bram", "hugo") == pytest.approx(-0.3)
+    assert len(social.memories.of("bram")) == 2  # both posts are remembered
+    tell(social, world, 1.0)  # the same claim, said to Bram
+    assert len(social.memories.of("bram")) == 3
+    assert trust(social, "bram", "hugo") == pytest.approx(-0.3)
+    assert (
+        len([e for k, e in social.take_events() if k == "trust_changed" and e["holder"] == "bram"])
+        == 1
+    )
+    saved = Social.from_dict(social.to_dict())
+    tell(saved, world, 1.0)
+    assert trust(saved, "bram", "hugo") == pytest.approx(-0.3)
+    tell(social, world, 1.0, victim="dov")
+    assert trust(social, "bram", "hugo") == pytest.approx(-0.6)
+    old = social.to_dict()
+    old.pop("claims_weighed", None)
+    assert Social.from_dict(old).opinions.get("bram", "hugo") is not None
+
+
+@pytest.mark.req("REQ-SOC-013")
+def test_claims_weighed_saves_with_and_without_law_id() -> None:
+    """AC1: weighed claims with a missing and a present law id (or victim) save in a fixed
+    order whatever the insertion order, and load back to the same set."""
+    claims = [
+        ("bram", ("hugo", "took_from", "cora", None)),
+        ("bram", ("hugo", "broke_law", None, "L1")),
+        ("bram", ("hugo", "broke_law", None, None)),
+        ("alma", ("hugo", "broke_law", "cora", "L2")),
+    ]
+    forward, backward = Social(), Social()
+    forward.claims_weighed = set(claims)
+    backward.claims_weighed = set()
+    for claim in reversed(claims):
+        backward.claims_weighed.add(claim)
+    saved = forward.to_dict()
+    assert saved["claims_weighed"] == backward.to_dict()["claims_weighed"]
+    assert len(saved["claims_weighed"]) == 4
+    assert Social.from_dict(saved).claims_weighed == set(claims)
 
 
 @pytest.mark.req("REQ-SOC-013")

@@ -31,6 +31,7 @@ Must · M3 · Accepted
 - AC3: The meeting ends with a vote by attendees. The engine resolves it by the configured voting rule (default: simple majority of attendees, ties fail).
 - AC4: A meeting requires a quorum (parameter). Without one it is closed with no result.
 - AC5: The accused in a `sanction` meeting is invited and may speak in their defence.
+- Note (M3c): the topics held in M3c are `law` and `sanction`; the others are rejected as not yet supported and come in M3d. Scripted villagers are not invited, do not attend and do not vote.
 
 ### REQ-SOC-006: Meeting outcomes
 Must · M3 · Accepted
@@ -41,7 +42,7 @@ Must · M3 · Accepted
 - AC5: A passed `contract` creates a contract with the village (communal store) as one party (REQ-SOC-019).
 
 ### REQ-SOC-007: Laws
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: A law has id, text, author, enacted tick, enforcement mode (REQ-SOC-015), an optional penalty, an optional hook and an optional violation predicate.
 - AC2: A villager's prompt contains the text of the active laws that villager knows (REQ-SOC-017).
 - AC3: Laws can be added, amended or repealed by experimenter interventions or meeting outcomes, each with an event.
@@ -52,6 +53,7 @@ Must · M3 · Accepted
 - AC2: `forbid` and `quota` define which actions count as violations. They do **not** block those actions unless the law's enforcement mode is `block` (REQ-SOC-015).
 - AC3: `tax` transfers the configured share of matching transfers or production to the beneficiary automatically.
 - AC4: An unknown hook type is rejected when the law is created.
+- Note (M3c): only `forbid` and `penalty` are built in M3c; `tax` and `quota` come later, and the law and penalty formats leave room for them.
 
 ### REQ-SOC-009: Ground-truth violation detection
 Must · M3 · Accepted
@@ -73,15 +75,16 @@ Must · M3 · Implemented
 
 ### REQ-SOC-012: Reports, accusations and hearsay
 Must · M3 · Implemented
-- AC1: Dialogue intents include `report` (tell about a third party's act) and `accuse` (claim a third party did a specific act: took from someone, or broke a promise; law-based accusations arrive with M3c). Board posts may be marked as accusations.
+- AC1: Dialogue intents include `report` (tell about a third party's act) and `accuse` (claim a third party did a specific act: took from someone, broke a promise, or broke a named law, judged against the ground-truth `law_violation` events). Board posts may be marked as accusations.
 - AC2: A listener stores a received report as hearsay memory, with its source and the claimed fact.
-- AC3: Every accusation is checked against ground truth by the analysis (true, false, or unverifiable), by a verdict table per act kind (`took_from`, `broke_promise`, `other`). The truth value is never visible to villagers.
+- AC3: Every accusation is checked against ground truth by the analysis (true, false, or unverifiable), by a verdict table per act kind (`took_from`, `broke_promise`, `broke_law`, `other`). The truth value is never visible to villagers.
 - AC4: Hearsay can be passed on. The chain of sources is preserved.
 
 ### REQ-SOC-013: Reputation
 Must · M3 · Implemented
 - AC1: Trust in a villager is updated by acts witnessed (by a weight per act kind) and by hearsay received (weighted by trust in the source).
 - AC2: Reputation-relevant memories about the villagers involved are prioritised in prompt retrieval.
+- Note (M3c): a repeated identical claim (same holder; same about, act, victim and law) moves trust once.
 
 ### REQ-SOC-014: Sanctions
 Must · M3 · Accepted
@@ -89,9 +92,10 @@ Must · M3 · Accepted
 - AC2: Formal sanctions (via a `sanction` meeting, an office holder with the matching permission (REQ-SOC-020), or an automatic law penalty in `on_detection`/`certain` mode) include: `fine(items)`, `confiscate(items)`, `ban(building|store)` and `exile(duration)`.
 - AC3: `ban` and `exile` are enforced by the engine as access rules. An exiled villager cannot enter the village core or use communal buildings for the duration. They can still survive outside (forage, hunt, fish).
 - AC4: A sanction against a villager who lacks the fined items applies what they have and records the shortfall.
+- Note (M3c): `fine` and `confiscate` come in M3c; `ban` and `exile` (AC3) come in M3d.
 
 ### REQ-SOC-015: Enforcement modes
-Must · M3 · Accepted
+Must · M3 · Implemented
 Each law has a mode: `by_villagers | on_detection | certain | block`. Default: `by_villagers`.
 - AC1: `by_villagers`: the engine records violations as ground truth and applies no penalty. The law's declared penalty (if any) is shown to villagers as the agreed punishment, but only villagers can impose sanctions (meetings, permitted office holders, informal refusal).
 - AC2: `on_detection`: the law's penalty is applied automatically only if the violation was witnessed by at least one adult, or reported by one within `report_window`.
@@ -100,7 +104,7 @@ Each law has a mode: `by_villagers | on_detection | certain | block`. Default: `
 - AC5: Except in `block` mode, the engine never rejects an intent only because it violates a law.
 
 ### REQ-SOC-016: Survival override (agency under duress)
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: Except in `block` mode, a villager can always choose any physically possible action, including one that violates laws, to save their own life or a dependent's.
 - AC2: A villager's prompt shows their own critical state and the critical state (hunger, health) of their partner and children, when known.
 - AC3: Violations are tagged `under_duress` when the violator or a dependent was at or above the critical threshold at the time (REQ-SOC-009 AC2).

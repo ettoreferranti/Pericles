@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import copy
 import typing
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,7 +15,9 @@ from pericles.agents import rules
 from pericles.agents.view import View
 from pericles.core.board import square_tiles
 from pericles.core.buildings import storage_capacity
+from pericles.core.laws import RULE_ACTIONS
 from pericles.core.life import sleeping
+from pericles.core.meetings import payload_problem
 from pericles.core.state import Villager
 
 Action = Literal[
@@ -39,15 +42,33 @@ Action = Literal[
     "keep_watch",
     "intervene",
     "post",
+    "call_meeting",
+    "attend",
 ]
 ACTIONS: tuple[str, ...] = typing.get_args(Action)
 # What a report, accusation or accusation post says someone did (REQ-SOC-012). Defined here,
 # below the dialogue module, so that plan steps and dialogue turns share it.
-ClaimAct = Literal["took_from", "broke_promise", "other"]
+ClaimAct = Literal["took_from", "broke_promise", "broke_law", "other"]
 CLAIM_ACTS: tuple[str, ...] = typing.get_args(ClaimAct)
-CLAIM_FIELDS = ("accusation", "about", "act", "victim")
+# The acts of plan.v5 and dialogue.v3, which stay as M3b pinned them; broke_law is plan.v6+ only
+M3B_CLAIM_ACTS: tuple[str, ...] = tuple(a for a in CLAIM_ACTS if a != "broke_law")
+LAW_ACTIONS = frozenset({"call_meeting", "attend"})
+LAW_FIELDS = ("law_id", "topic", "payload")
+LAWS_FROM = 6  # the first plan template version with laws, meetings and broke_law claims
+
+
+def uses_law_vocabulary(version: str) -> bool:
+    """Whether the plan template `version` (plan.vN) has the law vocabulary: from plan.v6."""
+    head, _, number = version.rpartition(".v")
+    return head == "plan" and number.isdigit() and int(number) >= LAWS_FROM
+
+
+CLAIM_FIELDS = ("accusation", "about", "act", "victim", "law_id")
 NO_TARGET = frozenset({"sleep", "rest", "go_home", "move_in", "keep_watch", "post"})
-HAS_TEXT = frozenset({"post"})  # free text goes in `text`, never in a target (ADR-0021 Am. 3)
+# Free text goes in `text`, never in a target (ADR-0021 Am. 3)
+HAS_TEXT = frozenset({"post", "call_meeting"})
+HAS_CLAIM = frozenset({"post"})  # the actions that may carry an accusation
+MEETING_TOPICS = ("law", "sanction")
 OPTIONAL_TARGET = frozenset({"eat", "store"})
 UNLISTED = frozenset({"store"})  # accepts any item id in the packs; listing them all is noise
 HAS_ITEM = frozenset({"give"})  # takes a villager as target and an item in `item`
@@ -80,7 +101,24 @@ USAGE = {
     "post": "post: walk to the town-square board and pin a short notice; put the notice in text. "
     "To accuse a villager, also set accusation to true, about to them, act to took_from, "
     "broke_promise or other, and victim to who it was done to (or null)",
+    "call_meeting": "call_meeting <town hall>: walk to the town hall and call a meeting; put "
+    "the notice in text, the topic (law or sanction) in topic and what is proposed in payload. "
+    'A law payload is {"op": "enact", "law": {"text", "mode", "penalty", "rule"}}, '
+    '{"op": "amend", "law_id", "change": {any of text, mode, penalty, rule}} or '
+    '{"op": "repeal", "law_id"}; mode is by_villagers, on_detection or certain; penalty is null '
+    'or {"kind": "fine" or "confiscate", "items": {item: qty}, "beneficiary": "victim" or '
+    '"village"}; rule is null or {"hook": "forbid", "action": one of '
+    f"{', '.join(RULE_ACTIONS)}"
+    ', "scope": null, {"building_type": id}, {"building_tag": tag} or {"not_may_use": true}}. '
+    'A sanction payload is {"accused", "act", "victim", "law_id", "penalty"}, law_id being '
+    "null unless act is broke_law",
+    "attend": "attend <meeting>: walk to the meeting's town hall and wait there until it starts",
 }
+# What plan.v6 says of `post` in place of USAGE's text, which is plan.v5's
+POST_LAW_USAGE = USAGE["post"][: USAGE["post"].index("act to ")] + (
+    "act to took_from, broke_promise, broke_law or other, and victim to who it was done to (or "
+    "null); for broke_law, set law_id to a law you know"
+)
 
 
 class Step(BaseModel):
@@ -96,13 +134,17 @@ class Step(BaseModel):
     about: str | None = None
     act: ClaimAct | None = None
     victim: str | None = None
+    law_id: str | None = None  # an accusation that someone broke this law
+    # only for `call_meeting` (REQ-SOC-005): what the meeting is about, and what is proposed
+    topic: Literal["law", "sanction"] | None = None
+    payload: dict[str, Any] | None = None
 
 
 def step_payload(step: Step) -> dict[str, Any]:
-    """`step` as event and snapshot data; `text` and the claim fields appear only on a step
-    that has them."""
+    """`step` as event and snapshot data; `text`, the claim fields, `topic` and `payload` appear
+    only on a step that has them."""
     data = step.model_dump(mode="json")
-    for key in ("text", *CLAIM_FIELDS):
+    for key in ("text", "topic", "payload", *CLAIM_FIELDS):
         if data[key] is None:
             del data[key]
     return data
@@ -128,17 +170,29 @@ class Catalog:
     stores: tuple[str, ...] = ()  # the stores the villager can see, valid targets of `take`/`eat`
     villagers: tuple[str, ...] = ()  # whom an accusation may name: every villager but oneself
     victims: tuple[str, ...] = ()  # whom it may say was wronged: anyone known, oneself included
+    laws: tuple[str, ...] = ()  # the laws the villager knows, for an accusation of broken law
+    # the core check of a meeting payload (topic, payload) -> reason; None when not given
+    payload_check: Callable[[str, Mapping[str, Any]], str | None] | None = field(
+        default=None, compare=False
+    )
+    # False for a plan.v5 or earlier prompt, which keeps its M3b vocabulary (see for_template)
+    law_vocabulary: bool = True
+
+    def for_template(self, version: str) -> Catalog:
+        """This catalog as the plan template `version` presents it."""
+        return replace(self, law_vocabulary=uses_law_vocabulary(version))
 
     def lines(self) -> list[str]:
         out = []
         for action in ACTIONS:
-            if action in self.unavailable:
+            if action in self.unavailable or (not self.law_vocabulary and action in LAW_ACTIONS):
                 continue
             valid = self.targets.get(action, ())
             needs_target = action not in NO_TARGET and action not in OPTIONAL_TARGET
             if needs_target and not valid:
                 continue
-            line = f"- {USAGE[action]}"
+            usage = POST_LAW_USAGE if action == "post" and self.law_vocabulary else USAGE[action]
+            line = f"- {usage}"
             if valid and action not in UNLISTED:
                 line += f"; targets: {', '.join(valid)}"
             out.append(line)
@@ -233,6 +287,8 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
         "patrol": watchable,
         "follow": tuple(o.id for o in in_sight),
         "intervene": tuple(o.id for o in in_sight),
+        "call_meeting": view.town_halls(),
+        "attend": tuple(m.id for m in view.meetings_for(villager)),
     }
     unavailable = {}
     hunger, eat_at = view.level(villager, "eat"), view.config.act_at["eat"]
@@ -242,6 +298,10 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
         )
     if not square_tiles(ctx, state):
         unavailable["post"] = "there is no town-square board yet"
+    if not targets["call_meeting"]:
+        unavailable["call_meeting"] = "there is no town hall yet"
+    if not targets["attend"]:
+        unavailable["attend"] = "you are not invited to a meeting"
     limit = view.config.dialogues_per_day
     if started_today >= limit:
         unavailable["talk"] = talk_limit(limit, started_today)
@@ -253,6 +313,8 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
         seen_stores,
         tuple(sorted(known - {villager.id})),
         tuple(sorted(known)),
+        tuple(law.id for law in view.known_laws(villager)),
+        partial(payload_problem, ctx, state),
     )
 
 
@@ -268,12 +330,18 @@ def _claim_problem(step: Step, i: int, catalog: Catalog) -> str | None:
     """Why the claim fields of `step` are wrong, or None (REQ-SOC-012)."""
     # `accusation: false` is what a model writes on every step; it means no claim
     given = [key for key in CLAIM_FIELDS if getattr(step, key) not in (None, False)]
-    if given and step.action not in HAS_TEXT:
+    if given and step.action not in HAS_CLAIM:
         return f"steps[{i}].{given[0]}: only post takes {given[0]}"
     if step.about is not None and step.about not in catalog.villagers:
         return f"steps[{i}].about: {step.about!r} is not a villager you can name"
     if step.victim is not None and step.victim not in catalog.victims:
         return f"steps[{i}].victim: {step.victim!r} is not a villager you know"
+    if not catalog.law_vocabulary and (step.act == "broke_law" or step.law_id is not None):
+        return f"steps[{i}].act: an accusation needs act, one of {', '.join(M3B_CLAIM_ACTS)}"
+    if step.law_id is not None and step.act != "broke_law":
+        return f"steps[{i}].law_id: only an accusation with act broke_law takes law_id"
+    if step.act == "broke_law" and step.law_id not in catalog.laws:
+        return f"steps[{i}].law_id: act broke_law needs law_id, a law you know"
     if step.accusation:
         if step.about is None:
             return f"steps[{i}].about: an accusation needs about"
@@ -282,6 +350,19 @@ def _claim_problem(step: Step, i: int, catalog: Catalog) -> str | None:
     elif step.about is not None or step.act is not None or step.victim is not None:
         return f"steps[{i}].accusation: set accusation to true to make a claim"
     return None
+
+
+def _meeting_problem(step: Step, i: int, catalog: Catalog) -> str | None:
+    """Why the topic and payload of `step` are wrong, or None (REQ-SOC-005)."""
+    if step.action != "call_meeting":
+        given = [k for k in ("topic", "payload") if getattr(step, k) is not None]
+        return f"steps[{i}].{given[0]}: only call_meeting takes {given[0]}" if given else None
+    if step.topic is None:
+        return f"steps[{i}].topic: call_meeting needs topic, one of {', '.join(MEETING_TOPICS)}"
+    if step.payload is None:
+        return f"steps[{i}].payload: call_meeting needs payload, what is proposed"
+    problem = catalog.payload_check(step.topic, step.payload) if catalog.payload_check else None
+    return None if problem is None else f"steps[{i}].payload: {problem}"
 
 
 def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
@@ -294,7 +375,9 @@ def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
             return f"steps[{i}].item: {step.action} takes no item (only give does)"
         if step.action in HAS_TEXT and not (step.text and step.text.strip()):
             return f"steps[{i}].text: {step.action} needs the notice in text"
-        problem = _claim_problem(step, i, catalog)
+        if not catalog.law_vocabulary and step.action in LAW_ACTIONS:
+            return f"steps[{i}].action: {step.action} is not an action you can use"
+        problem = _claim_problem(step, i, catalog) or _meeting_problem(step, i, catalog)
         if problem is not None:
             return problem
         # hunger rises while earlier steps run, so `eat` is only checked as the first step
@@ -394,4 +477,11 @@ def plan_schema(catalog: Catalog, limit: int) -> dict[str, Any]:
     props["item"] = nullable_enum(sorted(catalog.items), limit, props["item"])
     props["about"] = nullable_enum(sorted(catalog.villagers), limit, props["about"])
     props["victim"] = nullable_enum(sorted(catalog.victims), limit, props["victim"])
+    if not catalog.law_vocabulary:
+        props["act"]["anyOf"][0]["enum"] = list(M3B_CLAIM_ACTS)
+        for name in LAW_FIELDS:
+            del props[name]
+        props["action"]["enum"] = [a for a in props["action"]["enum"] if a not in LAW_ACTIONS]
+        return schema
+    props["law_id"] = nullable_enum(sorted(catalog.laws), limit, props["law_id"])
     return schema

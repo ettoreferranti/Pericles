@@ -12,9 +12,11 @@ from pathlib import Path
 from pericles.agents.config import MINUTES_PER_HOUR, RELIEFS, day_and_year
 from pericles.agents.memories import MemoryItem
 from pericles.agents.opinions import Opinion
-from pericles.agents.plan import Catalog, Plan
+from pericles.agents.plan import Catalog, Plan, uses_law_vocabulary
+from pericles.agents.social import Post
 from pericles.agents.view import View
 from pericles.core.buildings import COMMUNAL, Building, remaining_cost
+from pericles.core.laws import Law
 from pericles.core.lifecycle import age_days
 from pericles.core.state import Villager
 from pericles.core.watch import FOLLOW, GUARD, KEEP_WATCH
@@ -25,10 +27,12 @@ PARTS = ("system", "user", "retry")
 ALWAYS = 99  # a rank: sections at this rank are never trimmed
 # Ranks, first trimmed to last (ADR-0019 §9).
 RECIPES, NEARBY, MEMORIES, OPINIONS, STORES, FAMILY, BELONGINGS = 1, 2, 3, 4, 5, 6, 7
+LAWS = BELONGINGS + 1
+KIN_STATE, MEETINGS = LAWS + 1, LAWS + 2  # plan.v6 sections: trimmed after the rest, in this order
 # The dialogue prompt's own ranks, first trimmed to last: teachables, memories (3), said lines.
 TEACHABLE, SAID = 1, 4
 # How a memory that was not witnessed is marked, by its source.
-MARKED = {"hearsay": " (heard)", "reflection": " (your thought)"}
+MARKED = {"hearsay": " (heard)", "reflection": " (your thought)", "notice": " (public notice)"}
 HEARD_FROM = "heard from"
 # What relieves a need, by its relief; eating works only from `act_at["eat"]` (the executor).
 RELIEVED_BY = {
@@ -387,13 +391,39 @@ def _watchers(view: View, villager: Villager) -> Section:
     return Section("Who could see you", lines, NEARBY)
 
 
-def _board(view: View, villager: Villager) -> Section:
-    """The latest posts as plain facts: author, when, text; newest first."""
-    lines = tuple(
-        f"- {_name(view, post.actor)} ({_when(view, post.tick)}): {post.text}"
-        for post in view.board_for(villager)
-    )
-    return Section("Town-square board", lines, NEARBY)
+def _charge(view: View, post: Post) -> str:
+    """What a post accuses of, as plain words: ' accuses Dov of taking from Ada's house'."""
+    victim = None if post.victim is None else _name(view, post.victim)
+    if post.act == "took_from":
+        what = f"taking from {victim}'s house" if victim else "taking something"
+    elif post.act == "broke_law":
+        what = "breaking a law"
+    elif post.act == "broke_promise":
+        what = f"breaking a promise to {victim}" if victim else "breaking a promise"
+    else:
+        what = f"wronging {victim}" if victim else "doing wrong"
+    return f" accuses {_name(view, str(post.about))} of {what}"
+
+
+def _board(view: View, villager: Villager, *, accusers: bool = False) -> Section:
+    """The latest posts as plain facts: author, when, text; newest first. With `accusers`
+    (plan.v6 and later) an accusation post says whom it accuses of what."""
+    lines = []
+    for post in view.board_for(villager):
+        named = accusers and post.accusation and post.about is not None and post.act is not None
+        if named:
+            who = f"{_name(view, post.actor)}{_charge(view, post)}"
+            lines.append(f"- {who}: {post.text} ({_when(view, post.tick)})")
+        else:
+            lines.append(f"- {_name(view, post.actor)} ({_when(view, post.tick)}): {post.text}")
+    return Section("Town-square board", tuple(lines), NEARBY)
+
+
+def names_accusations(version: str) -> bool:
+    """Whether the plan template `version` (plan.vN) shows who accuses whom on the board, the
+    laws, meetings and family state a villager knows: from plan.v6; plan.v5 and earlier keep
+    their pinned prompts."""
+    return uses_law_vocabulary(version)
 
 
 def _when(view: View, tick: int) -> str:
@@ -407,6 +437,54 @@ def _when(view: View, tick: int) -> str:
     else:
         day = "tomorrow" if days == 1 else f"in {days} days"
     return f"{day}, hour {hour}"
+
+
+PENALTY_MODES = {
+    "by_villagers": "decided by the villagers",
+    "on_detection": "applied automatically when seen or reported",
+    "certain": "always applied",
+    "block": "the act is prevented",
+}
+AUTHORS = {"villagers": "the villagers", "authority": "the authority"}
+
+
+def _law_line(law: Law) -> str:
+    penalty = law.penalty
+    cost = (
+        "no penalty"
+        if penalty is None
+        else f"penalty: {penalty.kind} {_bundle(dict(penalty.items))}"
+    )
+    return (
+        f"- {law.id} (v{law.version}, by {AUTHORS[law.author]}): {law.text} "
+        f"\u2014 {cost} ({PENALTY_MODES[law.mode]})"
+    )
+
+
+def _laws(view: View, villager: Villager) -> Section:
+    lines = tuple(_law_line(law) for law in view.known_laws(villager))
+    return Section("Laws you know", lines, LAWS)
+
+
+def _meetings(view: View, villager: Villager) -> Section:
+    lines = []
+    for meeting in view.meetings_for(villager):
+        lines.append(
+            f"- {meeting.id}: {meeting.text} (called by {_name(view, meeting.caller)}; "
+            f"topic {meeting.topic}; at the town hall {meeting.town_hall}; "
+            f"{_when(view, meeting.at_tick)})"
+        )
+    return Section("Meetings you are invited to", tuple(lines), MEETINGS)
+
+
+def _kin_state(view: View, villager: Villager) -> Section:
+    lines = []
+    for member in view.family_state(villager):
+        needs = "; ".join(f"{need} {level:.0f}/100" for need, level in member.needs.items())
+        health = f"health {member.health:.0f}/{view.ctx.config.max_health:.0f}"
+        who = f"{member.villager.name} ({member.villager.id}), your {member.relation}"
+        lines.append(f"- {who}: {'; '.join(filter(None, (needs, health)))}")
+    return Section("Your family", tuple(lines), KIN_STATE)
 
 
 def _promises(view: View, villager: Villager) -> Section:
@@ -474,13 +552,25 @@ def _actions(catalog: Catalog) -> Section:
     return Section("Actions you can use", tuple(catalog.lines()), ALWAYS)
 
 
+def _known(view: View, villager: Villager) -> list[Section]:
+    found = [_laws(view, villager), _meetings(view, villager), _kin_state(view, villager)]
+    return [s for s in found if s.lines]
+
+
 def sections(
-    view: View, villager: Villager, situation: Situation, catalog: Catalog
+    view: View,
+    villager: Villager,
+    situation: Situation,
+    catalog: Catalog,
+    *,
+    accusers: bool = False,
 ) -> list[Section]:
+    """The prompt's sections; `accusers` (plan.v6 and later) adds who accuses whom on the board
+    and the laws, meetings and family state the villager knows."""
     remembered = situation.recall
     goals = _goals(remembered.goals)
     promises = _promises(view, villager)
-    board = _board(view, villager)
+    board = _board(view, villager, accusers=accusers)
     return [
         _you(view, villager),
         _traits(view, villager),
@@ -495,6 +585,7 @@ def sections(
         _watchers(view, villager),
         *([promises] if promises.lines else []),  # never trimmed, but left out when there are none
         *([board] if board.lines else []),  # left out when the villager has no recent visit
+        *(_known(view, villager) if accusers else []),
         _stores(view, villager),
         _sights(view, villager),
         _knowledge(view, villager, catalog),
@@ -506,11 +597,12 @@ def plan_messages(
     view: View, villager: Villager, situation: Situation, catalog: Catalog, template: Template
 ) -> tuple[Message, Message]:
     config = view.config
+    catalog = catalog.for_template(template.version)
     system = template.system.substitute(name=villager.name, max_steps=config.max_plan_steps)
     frame = template.user.substitute(sections="")
     fixed = len(system) + 1 + len(frame)  # the joining newline as estimate_tokens counts it
     kept = fit(
-        sections(view, villager, situation, catalog),
+        sections(view, villager, situation, catalog, accusers=names_accusations(template.version)),
         config.prompt_budget_tokens,
         config.chars_per_token,
         fixed,

@@ -16,12 +16,21 @@ from pericles.core.modifiers import Modifier
 from pericles.core.nodes import Node
 
 if TYPE_CHECKING:
+    from pericles.core.laws import Law
     from pericles.core.lessons import Lesson
+    from pericles.core.meetings import Meetings
+    from pericles.core.penalties import Pending
     from pericles.core.promises import Promise
 
 
 def _optional_str(value: Any) -> str | None:
     return None if value is None else str(value)
+
+
+def _no_meetings() -> Meetings:
+    from pericles.core.meetings import Meetings
+
+    return Meetings()
 
 
 @dataclass
@@ -269,6 +278,19 @@ class WorldState:
     # counts, and the tick of that view; see `pericles.core.inspection`.
     store_seen: dict[str, dict[str, dict[str, int]]] = field(default_factory=dict)
     store_seen_at: dict[str, dict[str, int]] = field(default_factory=dict)
+    # Laws (M3c): the laws in force, every superseded or repealed version, the tick each repealed
+    # law was repealed, who knows which version (villager -> law id -> version), and the id counter.
+    laws: dict[str, Law] = field(default_factory=dict)
+    law_history: list[Law] = field(default_factory=list)
+    law_repealed: dict[str, int] = field(default_factory=dict)
+    law_knowledge: dict[str, dict[str, int]] = field(default_factory=dict)
+    next_law: int = 0
+    # The tick each villager last looked at the town-square board for laws (M3c)
+    board_laws_since: dict[str, int] = field(default_factory=dict)
+    # Violations of `on_detection` laws still awaiting a witness or a claim (M3c).
+    pending_detection: list[Pending] = field(default_factory=list)
+    # Meetings (M3c): the pending ones, each caller's last call and the day's call count.
+    meetings: Meetings = field(default_factory=_no_meetings)
 
     @classmethod
     def new(
@@ -323,11 +345,25 @@ class WorldState:
                 owner: dict(sorted(ticks.items()))
                 for owner, ticks in sorted(self.store_seen_at.items())
             },
+            "laws": [self.laws[k].to_dict() for k in sorted(self.laws)],
+            "law_history": [law.to_dict() for law in self.law_history],
+            "law_repealed": dict(sorted(self.law_repealed.items())),
+            "law_knowledge": {
+                villager: dict(sorted(known.items()))
+                for villager, known in sorted(self.law_knowledge.items())
+            },
+            "next_law": self.next_law,
+            "board_laws_since": dict(sorted(self.board_laws_since.items())),
+            "pending_detection": [p.to_dict() for p in self.pending_detection],
+            "meetings": self.meetings.to_dict(),
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> WorldState:
+        from pericles.core.laws import Law
         from pericles.core.lessons import Lesson
+        from pericles.core.meetings import Meetings
+        from pericles.core.penalties import Pending
         from pericles.core.promises import Promise
 
         villagers = [Villager.from_dict(v) for v in data["villagers"]]
@@ -360,6 +396,17 @@ class WorldState:
                 str(owner): {str(store): int(tick) for store, tick in ticks.items()}
                 for owner, ticks in data.get("store_seen_at", {}).items()
             },
+            laws={law.id: law for law in (Law.from_dict(x) for x in data.get("laws", ()))},
+            law_history=[Law.from_dict(x) for x in data.get("law_history", ())],
+            law_repealed={str(k): int(v) for k, v in data.get("law_repealed", {}).items()},
+            law_knowledge={
+                str(villager): {str(law): int(v) for law, v in known.items()}
+                for villager, known in data.get("law_knowledge", {}).items()
+            },
+            next_law=int(data.get("next_law", 0)),
+            board_laws_since={str(v): int(t) for v, t in data.get("board_laws_since", {}).items()},
+            pending_detection=[Pending.from_dict(x) for x in data.get("pending_detection", ())],
+            meetings=Meetings.from_dict(data.get("meetings", {})),
         )
 
     def digest(self) -> str:

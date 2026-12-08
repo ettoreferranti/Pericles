@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-from typing import ClassVar
+from dataclasses import asdict, dataclass, field
+from typing import Any, ClassVar
 
 from pericles.core.canonical import canonical_json
 from pericles.core.geometry import Coord
@@ -140,7 +140,30 @@ class Post(Intent):
     about: str | None = None
     act: str | None = None
     victim: str | None = None
+    law_id: str | None = None
     kind: ClassVar[str] = "post"
+
+
+@dataclass(frozen=True)
+class CallMeeting(Intent):
+    """Call a meeting of `topic` at a town hall the actor stands at (REQ-SOC-005). `payload`
+    says what is proposed; see `pericles.core.meetings.payload_problem`."""
+
+    topic: str
+    text: str
+    payload: dict[str, Any] = field(default_factory=dict)
+    kind: ClassVar[str] = "call_meeting"
+
+
+@dataclass(frozen=True)
+class HoldMeeting(Intent):
+    """Hold the due meeting `meeting`: the speeches given, as (speaker, text) in order, and the
+    votes, as (voter, yes|no|abstain). Sent by the agents layer at the meeting's start tick."""
+
+    meeting: str
+    speeches: tuple[tuple[str, str], ...] = ()
+    votes: tuple[tuple[str, str], ...] = ()
+    kind: ClassVar[str] = "hold_meeting"
 
 
 @dataclass(frozen=True)
@@ -204,7 +227,41 @@ class CoupleOutcome:
     pass
 
 
-Outcome = TradeOutcome | GiftOutcome | PromiseOutcome | TeachOutcome | CoupleOutcome
+CLAIM_ACTS = ("took_from", "broke_promise", "broke_law", "other")
+
+
+@dataclass(frozen=True)
+class ClaimOutcome:
+    """`speaker` tells the other party of the conversation that `about` did `act` (a `broke_law`
+    claim names `law_id`) to `victim`, as a report or, with `accusation`, an accusation. A
+    `speaker` of None is the `Converse`'s actor."""
+
+    about: str
+    act: str
+    victim: str | None = None
+    law_id: str | None = None
+    accusation: bool = False
+    speaker: str | None = None
+
+
+@dataclass(frozen=True)
+class InformLawOutcome:
+    """`speaker` (None: the `Converse`'s actor) tells the other party the law `law_id`, as they
+    know it."""
+
+    law_id: str
+    speaker: str | None = None
+
+
+Outcome = (
+    TradeOutcome
+    | GiftOutcome
+    | PromiseOutcome
+    | TeachOutcome
+    | CoupleOutcome
+    | ClaimOutcome
+    | InformLawOutcome
+)
 
 
 @dataclass(frozen=True)

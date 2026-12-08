@@ -554,7 +554,7 @@ class PlanMind:
             villager = villagers[vid]
             catalogs[vid] = catalog_for(
                 view, villager, self._started_today(view, self.records[vid])
-            )
+            ).for_template(self.template.version)
             situation = situations[vid]
             messages = plan_messages(view, villager, situation, catalogs[vid], self.template)
             batch.append(

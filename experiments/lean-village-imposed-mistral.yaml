@@ -1,0 +1,71 @@
+# The lean law demo with an imposed law (M3c, REQ-EXP-011): lean-village-law-mistral.yaml plus an
+# authority law enacted on day 2 at 06:00, "No taking from a store you may not use",
+# fined 3 berries to the authority on detection.
+# Needs `ollama serve`, `ollama pull mistral-small3.2:24b` and `ollama pull nomic-embed-text`.
+# Replay a recorded run with llm: {cache: replay, cache_from: ../runs/<name>}
+# (paths resolve against this file).
+seed: 1
+packs: [base, lean-pack]
+map:
+  width: 64
+  height: 64
+  bands:
+    - {terrain: water, share: 0.12}
+    - {terrain: fertile_soil, share: 0.18}
+    - {terrain: grass, share: 0.35}
+    - {terrain: forest, share: 0.25}
+    - {terrain: rock, share: 0.10}
+  veins:
+    - {terrain: iron_vein, share: 0.02, host: rock}
+    - {terrain: gold_vein, share: 0.005, host: rock}
+  start_terrain: grass
+  start_radius: 6
+population:
+  - {id: ada, name: Ada, sex: female, age_days: 210, model: mistral, skills: {foraging: 20.0}, inventory: {berries: 1}}
+  - {id: bram, name: Bram, sex: male, age_days: 260, model: mistral, skills: {woodcutting: 25.0}, inventory: {berries: 1}}
+  - {id: cora, name: Cora, sex: female, age_days: 180, model: mistral, skills: {masonry: 20.0}, inventory: {berries: 1}}
+  - {id: dov, name: Dov, sex: male, age_days: 300, model: mistral, skills: {woodcutting: 15.0, masonry: 10.0}, inventory: {berries: 1}}
+  - {id: elin, name: Elin, sex: female, age_days: 150, model: mistral, skills: {fishing: 20.0}, inventory: {berries: 1}}
+  - {id: fenn, name: Fenn, sex: male, age_days: 140, model: mistral, skills: {hunting: 20.0}, inventory: {berries: 1}}
+  - {id: greta, name: Greta, sex: female, age_days: 380, traits: [fearful], skills: {foraging: 30.0}, inventory: {berries: 1}}
+  - {id: hugo, name: Hugo, sex: male, age_days: 220, traits: [], skills: {masonry: 25.0}, inventory: {berries: 1}}
+buildings:
+  # No starting storehouse: a communal store holding food would stop the opportunist (it only
+  # acts when no store it may use holds food), and villagers can still build one.
+  - {kind: board, ownership: communal}
+  - {kind: town_hall, ownership: communal}
+  - {kind: house, ownership: personal, owner: ada, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: bram, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: cora, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: dov, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: elin, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: fenn, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: greta, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: hugo, stock: {berries: 4}}
+engine:
+  town_hall_building: town_hall
+agents:
+  drawn_traits: 2
+  house_ownership: personal
+  scripted: {opportunist: true}
+llm:
+  backends:
+    local: {kind: ollama}
+  models:
+    mistral: {backend: local, name: "mistral-small3.2:24b"}
+  embedder: {backend: local, name: nomic-embed-text}
+  budget_per_adult_day: 40  # meetings add calls; raised from the default 30 (ADR-0024)
+laws:
+  schedule:
+    - day: 2
+      hour: 6
+      op: enact
+      ref: no_taking
+      law:
+        text: "No taking from a store you may not use."
+        mode: on_detection
+        penalty: {kind: fine, items: {berries: 3}, beneficiary: authority}
+        rule: {hook: forbid, action: take, scope: {not_may_use: true}}
+run:
+  days: 3
+  snapshot_every_days: 1

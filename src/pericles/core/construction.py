@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from pericles.core import inspection
+from pericles.core import inspection, violations
 from pericles.core.buildings import (
     COMMUNAL,
     Building,
@@ -212,6 +212,7 @@ def _complete(ctx: Context, state: WorldState, building: Building, sink: EventSi
         ):
             tools = used_tools(ctx, villager, "building", building.kind, tags, ()) or []
             finish(ctx, villager, activity, sink, created={}, skill=None, tools=tools)
+            violations.check_act(ctx, state, vid, "build", building, building.kind, None, sink)
 
 
 def _store(
@@ -247,6 +248,9 @@ def deposit(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) ->
     transfer(ctx.registry, villager.inventory, building.storage, intent.item, intent.qty)
     sink.emit(
         "item_deposited", actor=villager.id, building=building.id, item=intent.item, qty=intent.qty
+    )
+    violations.check_act(
+        ctx, state, villager.id, "deposit", building, intent.item, intent.qty, sink
     )
     inspection.moved(state, villager.id, building, intent.item, intent.qty, sink)
     return None

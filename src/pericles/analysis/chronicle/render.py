@@ -125,6 +125,7 @@ details.bare summary{cursor:default}
 .tag{flex:none;font-size:11px;text-transform:uppercase;letter-spacing:.06em;
 color:var(--muted);padding-top:5px}
 .k-trouble .tag,.k-crime .tag{color:var(--warn)}
+.k-meeting .tag,.k-law .tag{color:var(--accent)}
 .more{margin:6px 0 8px 56px;font-size:15px}
 .details{margin:0 0 8px;padding:0;list-style:none;color:var(--muted)}
 .transcript{margin:0;padding:0;list-style:none;border-left:2px solid var(--line);

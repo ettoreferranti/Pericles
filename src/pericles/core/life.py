@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
+from pericles.core import violations
 from pericles.core.buildings import near_footprint
 from pericles.core.content.schema import NeedDef
 from pericles.core.context import Context, reject
@@ -218,6 +219,7 @@ def eat(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> Non
         nutrition=relief,
         destroyed={item.id: intent.qty},
     )
+    violations.check_act(ctx, state, villager.id, "eat", None, item.id, intent.qty, sink)
     return None
 
 

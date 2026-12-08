@@ -409,3 +409,19 @@ def test_the_llm_village_example_loads() -> None:
     assert experiment.llm.backends["local"].kind == "ollama"
     assert experiment.llm.backends["local"].url == "http://localhost:11434"
     assert experiment.llm.models["llama"].name == "llama3.1:8b"
+
+
+@pytest.mark.parametrize("field", ["witness_radius", "watch_radius"])
+def test_engine_and_agent_witness_radii_must_agree(field: str) -> None:
+    """The engine's detection radii copy the agents' witness radii; a mismatch is refused."""
+    base = {"witness_radius": 6, "watch_radius": 12}
+    assert experiment_from_mapping(MINIMAL, Path(".")) is not None
+    data = {**copy.deepcopy(MINIMAL), "engine": {field: base[field] + 3}}
+    with pytest.raises(ExperimentError, match=f"engine.{field} must equal agents.{field}"):
+        experiment_from_mapping(data, Path("."))
+    both = {
+        **copy.deepcopy(MINIMAL),
+        "engine": {field: base[field] + 3},
+        "agents": {field: base[field] + 3},
+    }
+    assert experiment_from_mapping(both, Path(".")).engine is not None

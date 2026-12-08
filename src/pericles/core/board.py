@@ -35,21 +35,48 @@ def one_line(text: str, limit: int) -> str:
     return " ".join(text.split())[:limit].rstrip()
 
 
+def pin(
+    ctx: Context,
+    state: WorldState,
+    sink: EventSink,
+    actor: str,
+    text: str,
+    accusation: bool = False,
+    about: str | None = None,
+    act: str | None = None,
+    victim: str | None = None,
+    law_id: str | None = None,
+) -> None:
+    """Emit a `board_posted` by `actor` with `text` on one line, cut to `board_post_max_chars`."""
+    seq = sum(1 for e in sink.events if e.kind == POSTED)
+    sink.emit(
+        POSTED,
+        actor=actor,
+        post_id=f"post-{state.tick}-{seq}",
+        text=one_line(text, ctx.config.board_post_max_chars),
+        accusation=accusation,
+        about=about,
+        act=act,
+        victim=victim,
+        law_id=law_id,
+    )
+
+
 def post(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> None:
     assert isinstance(intent, Post)
     if not on_square(ctx, state, state.villagers[intent.actor].pos):
         return reject(sink, intent, "not_on_square")
-    text = one_line(intent.text, ctx.config.board_post_max_chars)
-    if not text:
+    if not one_line(intent.text, ctx.config.board_post_max_chars):
         return reject(sink, intent, "empty_text")
-    seq = sum(1 for e in sink.events if e.kind == POSTED)
-    sink.emit(
-        POSTED,
-        actor=intent.actor,
-        post_id=f"post-{state.tick}-{seq}",
-        text=text,
-        accusation=intent.accusation,
-        about=intent.about,
-        act=intent.act,
-        victim=intent.victim,
+    pin(
+        ctx,
+        state,
+        sink,
+        intent.actor,
+        intent.text,
+        intent.accusation,
+        intent.about,
+        intent.act,
+        intent.victim,
+        intent.law_id,
     )

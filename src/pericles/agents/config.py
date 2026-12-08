@@ -65,6 +65,8 @@ PLAN_ACTIONS = (
     "keep_watch",
     "intervene",
     "post",
+    "call_meeting",
+    "attend",
 )
 MINUTES_PER_HOUR = 60  # a unit, not a parameter
 HOURS_PER_DAY = 24  # a unit, not a parameter
@@ -128,6 +130,9 @@ def _memory_importance() -> dict[str, int]:
         "dialogue_declined": 3,
         "loss_discovered": 7,
         "intervened": 7,
+        "law_notice": 7,
+        "meeting_speech": 4,
+        "meeting_result": 6,
     }
 
 
@@ -165,7 +170,12 @@ class ScriptedConfig:
 
 
 WITNESSED_ACTS = ("take_unowned", "intervened", "gift")  # acts a witness trusts less or more for
-HEARSAY_ACTS = ("took_from", "broke_promise", "other")  # the claim acts (plan.CLAIM_ACTS)
+HEARSAY_ACTS = (
+    "took_from",
+    "broke_promise",
+    "broke_law",
+    "other",
+)  # the claim acts (plan.CLAIM_ACTS)
 VICTIM_ACTS = ("take_unowned",)  # acts whose victim, if present, feels them more
 
 
@@ -174,7 +184,7 @@ def _witnessed() -> dict[str, float]:
 
 
 def _hearsay() -> dict[str, float]:
-    return {"took_from": -0.3, "broke_promise": -0.2, "other": 0.0}
+    return {"took_from": -0.3, "broke_promise": -0.2, "broke_law": -0.3, "other": 0.0}
 
 
 @dataclass(frozen=True)
@@ -226,7 +236,7 @@ class AgentConfig:
     prompt_budget_tokens: int = 2000
     chars_per_token: float = 4.0
     triggers: tuple[str, ...] = DEFAULT_TRIGGERS
-    plan_template: str = "plan.v5"  # M3b template; v4 stays pinned
+    plan_template: str = "plan.v6"  # v6 names who accuses whom; v5 and v4 stay pinned
     steering_phrases: tuple[str, ...] = STEERING
     drawn_traits: int = 0
     # Memory and recall (ADR-0019)
@@ -252,7 +262,9 @@ class AgentConfig:
     max_dialogue_turns: int = 6
     dialogue_turn_minutes: int = 5
     dialogues_per_day: int = 2
-    dialogue_template: str = "dialogue.v3"
+    dialogue_template: str = "dialogue.v4"
+    # Meetings (M3c): a speech is cut to this many characters before it is sent
+    meeting_speech_max_chars: int = 300
     witness_radius: int = 6
     witness_importance: dict[str, int] = field(default_factory=_witness_importance)
     # Watching (M3b): guards and patrollers witness from `watch_radius`; each watch lasts
@@ -395,6 +407,7 @@ def _problems(c: AgentConfig) -> list[str]:
             "plan_template and steering phrases must be non-empty",
         ),
         (bool(c.dialogue_template), "dialogue_template must be non-empty"),
+        (c.meeting_speech_max_chars >= 1, "meeting_speech_max_chars must be at least 1"),
         (c.memory_top_k >= 1, "memory_top_k must be at least 1"),
         (c.memory_max >= 1, "memory_max must be at least 1"),
         (

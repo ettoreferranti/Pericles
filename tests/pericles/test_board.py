@@ -71,6 +71,7 @@ def test_adult_posts_on_square(registry: Registry, make_world: MakeWorld) -> Non
         "about": None,
         "act": None,
         "victim": None,
+        "law_id": None,
     }
     assert rejections(engine.step(state, [PostIntent("b", "hello")])[1]) == ["not_on_square"]
     assert rejections(engine.step(state, [PostIntent("k", "hello")])[1]) == ["too_young"]
@@ -242,6 +243,47 @@ def test_prompt_lists_posts_as_plain_facts(registry: Registry, make_world: MakeW
 
 
 @pytest.mark.req("REQ-SOC-004")
+def test_board_shows_who_accuses_whom(registry: Registry, make_world: MakeWorld) -> None:
+    """AC2: from plan.v6 an accusation post reads 'Elin accuses Dov of taking from Ada's
+    house: text' and a plain post is unchanged; plan.v5 keeps its pinned text; no steering."""
+    state = square(make_world)
+    state.villagers["b"].name = "Dov"
+    state.villagers["k"].name = "Ada"
+    state.buildings["h"] = Building("h", "house", Coord(3, 0), Ownership("personal", ("k",)))
+    social = Social()
+    accuse = Event(
+        0,
+        0,
+        "board_posted",
+        {
+            "actor": "a",
+            "post_id": "post-0-0",
+            "text": "thief",
+            "accusation": True,
+            "about": "b",
+            "act": "took_from",
+            "victim": "k",
+        },
+    )
+    social.observe(state, [accuse, post_event(0, 1)], AgentConfig(), calendar=CALENDAR)
+    social.visit_square(state, Context.build(registry, default_config()))
+    view = view_with(registry, state, social)
+    catalog = catalog_for(view, state.villagers["a"])
+    situation = Situation(("idle",), None, 0, None)
+
+    def section(version: str) -> str:
+        template = load_template(version)
+        user = plan_messages(view, state.villagers["a"], situation, catalog, template)[1].content
+        return user.split("Town-square board", 1)[1].split("\n\n", 1)[0]
+
+    new = section("plan.v6")
+    assert "- Ana accuses Dov of taking from Ada's house: thief" in new
+    assert "- Ana (today, hour 0): notice 1" in new
+    assert not any(phrase in new.lower() for phrase in STEERING)
+    assert "accuses" not in section("plan.v5")
+
+
+@pytest.mark.req("REQ-SOC-004")
 def test_post_is_a_plan_action_that_needs_text(registry: Registry, make_world: MakeWorld) -> None:
     """AC1: `post` carries free text in `text`; a post without it is invalid; with no board
     the action is unavailable."""
@@ -309,8 +351,9 @@ def test_an_unknown_board_building_is_an_error() -> None:
 
 
 @pytest.mark.req("REQ-SOC-004")
-def test_plan_v5_carries_the_text_field_and_v4_is_unchanged() -> None:
-    """AC1: plan.v5 is the default and shows `text`; plan.v4 keeps its pinned text."""
-    assert AgentConfig().plan_template == "plan.v5"
+def test_plan_v6_carries_the_text_field_and_v4_is_unchanged() -> None:
+    """AC1: plan.v6 is the default and, like plan.v5, shows `text`; plan.v4 keeps its text."""
+    assert AgentConfig().plan_template == "plan.v6"
+    assert '"text"' in load_template("plan.v6").system.template
     assert '"text"' in load_template("plan.v5").system.template
     assert '"text"' not in load_template("plan.v4").system.template

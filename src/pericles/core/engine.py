@@ -9,10 +9,14 @@ from pericles.core import (
     board,
     construction,
     exchange,
+    laws,
     lessons,
     life,
     lifecycle,
+    meetings,
+    penalties,
     promises,
+    violations,
     watch,
     work,
 )
@@ -23,6 +27,7 @@ from pericles.core.events import Event, EventSink
 from pericles.core.geometry import Coord
 from pericles.core.intents import (
     AcceptCouple,
+    CallMeeting,
     Construct,
     Converse,
     Craft,
@@ -30,6 +35,7 @@ from pericles.core.intents import (
     Deposit,
     Eat,
     Give,
+    HoldMeeting,
     Inspect,
     Intent,
     Intervene,
@@ -95,6 +101,7 @@ class Engine:
             StartWatch: partial(watch.start, self.context),
             Intervene: partial(work.intervene, self.context),
             Post: partial(board.post, self.context),
+            CallMeeting: partial(meetings.call, self.context),
         }
         self._cache: tuple[TileMap, tuple[tuple[str, str, Coord], ...], TerrainCostField] | None = (
             None  # pragma: no mutate - cache sentinel; any non-matching value just forces a rebuild
@@ -109,7 +116,7 @@ class Engine:
         self, state: WorldState, villager_id: str, sink: EventSink, cause: str = "intervened"
     ) -> None:
         """Interrupt a villager's work on behalf of someone else (REQ-SIM-008 AC3)."""
-        work.interrupt(self.context, state.villagers[villager_id], sink, cause=cause)
+        work.interrupt(self.context, state, state.villagers[villager_id], sink, cause=cause)
 
     def kill(self, state: WorldState, villager_id: str, cause: str, sink: EventSink) -> None:
         """Kill a villager (god powers, interventions, tests); the usual death rules apply."""
@@ -127,11 +134,17 @@ class Engine:
         # rest shuffled (ADR-0020 amendment 2026-11-28).
         ordered = _in_order(intents)
         agreed = [i for i in ordered if isinstance(i, Converse)]
-        rest = [i for i in ordered if not isinstance(i, Converse)]
+        rest = [i for i in ordered if not isinstance(i, (Converse, HoldMeeting))]
         state.rng.shuffle(rest)
         acted: set[str] = set()
+        # Holding a meeting is not its sender's turn (REQ-SOC-005): it runs first, judged on the
+        # state at the start of the tick, and neither interrupts the sender nor uses up their
+        # intent.
+        for holding in (i for i in ordered if isinstance(i, HoldMeeting)):
+            meetings.hold(self.context, state, holding, sink)
         for intent in agreed + rest:
             reason = None
+            block = None
             if intent.actor not in state.villagers:
                 reason = "unknown_actor"
             elif intent.actor in acted:
@@ -143,12 +156,16 @@ class Engine:
                 and intent.kind not in self.config.child_intents
             ):
                 reason = "too_young"
+            elif (block := violations.blocked(self.context, state, intent)) is not None:
+                reason = f"{violations.FORBIDDEN}:{block}"
             if reason is not None:
                 sink.emit("intent_rejected", actor=intent.actor, intent=intent.kind, reason=reason)
+                if block is not None:
+                    violations.log_blocked(state, intent, block, sink)
                 continue
             acted.add(intent.actor)
             actor = state.villagers[intent.actor]
-            work.interrupt(self.context, actor, sink, cause="actor")
+            work.interrupt(self.context, state, actor, sink, cause="actor")
             if not (isinstance(intent, MoveTo) and intent.keep_watch):
                 watch.end(actor, sink, watch.SLEEP if isinstance(intent, Sleep) else watch.INTENT)
             self._handlers[type(intent)](state, intent, sink)
@@ -166,6 +183,9 @@ class Engine:
             lifecycle.conceive(self.context, state, sink)
         self._settle_social(state, sink)
         lifecycle.witness(self.context, state, sink.events)
+        penalties.settle(self.context, state, sink)
+        meetings.settle(self.context, state, sink)
+        laws.learn_from_board(self.context, state, sink)
         state.modifiers = expire(state.modifiers, state.tick + 1)
         state.tick += 1
         if before is not None:

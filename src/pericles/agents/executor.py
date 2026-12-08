@@ -16,6 +16,7 @@ from pericles.core.buildings import Building, footprint, remaining_cost, storage
 from pericles.core.geometry import Coord
 from pericles.core.intents import (
     AcceptCouple,
+    CallMeeting,
     Construct,
     Craft,
     Deliver,
@@ -562,9 +563,69 @@ def _post(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
         return act(Decision(move))
     p.issued = True
     claim = Post(
-        villager.id, str(step.text), bool(step.accusation), step.about, step.act, step.victim
+        villager.id,
+        str(step.text),
+        bool(step.accusation),
+        step.about,
+        step.act,
+        step.victim,
+        step.law_id,
     )
     return act(Decision(claim))
+
+
+def _hall_distance(view: View, villager: Villager, hall: Building) -> int:
+    return min(villager.pos.manhattan(tile) for tile in view.tiles(hall))
+
+
+def _to_hall(view: View, villager: Villager, hall: Building) -> Outcome | None:
+    """None once `villager` is within `meeting_reach` of `hall`; else the move toward it, or a
+    failure."""
+    if _hall_distance(view, villager, hall) <= view.ctx.config.meeting_reach:
+        return None
+    move = view.go(villager, view.tiles(hall))
+    if move is None:
+        return fail(f"cannot reach the town hall {hall.id}")
+    return act(Decision(move, target=hall.id))
+
+
+def _call_meeting(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
+    """Walk to the town hall and call the meeting once (REQ-SOC-005). `p.count` holds the tick
+    of the call; the step is done when the engine recorded it, and fails when it did not (the
+    controller then also has the engine's reason)."""
+    if p.issued:
+        called = view.state.meetings.last_call.get(villager.id) == p.count
+        return DONE if called else fail("the meeting could not be called")
+    hall = view.state.buildings.get(str(step.target))
+    if hall is None or not hall.complete:
+        return fail(f"{step.target} is not a town hall now")
+    walking = _to_hall(view, villager, hall)
+    if walking is not None:
+        return walking
+    p.issued, p.count = True, view.tick
+    intent = CallMeeting(villager.id, str(step.topic), str(step.text), dict(step.payload or {}))
+    return act(Decision(intent, target=hall.id))
+
+
+def _attend(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
+    """Walk to within `meeting_reach` of the meeting's town hall and wait there, every tick,
+    until the meeting is no longer pending (held or failed) or the tick after its start has
+    passed (REQ-SOC-005). `p.issued` says the villager has arrived."""
+    meeting = view.state.meetings.pending.get(str(step.target))
+    if meeting is None:
+        return DONE if p.issued else fail(f"{step.target} is not a meeting now")
+    if villager.id not in meeting.invited:
+        return fail(f"you are not invited to {meeting.id}")
+    if view.tick > meeting.at_tick + 1:
+        return DONE
+    hall = view.state.buildings.get(meeting.town_hall)
+    if hall is None:
+        return fail(f"the town hall {meeting.town_hall} is gone")
+    walking = _to_hall(view, villager, hall)
+    if walking is not None:
+        return walking
+    p.issued = True
+    return act(Decision(Wait(villager.id)))
 
 
 def _start_watch(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
@@ -674,4 +735,6 @@ HANDLERS: dict[str, Handler] = {
     "keep_watch": _keep_watch,
     "intervene": _intervene,
     "post": _post,
+    "call_meeting": _call_meeting,
+    "attend": _attend,
 }

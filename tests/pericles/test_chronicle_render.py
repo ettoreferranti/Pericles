@@ -10,8 +10,9 @@ import pytest
 from pericles.analysis.chronicle.load import Calendar, RunRecord, Terrain
 from pericles.analysis.chronicle.portray import Memory, Opinion, Verdicts, VillagerPage
 from pericles.analysis.chronicle.render import CSS, SCRIPT, Chronicle, render
-from pericles.analysis.chronicle.story import KINDS, Day, StoryLine, Turn
+from pericles.analysis.chronicle.story import KINDS, Day, StoryLine, Turn, narrate
 from pericles.analysis.chronicle.trails import DayMap, Marker
+from pericles.core.events import Event
 
 VOID = frozenset({"meta", "input", "br", "hr", "img", "link", "use", "rect", "circle"})
 
@@ -500,3 +501,48 @@ def test_villager_page_shows_theft_and_accusation_counts() -> None:
     assert "Accusations received: 1 (analyst: 0 true, 1 false, 0 unverifiable)" in text
     quiet = render(chronicle(simple_days(1), (page("ada", "Ada"),)))
     assert not with_class(parse(quiet), "tally")  # nothing happened: no section
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_meeting_and_law_kinds_filterable() -> None:
+    """AC2: meeting and law lines have their own toggles and carry their kinds for the filter
+    script; a trial line carries both."""
+    assert KINDS[-2:] == ("meeting", "law")
+    lines = (
+        StoryLine(0, 5, "meeting", ("elin",), "Elin called a meeting at the town hall.", ()),
+        StoryLine(0, 6, "law", (), "The villagers enacted law-1: 'No taking.'", ()),
+        StoryLine(0, 7, "meeting", ("dov",), "Trial of Dov for taking.", (), tags=("law",)),
+    )
+    nodes = parse(render(chronicle((Day(0, lines, {}),))))
+    toggles = [n.attrs["value"] for n in tagged(nodes, "input") if "value" in n.attrs]
+    assert "meeting" in toggles and "law" in toggles
+    shown = with_class(nodes, "line")
+    assert [n.attrs["data-kind"] for n in shown] == ["meeting", "law", "meeting law"]
+    assert [n.attrs["data-who"] for n in shown] == ["elin", "", "dov"]
+    assert "k-meeting .tag" in CSS and "k-law .tag" in CSS
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_m3b_run_still_renders() -> None:
+    """AC5: the events of an M3b run (thefts, reports, board posts) narrate to a page with no
+    meeting or law line, byte for byte the same each time, and the page still lists the new
+    kinds in its filter."""
+    log = [
+        Event(5, 0, "take_unowned", {"actor": "ada", "store": "b1", "item": "wood", "qty": 2,
+                                     "owners": ["bram"]}),
+        Event(9, 1, "board_posted", {"actor": "bram", "post_id": "p0", "text": "Ada took wood",
+                                     "accusation": True, "about": "ada", "act": "took_from",
+                                     "victim": "bram"}),
+        Event(12, 2, "reported", {"actor": "bram", "listener": "ada", "about": "ada",
+                                  "act": "took_from", "victim": "bram", "say": "x",
+                                  "accusation": False, "chain": []}),
+    ]  # fmt: skip
+    names = {"ada": "Ada", "bram": "Bram"}
+    days = tuple(narrate(log, Calendar(10, 144), lambda v: names.get(v, v)))
+    page_text = render(chronicle(days))
+    assert page_text == render(chronicle(days))
+    nodes = parse(page_text)
+    kinds = {k for n in with_class(nodes, "line") for k in n.attrs["data-kind"].split()}
+    assert kinds >= {"crime", "board"} and not kinds & {"meeting", "law"}
+    toggles = [n.attrs["value"] for n in tagged(nodes, "input") if "value" in n.attrs]
+    assert toggles == list(KINDS)

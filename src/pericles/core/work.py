@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Mapping
 
-from pericles.core import inspection
+from pericles.core import inspection, violations
 from pericles.core.buildings import Building, building_tiles, may_use, near
 from pericles.core.context import Context, knows, reject
 from pericles.core.events import EventSink
@@ -136,15 +136,23 @@ def start_work(
 
 
 def interrupt(
-    ctx: Context, villager: Villager, sink: EventSink, cause: str, reason: str | None = None
+    ctx: Context,
+    state: WorldState,
+    villager: Villager,
+    sink: EventSink,
+    cause: str,
+    reason: str | None = None,
 ) -> None:
-    """Stop the current work; reserved inputs return to the inventory (REQ-SIM-008 AC3)."""
+    """Stop the current work; reserved inputs return to the inventory (REQ-SIM-008 AC3). A take
+    stopped part-way is logged as an attempted violation of the laws it would have broken."""
     activity = villager.activity
     if activity is None:
         return
     for item, qty in sorted(activity.reserved.totals().items()):
         transfer(ctx.registry, activity.reserved, villager.inventory, item, qty)
     villager.activity = None
+    if activity.kind == "take":
+        violations.note_interrupted_take(ctx, state, villager, activity.target, sink)
     sink.emit(
         "work_interrupted",
         actor=villager.id,
@@ -169,7 +177,7 @@ def intervene(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) 
     activity = target.activity
     if activity is None or activity.kind == SLEEP:
         return reject(sink, intent, "nothing_to_stop")
-    interrupt(ctx, target, sink, cause="intervened")
+    interrupt(ctx, state, target, sink, cause="intervened")
     sink.emit(
         "intervened",
         actor=intent.actor,
@@ -434,7 +442,7 @@ def _finish_action(
         assert activity.target is not None
         node = state.nodes[activity.target]
         if node.stock == 0:
-            interrupt(ctx, villager, sink, cause="engine", reason="depleted")
+            interrupt(ctx, state, villager, sink, cause="engine", reason="depleted")
             return
     tools = used_tools(ctx, villager, "action", action.id, action.tags, action.requires.tools)
     assert tools is not None  # a working villager's inventory cannot have lost a required tool
@@ -442,7 +450,7 @@ def _finish_action(
     if yields is not None and not capacity_for(
         registry, villager.inventory, yields, ctx.config.carry_limit
     ):
-        interrupt(ctx, villager, sink, cause="engine", reason="carry_limit")
+        interrupt(ctx, state, villager, sink, cause="engine", reason="carry_limit")
         return
     created: dict[str, int] = {}
     for item in sorted(action.outputs, key=lambda name: (name != yields, name)):
@@ -464,6 +472,17 @@ def _finish_action(
         skill=action.skill,
         tools=tools,
     )
+    primary = next(iter(created), None)  # the node's yield first, then the rest by name
+    violations.check_act(
+        ctx,
+        state,
+        villager.id,
+        "gather",
+        None if activity.target is None else state.buildings.get(activity.target),
+        primary,
+        None if primary is None else created[primary],
+        sink,
+    )
 
 
 def _finish_recipe(
@@ -483,6 +502,17 @@ def _finish_recipe(
         skill=recipe.skill,
         tools=tools,
     )
+    primary = min(recipe.outputs, default=None)
+    violations.check_act(
+        ctx,
+        state,
+        villager.id,
+        "craft",
+        None if activity.target is None else state.buildings.get(activity.target),
+        primary,
+        None if primary is None else recipe.outputs[primary],
+        sink,
+    )
 
 
 def _finish_research(
@@ -493,7 +523,7 @@ def _finish_research(
     village = tech.scope == "village"
     known = state.village_knowledge if village else villager.knowledge
     if tech.id in known:
-        interrupt(ctx, villager, sink, cause="engine", reason="already_known")
+        interrupt(ctx, state, villager, sink, cause="engine", reason="already_known")
         return
     known.update((tech.id, *tech.unlocks_recipes, *tech.unlocks_buildings))
     scope = Scope() if village else Scope(villager=villager.id)
@@ -546,6 +576,7 @@ def record_take(
             qty=qty,
             owners=list(ownership.owners),
         )
+    violations.check_act(ctx, state, villager.id, "take", building, item, qty, sink)
     inspection.moved(state, villager.id, building, item, -qty, sink)
 
 
@@ -557,10 +588,10 @@ def _finish_take(
     building = state.buildings[activity.target]
     item, qty = activity.ident, activity.qty
     if building.storage.count(item) < qty:
-        interrupt(ctx, villager, sink, cause="engine", reason="missing_items")
+        interrupt(ctx, state, villager, sink, cause="engine", reason="missing_items")
         return
     if not fits(ctx.registry, villager.inventory, {item: qty}, ctx.config.carry_limit):
-        interrupt(ctx, villager, sink, cause="engine", reason="carry_limit")
+        interrupt(ctx, state, villager, sink, cause="engine", reason="carry_limit")
         return
     finish(ctx, villager, activity, sink, created={}, skill=None, tools=[])
     record_take(ctx, state, villager, building, item, qty, sink)

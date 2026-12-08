@@ -14,14 +14,25 @@ from pericles.agents.social import Social
 from pericles.agents.view import Decision, Memory, NodeIndex, OriginCache, View
 from pericles.core.context import Context
 from pericles.core.events import Event
-from pericles.core.intents import Construct, Intent, MoveTo, Sleep, StartAction, Take, Wait
+from pericles.core.intents import (
+    Construct,
+    HoldMeeting,
+    Intent,
+    MoveTo,
+    Sleep,
+    StartAction,
+    Take,
+    Wait,
+)
 from pericles.core.life import SLEEP
+from pericles.core.meetings import present_at
 from pericles.core.nodes import Node
 from pericles.core.state import Villager, WorldState
 from pericles.core.watch import FOLLOW
 
 if TYPE_CHECKING:
     from pericles.agents.dialogue import Dialogues
+    from pericles.agents.meetings import Meetings
 
 FAILURES = ("intent_rejected", "move_failed")
 INTERRUPTED, ENGINE_CAUSE = "work_interrupted", "engine"
@@ -124,6 +135,7 @@ class Controller:
         embed: Embed | None = None,
         social: Social | None = None,
         dialogues: Dialogues | None = None,
+        meetings: Meetings | None = None,
     ) -> None:
         self.ctx = ctx
         self.embed = embed
@@ -134,6 +146,7 @@ class Controller:
         self.memory: dict[str, Memory] = {}
         self.social = Social() if social is None else social  # shared with the plan minds
         self.dialogues = dialogues
+        self.meetings = meetings
         self.fallbacks = 0
         self._heard: list[Event] = []  # dialogue notes for the end-of-tick `observe`
         self._notes: list[tuple[str, dict[str, Any]]] = []  # events of rule-made plans
@@ -206,7 +219,30 @@ class Controller:
                 continue
             intents.append(decision.intent)
         intents.extend(self._converse(view, talks))
+        intents.extend(self._hold_meetings(view))
         return intents
+
+    def _hold_meetings(self, view: View) -> list[Intent]:
+        """A `HoldMeeting` for each meeting that starts this tick, with the speeches and votes
+        of the attendees present at the start of it (REQ-SOC-005). One is sent even when too few
+        are present, so the engine closes the meeting for want of a quorum; nothing is asked of
+        the LLM then, or when the meeting cannot be held at all (its hall is gone, its caller is
+        dead: the engine closes it itself)."""
+        state, runner = view.state, self.meetings
+        if runner is None:
+            return []
+        out: list[Intent] = []
+        for meeting in sorted(state.meetings.pending.values(), key=lambda m: m.id):
+            if meeting.at_tick != state.tick or meeting.caller not in state.villagers:
+                continue
+            if meeting.town_hall not in state.buildings:
+                continue
+            present = present_at(self.ctx, state, meeting)
+            if len(present) < self.ctx.config.meeting_quorum:
+                out.append(HoldMeeting(meeting.caller, meeting.id))
+            else:
+                out.append(runner.run(view, meeting, present))
+        return out
 
     def _note_plan(self, villager: Villager, decision: Decision) -> None:
         """`plan_made` for a plan a scripted rule made (REQ-AGT-008 AC3): no model, no ask."""
@@ -241,7 +277,8 @@ class Controller:
 
     def _converse(self, view: View, talks: Mapping[str, tuple[Talker, str, str]]) -> list[Intent]:
         """Pair the talk requests in initiator order, run the dialogues, and hand back the
-        agreements (ADR-0020 §5)."""
+        agreements (ADR-0020 §5); the initiator's `Converse` also carries what either party said
+        (claims, laws told), each outcome naming its speaker."""
         villagers = view.state.villagers
         paired: dict[str, str] = {}  # each villager in a dialogue -> the other party
         pairs: list[tuple[str, str, str]] = []
@@ -307,6 +344,8 @@ class Controller:
             out.extend(planner.take_events())
         if self.dialogues is not None:
             out.extend(self.dialogues.take_events())
+        if self.meetings is not None:
+            out.extend(self.meetings.take_events())
         out.extend(self.social.take_events())
         return out
 

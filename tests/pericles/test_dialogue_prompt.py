@@ -224,14 +224,15 @@ def test_nobody_to_talk_to_leaves_talk_and_give_out_of_the_prompt(
 
 
 @pytest.mark.req("REQ-AGT-010")
-def test_plan_v5_is_the_default_and_older_versions_still_load() -> None:
-    """AC3: plan.v5 is the default template; older versions load; none steers."""
-    assert AgentConfig().plan_template == "plan.v5"
-    assert default_agent_config().plan_template == "plan.v5"
-    assert [load_template(v).version for v in ("plan.v3", "plan.v4", "plan.v5")] == [
+def test_plan_v6_is_the_default_and_older_versions_still_load() -> None:
+    """AC3: plan.v6 is the default template; older versions load; none steers."""
+    assert AgentConfig().plan_template == "plan.v6"
+    assert default_agent_config().plan_template == "plan.v6"
+    assert [load_template(v).version for v in ("plan.v3", "plan.v4", "plan.v5", "plan.v6")] == [
         "plan.v3",
         "plan.v4",
         "plan.v5",
+        "plan.v6",
     ]
     phrases = default_agent_config().steering_phrases
     for path in sorted(PROMPTS.glob("*.txt")):

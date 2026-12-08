@@ -3,21 +3,22 @@
 from __future__ import annotations
 
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from pericles.agents.controller import Controller
 from pericles.agents.dialogue import Dialogues
+from pericles.agents.meetings import Meetings
 from pericles.agents.planmind import plan_minds
 from pericles.agents.scripted import scripted_controller
 from pericles.agents.social import Social
-from pericles.analysis.metrics import daily_survival, llm_usage, m3b_metrics
+from pericles.analysis.metrics import daily_survival, llm_usage, m3b_metrics, m3c_metrics
 from pericles.core.engine import Engine
 from pericles.core.state import WorldState
 from pericles.experiment.config import Experiment, build_world, experiment_from_mapping
 from pericles.experiment.llm import build_backends, open_gateway, replay_source, run_meta
 from pericles.experiment.rundir import RunDirectory
-from pericles.experiment.runner import resume, run
+from pericles.experiment.runner import AUTHORITY_KEY, Authority, resume, run
 from pericles.llm.backend import Backend
 from pericles.llm.cache import CacheMiss
 from pericles.llm.gateway import BackendUnavailable, Gateway, check_models
@@ -31,6 +32,10 @@ class Session:
     state: WorldState
     controller: Controller
     gateway: Gateway
+    authority: Authority = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.authority = Authority(self.experiment.laws)
 
     def close(self) -> None:
         self.gateway.close()
@@ -66,11 +71,18 @@ def _controller(experiment: Experiment, engine: Engine, gateway: Gateway) -> Con
         limit,
         experiment.llm.roles,
     )
-    dialogues = None
+    dialogues = meetings = None
     if minds:
         dialogues = Dialogues(gateway.complete_all, agents, experiment.seed, social, embed, limit)
+        meetings = Meetings(gateway.complete_all, agents, experiment.seed, social)
     return scripted_controller(
-        engine.context, agents, minds, embed=embed, social=social, dialogues=dialogues
+        engine.context,
+        agents,
+        minds,
+        embed=embed,
+        social=social,
+        dialogues=dialogues,
+        meetings=meetings,
     )
 
 
@@ -93,7 +105,11 @@ def start(experiment: Experiment, out: Path) -> Session:
         out,
         experiment.resolved,
         seed=experiment.seed,
-        extra={**run_meta(experiment.llm), "templates": templates},
+        extra={
+            **run_meta(experiment.llm),
+            "templates": templates,
+            "agency_removed": experiment.laws.agency_removed,
+        },
     )
     gateway: Gateway | None = None
     try:
@@ -130,7 +146,7 @@ def reopen(out: Path) -> Session:
         backends = _backends(experiment)
         gateway = open_gateway(experiment.llm, backends, run_dir)
         controller = _controller(experiment, engine, gateway)
-        state, _ = resume(run_dir, controller.load)
+        state, blob = resume(run_dir, controller.load)
         if gateway.calls is not None:
             gateway.calls.truncate_after(state.tick - 1)
     except BaseException:
@@ -138,7 +154,9 @@ def reopen(out: Path) -> Session:
             gateway.close()
         run_dir.close()
         raise
-    return Session(run_dir, experiment, engine, state, controller, gateway)
+    session = Session(run_dir, experiment, engine, state, controller, gateway)
+    session.authority.load(blob.get(AUTHORITY_KEY, {}))
+    return session
 
 
 SCRIPTED = "scripted"  # the metrics group of a villager with no model
@@ -159,6 +177,7 @@ def advance(session: Session, days: int | None = None) -> WorldState:
             session.controller,
             max(session.state.tick, total * per_day),
             session.experiment.run.snapshot_every_days * per_day,
+            authority=session.authority,
         )
     except (BackendUnavailable, CacheMiss):
         _write_metrics(session)
@@ -181,6 +200,9 @@ def _write_metrics(session: Session) -> None:
     groups = {vid: d.model or SCRIPTED for vid, d in state.dead.items()}
     groups.update((vid, v.model or SCRIPTED) for vid, v in state.villagers.items())
     rows += m3b_metrics(
+        events, groups, per_day=calendar.ticks_per_day, tick_minutes=calendar.tick_minutes
+    )
+    rows += m3c_metrics(
         events, groups, per_day=calendar.ticks_per_day, tick_minutes=calendar.tick_minutes
     )
     session.run_dir.write_metrics(rows)

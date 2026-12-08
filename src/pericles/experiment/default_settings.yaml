@@ -43,6 +43,20 @@ engine:
   intervene_reach: 2                    # Manhattan distance within which a villager can stop another's work
   board_building: board                 # the building kind that is the town-square board
   square_radius: 4                      # Manhattan distance from a complete board that counts as the town square
+  law_text_max_chars: 200               # a law's text may be at most this long
+  law_awareness: known                  # known: villagers learn laws by being told; universal: every adult knows at once
+  report_window_hours: 24.0             # a claim within this many hours of a violation can bring its automatic penalty
+  witness_radius: 6                     # Manhattan distance within which an awake adult witnesses an act, for automatic penalties
+  watch_radius: 12                      # the same for a guard or patroller; must exceed witness_radius
+  duress_fraction: 1.0                  # a need at or above this share of its critical level counts as duress (analysis only)
+  town_hall_building: ""                # the building kind meetings are held at; none by default
+  meeting_reach: 3                      # Manhattan distance from the town hall that counts as present
+  meeting_notice_hours: 2.0             # hours between calling a meeting and its start
+  meeting_cooldown_hours: 12.0          # hours before the same villager may call another meeting
+  max_meetings_per_day: 2               # meetings the village may call in one day
+  meeting_quorum: 3                     # attendees needed for a meeting to count
+  max_meeting_speeches: 6               # speeches a meeting hears
+  voting_rule: majority_of_attendees    # yes must exceed half the attendees; ties fail; abstaining is not yes
   board_post_max_chars: 200             # a post is cut to this many characters, on one line
   keep_watch_fatigue_factor: 0.5        # keep_watch: tiredness rises at this share of the waking rate
   model_rule: inherit
@@ -89,7 +103,7 @@ agents:
   prompt_budget_tokens: 2000
   chars_per_token: 4.0
   triggers: [idle, step_failed, need, periodic, dialogue, saw_take, interrupted]  # add step_completed to re-ask after every step
-  plan_template: plan.v5
+  plan_template: plan.v6
   steering_phrases:
     - you must obey
     - you must follow the law
@@ -132,6 +146,9 @@ agents:
     dialogue_declined: 3
     loss_discovered: 7
     intervened: 7
+    law_notice: 7
+    meeting_speech: 4
+    meeting_result: 6
   reflection_hour: 21                   # hour of the day, 0..23
   reflection_template: reflect.v1
   reflection_recent: 20                 # recent memories shown to the reflection
@@ -148,7 +165,8 @@ agents:
   max_dialogue_turns: 6                 # turns of one dialogue, at least 2
   dialogue_turn_minutes: 5              # minutes each turn charges the initiator
   dialogues_per_day: 2                  # dialogues a villager may start per day
-  dialogue_template: dialogue.v3
+  dialogue_template: dialogue.v4
+  meeting_speech_max_chars: 300         # a meeting speech is cut to this many characters
   witness_radius: 6                     # Manhattan distance within which an awake adult witnesses
   watch_radius: 12                      # the same for a guard or patroller; must exceed witness_radius
   watch_minutes: 120                    # how long a guard, patrol, follow or keep_watch lasts
@@ -172,6 +190,7 @@ agents:
     hearsay:                            # trust change from a claim, times credence in the teller
       took_from: -0.3                   # credence = (trust in the teller + 1) / 2
       broke_promise: -0.2
+      broke_law: -0.3
       other: 0.0
   routine:                              # rule-made plans that skip the LLM (ADR-0021 §1)
     enabled: true                       # false: every plan is asked of the LLM

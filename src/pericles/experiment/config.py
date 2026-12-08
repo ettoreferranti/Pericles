@@ -13,6 +13,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StrictFloat,
     StrictInt,
     StrictStr,
@@ -30,6 +31,7 @@ from pericles.core.content.registry import Registry, base_pack_path, load_regist
 from pericles.core.context import Context
 from pericles.core.geometry import Coord
 from pericles.core.inventory import bundle_weight
+from pericles.core.laws import CHANGE_KEYS, Law, law_problem
 from pericles.core.mapgen import Band, MapParams, Vein, generate_map, start_area, validate
 from pericles.core.nodes import place_nodes
 from pericles.core.state import Villager, WorldState
@@ -55,6 +57,7 @@ SECTIONS = (
     "knowledge",
     "buildings",
     "run",
+    "laws",
     "engine",
     "agents",
     "llm",
@@ -102,6 +105,100 @@ class RunSpec(_Spec):
     snapshot_every_days: Annotated[StrictInt, Field(gt=0)]
 
 
+class ScopeSpec(_Spec):
+    building_type: StrictStr | None = None
+    building_tag: StrictStr | None = None
+    not_may_use: StrictBool | None = None
+
+
+class PenaltySpec(_Spec):
+    kind: StrictStr
+    items: dict[StrictStr, StrictInt]
+    beneficiary: StrictStr
+
+
+class RuleSpec(_Spec):
+    hook: StrictStr
+    action: StrictStr
+    scope: ScopeSpec | None = None
+
+
+class LawSpec(_Spec):
+    """A law as written in the experiment: Law.to_dict without id, version, author and tick."""
+
+    text: StrictStr
+    mode: StrictStr
+    penalty: PenaltySpec | None = None
+    rule: RuleSpec | None = None
+
+
+class InitialLawSpec(LawSpec):
+    ref: Annotated[StrictStr, Field(pattern=ID)]
+
+
+class ChangeSpec(_Spec):
+    """An amendment: any of the law's text, mode, penalty and rule; `null` clears the last two."""
+
+    text: StrictStr | None = None
+    mode: StrictStr | None = None
+    penalty: PenaltySpec | None = None
+    rule: RuleSpec | None = None
+
+
+class ScheduledLawSpec(_Spec):
+    day: Annotated[StrictInt, Field(ge=1)]  # 1-based, like the chronicle's "Day 1"
+    hour: Annotated[StrictInt | StrictFloat, Field(ge=0, lt=24)]
+    op: Literal["enact", "amend", "repeal"]
+    ref: Annotated[StrictStr, Field(pattern=ID)]  # enact: the name given; else the law named
+    law: LawSpec | None = None
+    change: ChangeSpec | None = None
+
+
+class LawsSection(_Spec):
+    initial: tuple[InitialLawSpec, ...] = ()
+    schedule: tuple[ScheduledLawSpec, ...] = ()
+
+
+@dataclass(frozen=True)
+class LawChange:
+    """One scheduled authority change, due at the start of `tick`. `ref` is the experimenter's
+    name for the law: given by an enact, looked up by an amend or repeal."""
+
+    tick: int
+    op: str
+    ref: str
+    law: Law | None = None
+    change: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class InitialLaw:
+    ref: str
+    law: Law
+
+
+@dataclass(frozen=True)
+class LawsSpec:
+    """The authority's laws: `initial` are enacted at tick 0, then `schedule` (in tick order,
+    ties in file order) as each tick comes. The engine assigns law ids, so the experiment names
+    its laws by `ref`, unique across the file; an amend or repeal names a ref enacted earlier."""
+
+    initial: tuple[InitialLaw, ...] = ()
+    schedule: tuple[LawChange, ...] = ()
+
+    @property
+    def agency_removed(self) -> bool:
+        """Whether any law of the authority blocks acts (mode `block`)."""
+        enacted = [
+            *(i.law for i in self.initial),
+            *(c.law for c in self.schedule if c.law is not None),
+        ]
+        amended = [c.change for c in self.schedule if c.change is not None]
+        return any(law.mode == "block" for law in enacted) or any(
+            change.get("mode") == "block" for change in amended
+        )
+
+
 @dataclass(frozen=True)
 class Experiment:
     seed: int
@@ -116,6 +213,7 @@ class Experiment:
     resolved: dict[str, Any]
     restricted: frozenset[str] = frozenset()
     buildings: tuple[BuildingSpec, ...] = ()
+    laws: LawsSpec = LawsSpec()
 
 
 def _path(loc: Sequence[int | str]) -> str:
@@ -214,9 +312,17 @@ def _map(data: object, registry: Registry, engine: EngineConfig) -> MapParams:
 
 
 def _check_engine(engine: EngineConfig, registry: Registry) -> None:
-    kind = engine.board_building  # "" means no board; anything else must be a building
-    if kind and kind not in registry.buildings:
-        raise ExperimentError(f"engine.board_building: unknown building {kind!r}")
+    for name in ("board_building", "town_hall_building"):
+        kind = getattr(engine, name)  # "" means none; anything else must be a building
+        if kind and kind not in registry.buildings:
+            raise ExperimentError(f"engine.{name}: unknown building {kind!r}")
+
+
+def _check_witness_radii(engine: EngineConfig, agents: AgentConfig) -> None:
+    """The engine's detection radii copy the agents' witness radii: they must not disagree."""
+    for name in ("witness_radius", "watch_radius"):
+        if getattr(engine, name) != getattr(agents, name):
+            raise ExperimentError(f"engine.{name} must equal agents.{name}")
 
 
 def _check_agents(agents: AgentConfig, registry: Registry) -> None:
@@ -337,6 +443,127 @@ def _check_models(population: Sequence[VillagerSpec], engine: EngineConfig, llm:
         )
 
 
+LAW_FIELDS = (
+    ("empty text", "text"),
+    ("text too long", "text"),
+    ("unknown mode", "mode"),
+    ("block is", "mode"),
+    ("unknown hook", "rule.hook"),
+    ("unknown action", "rule.action"),
+    ("scope", "rule.scope"),
+    ("unknown building", "rule.scope"),
+    ("unknown penalty kind", "penalty.kind"),
+    ("unknown beneficiary", "penalty.beneficiary"),
+    ("the beneficiary", "penalty.beneficiary"),
+    ("unknown penalty item", "penalty"),
+    ("penalty", "penalty"),
+)
+
+
+def _law_field(problem: str) -> str:
+    """The field of a law that `law_problem`'s reason is about."""
+    return next((field for start, field in LAW_FIELDS if problem.startswith(start)), "")
+
+
+def _law_error(where: str, problem: str) -> ExperimentError:
+    field = _law_field(problem)
+    return ExperimentError(f"{where}{'.' + field if field else ''}: {problem}")
+
+
+def _law_of(spec: LawSpec) -> Law:
+    body = spec.model_dump(exclude_none=True, exclude={"ref"})
+    return Law.from_dict({**body, "author": "authority"})
+
+
+def _at_tick(spec: ScheduledLawSpec, where: str, engine: EngineConfig, days: int) -> int:
+    calendar = engine.calendar
+    ticks = spec.hour * 60 / calendar.tick_minutes
+    if abs(ticks - round(ticks)) > 1e-9:
+        raise ExperimentError(
+            f"{where}.hour: not a whole number of ticks ({calendar.tick_minutes} minutes each)"
+        )
+    if spec.day > days:
+        raise ExperimentError(f"{where}.day: after the run ({days} days)")
+    return (spec.day - 1) * calendar.ticks_per_day + round(ticks)
+
+
+def _laws(data: object, ctx: Context, engine: EngineConfig, days: int) -> LawsSpec:
+    """Parse and check `laws:`. Every law is judged by the engine's own rules, and the
+    schedule is replayed in time order so an amend or repeal must name a law that exists then."""
+    if data is None:
+        return LawsSpec()
+    if isinstance(data, Mapping):
+        for key in ("initial", "schedule"):
+            if data.get(key) is not None:
+                _list(data[key], f"laws.{key}")
+    section: LawsSection = _pydantic(LawsSection, data, "laws")
+    refs: set[str] = set()
+
+    def define(ref: str, where: str) -> None:
+        if ref in refs:
+            raise ExperimentError(f"{where}.ref: duplicate ref {ref!r}")
+        refs.add(ref)
+
+    initial = []
+    for i, spec in enumerate(section.initial):
+        define(spec.ref, f"laws.initial[{i}]")
+        law = _law_of(spec)
+        problem = law_problem(ctx, law)
+        if problem:
+            raise _law_error(f"laws.initial[{i}]", problem)
+        initial.append(InitialLaw(spec.ref, law))
+    changes: list[LawChange] = []
+    for i, entry in enumerate(section.schedule):
+        where = f"laws.schedule[{i}]"
+        change = _scheduled(entry, where, _at_tick(entry, where, engine, days))
+        if change.op == "enact":
+            define(change.ref, where)
+        changes.append(change)
+    live = {i.ref: i.law for i in initial}
+    for i in sorted(range(len(changes)), key=lambda i: (changes[i].tick, i)):
+        change, where = changes[i], f"laws.schedule[{i}]"
+        if change.op == "enact":
+            assert change.law is not None
+            problem = law_problem(ctx, change.law)
+            if problem:
+                raise _law_error(f"{where}.law", problem)
+            live[change.ref] = change.law
+            continue
+        current = live.get(change.ref)
+        if current is None:
+            raise ExperimentError(
+                f"{where}.ref: unknown ref {change.ref!r}; an amend or repeal names a law"
+                " enacted earlier (initial, or earlier in time) and not yet repealed"
+            )
+        if change.op == "repeal":
+            del live[change.ref]
+            continue
+        assert change.change is not None
+        merged_law = Law.from_dict({**current.to_dict(), **change.change})
+        problem = law_problem(ctx, merged_law)
+        if problem:
+            raise _law_error(f"{where}.change", problem)
+        live[change.ref] = merged_law
+    return LawsSpec(tuple(initial), tuple(sorted(changes, key=lambda c: c.tick)))
+
+
+def _scheduled(entry: ScheduledLawSpec, where: str, tick: int) -> LawChange:
+    wanted = {"enact": {"law"}, "amend": {"change"}, "repeal": set()}[entry.op]
+    given = {"law": entry.law, "change": entry.change}
+    for name, value in given.items():
+        if value is None and name in wanted:
+            raise ExperimentError(f"{where}.{name}: missing for {entry.op}")
+        if value is not None and name not in wanted:
+            raise ExperimentError(f"{where}.{name}: not for {entry.op}")
+    if entry.change is not None:
+        change = entry.change.model_dump(exclude_unset=True)
+        if not change:
+            raise ExperimentError(f"{where}.change: empty change; give one of {CHANGE_KEYS}")
+        return LawChange(tick, entry.op, entry.ref, None, change)
+    law = None if entry.law is None else _law_of(entry.law)
+    return LawChange(tick, entry.op, entry.ref, law)
+
+
 def experiment_from_mapping(raw: object, base_dir: Path) -> Experiment:
     if not isinstance(raw, Mapping):
         raise ExperimentError("experiment: expected a mapping")
@@ -362,6 +589,7 @@ def experiment_from_mapping(raw: object, base_dir: Path) -> Experiment:
         llm = _llm_paths(llm_config_from_mapping(merged("llm", raw.get("llm")), "llm"), base_dir)
         _check_agents(agents, registry)
         _check_engine(engine, registry)
+        _check_witness_radii(engine, agents)
         params = _map(raw["map"], registry, engine)
         population = _population(raw["population"], registry, engine)
         _check_models(population, engine, llm)
@@ -375,6 +603,12 @@ def experiment_from_mapping(raw: object, base_dir: Path) -> Experiment:
         restricted = _restricted(raw.get("knowledge"), registry)
         buildings = _buildings(raw.get("buildings"), registry, population)
         run: RunSpec = _pydantic(RunSpec, raw["run"], "run")
+        laws = _laws(
+            raw.get("laws"),
+            Context.build(registry, engine, frozenset(restricted)),
+            engine,
+            run.days,
+        )
     except SettingsError as error:
         raise ExperimentError(str(error)) from None
     resolved = {
@@ -389,6 +623,10 @@ def experiment_from_mapping(raw: object, base_dir: Path) -> Experiment:
         "agents": agents_data,
         "llm": llm_config_to_mapping(llm),
     }
+    if raw.get("laws") is not None:
+        resolved["laws"] = _pydantic(LawsSection, raw["laws"], "laws").model_dump(
+            mode="json", exclude_unset=True
+        )
     return Experiment(
         seed,
         packs,
@@ -402,6 +640,7 @@ def experiment_from_mapping(raw: object, base_dir: Path) -> Experiment:
         resolved,
         frozenset(restricted),
         buildings,
+        laws,
     )
 
 

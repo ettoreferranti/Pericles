@@ -116,6 +116,7 @@ ALLOWED_NUMBERS: dict[tuple[str, str, float], str] = {
     ("buildings.py", "Ownership.__post_init__", 2): "shared ownership means at least two owners",
     ("engine.py", "Engine._cost_field", 2): "index of the field in the cache tuple",
     ("life.py", "<module>", 60): "MINUTES_PER_HOUR, a unit definition",
+    ("penalties.py", "<module>", 60): "MINUTES_PER_HOUR, a unit definition",
 }
 # Modules whose literals are parameter defaults or content validation bounds.
 PARAMETER_MODULES = {"config.py", "calendar.py", "content/schema.py"}
@@ -183,10 +184,12 @@ AGENT_ALLOWED_NUMBERS: dict[tuple[str, str, float], str] = {
     ("prompt.py", "<module>", rank): "prompt section rank, an ordering and not a parameter"
     for rank in (2, 3, 4, 5, 6, 7, 99)
 }
+AGENT_ALLOWED_NUMBERS[("plan.py", "<module>", 6)] = "first template version with laws"
 AGENT_ALLOWED_NUMBERS[("planmind.py", "<module>", 4)] = "request seed width in bytes, a format"
 AGENT_ALLOWED_NUMBERS[("planmind.py", "<module>", 8)] = "bits per byte, for the seed range"
 AGENT_ALLOWED_NUMBERS[("memories.py", "score", 2)] = "maps cosine in [-1, 1] onto [0, 1]"
 AGENT_ALLOWED_NUMBERS[("dialogue.py", "<module>", 400)] = "longest line a turn schema accepts"
+AGENT_ALLOWED_NUMBERS[("dialogue.py", "<module>", 4)] = "first dialogue version with laws"
 AGENT_PARAMETER_MODULES = {"config.py"}
 
 

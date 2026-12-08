@@ -111,7 +111,9 @@ def test_reject_and_leave_close_without_outcomes(view: View) -> None:
     apply_turn(t, "b", say("inform"), view)
     apply_turn(t, "a", say("leave"), view)
     assert t.open is not None and t.outcomes == [] and t.ended == "leave"
-    assert t.notes == []
+    assert t.notes == [
+        ("trade_refused", {"actor": "b", "target": "a", "reason": "x"})
+    ]  # the reject
 
 
 @pytest.mark.req("REQ-SOC-001")
@@ -293,6 +295,11 @@ PROBLEMS = [
     (
         "no act",
         say("report", about="b"),
+        "act: report needs act, one of took_from, broke_promise, other",
+    ),
+    (
+        "law act (dialogue.v3 keeps its M3b acts)",
+        say("report", about="b", act="broke_law"),
         "act: report needs act, one of took_from, broke_promise, other",
     ),
     (

@@ -406,7 +406,7 @@ def test_trust_delta_beyond_the_cap_is_clamped(registry: Registry, make_world: M
     # a lower cap needs reputation weights that fit under it (REQ-SOC-013)
     small = ReputationConfig(
         witnessed={"take_unowned": -0.1, "intervened": 0.1, "gift": 0.1},
-        hearsay={"took_from": -0.2, "broke_promise": -0.2, "other": 0.0},
+        hearsay={"took_from": -0.2, "broke_promise": -0.2, "broke_law": -0.2, "other": 0.0},
     )
     config = AgentConfig(opinion_max_delta=0.25, reputation=small)
     social = Social()

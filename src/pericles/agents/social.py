@@ -11,6 +11,7 @@ from pericles.agents.memories import (
     Embed,
     MemoryItem,
     MemoryStore,
+    bundle,
     claim_text,
     discovered,
     notable,
@@ -29,6 +30,9 @@ from pericles.llm.backend import BackendError
 from pericles.llm.types import EmbedRequest, Vector
 
 WITNESSED = "witnessed"
+NOTICE = "notice"  # a public notice the engine published (REQ-SOC-015 AC3)
+LAW_NOTICE, MEETING_RESULT = "law_notice", "meeting_result"
+SPEECH, VOTE = "meeting_speech", "meeting_vote"  # event kinds; SPEECH also names an importance
 HEARSAY = "hearsay"
 REPORTED = "reported"
 ACCUSED = "accused"
@@ -51,14 +55,25 @@ OPINION_RULES: dict[str, tuple[str, str, bool, str]] = {
 }
 
 
+# What a claim is, whoever tells it: (about, act, victim, law_id).
+ClaimKey = tuple[str, str, str | None, str | None]
+
+
 def _you(vid: str, listener: str, names: Mapping[str, str]) -> str:
     return "you" if vid == listener else names.get(vid, vid)
 
 
-def _said(about: str, act: str, victim: str | None, listener: str, names: Mapping[str, str]) -> str:
+def _said(
+    about: str,
+    act: str,
+    victim: str | None,
+    listener: str,
+    names: Mapping[str, str],
+    law_id: str | None = None,
+) -> str:
     """ "Hugo took something from Cora": a claim as the listener hears it."""
     who = None if victim is None else _you(victim, listener, names)
-    return f"{_you(about, listener, names)} {claim_text(act, who)}"
+    return f"{_you(about, listener, names)} {claim_text(act, who, law_id)}"
 
 
 def _accuses(event: Event) -> bool:
@@ -87,6 +102,10 @@ def _party(event: Event, key: str) -> str:
     name, _, index = key.partition("/")
     value = event.data[name]
     return str(value[int(index)] if index else value)
+
+
+def _opt(value: Any) -> str | None:
+    return None if value is None else str(value)
 
 
 @dataclass(frozen=True)
@@ -142,6 +161,9 @@ class Social:
         self.square_visits: dict[str, int] = {}  # villager -> last tick spent on the square
         # (reader, post_id) pairs already turned into hearsay (REQ-SOC-012)
         self.read_posts: set[tuple[str, str]] = set()
+        # (holder, claim key) pairs whose trust effect has been spent: a claim, however many
+        # memories carry it, moves a holder's trust once (REQ-SOC-013)
+        self.claims_weighed: set[tuple[str, ClaimKey]] = set()
         self._events: list[tuple[str, dict[str, Any]]] = []  # agent events for the controller
         # By text: memories and recall queries alike; rebuilt on resume, never saved.
         self.vectors: dict[str, Vector] = {}
@@ -261,6 +283,8 @@ class Social:
                 heard = self._hearsay(event, names, config)
                 if heard is not None:
                     added.append((str(event.data["listener"]), heard))
+        added.extend(self._notices(state, events, names, config))
+        added.extend(self._meetings(events, names, config))
         self.ensure_vectors((item.text for _, item in added), state.tick, embed)
         for vid, item in added:
             self.memories.add(vid, item, config.memory_max)
@@ -287,10 +311,73 @@ class Social:
         for vid in [v for v in self.square_visits if v not in state.villagers]:
             del self.square_visits[vid]
         self.read_posts = {(v, p) for v, p in self.read_posts if v in state.villagers}
+        self.claims_weighed = {(v, c) for v, c in self.claims_weighed if v in state.villagers}
         self.memories.prune(state.villagers)
         self.opinions.prune(state.villagers)
         for vid in [v for v in self.goals if v not in state.villagers]:
             del self.goals[vid]
+        return added
+
+    @staticmethod
+    def _notices(
+        state: WorldState, events: Sequence[Event], names: Mapping[str, str], config: AgentConfig
+    ) -> list[tuple[str, MemoryItem]]:
+        """The public notice of a `certain` law (REQ-SOC-015 AC3): every living adult remembers
+        who broke which law and the penalty, as the engine published it, and nothing more."""
+        importance = config.memory_importance.get(LAW_NOTICE)
+        if importance is None:
+            return []
+        added: list[tuple[str, MemoryItem]] = []
+        for event in events:
+            if event.kind != LAW_NOTICE:
+                continue
+            d = event.data
+            actor, law_id, penalty = str(d["actor"]), str(d["law_id"]), d["penalty"]
+            law = state.laws.get(law_id)
+            quoted = "" if law is None else f" ('{law.text}')"
+            cost = (
+                ""
+                if penalty is None
+                else f"; penalty: {penalty['kind']} {bundle(penalty['items'])}"
+                f", to {penalty['beneficiary']}"
+            )
+            text = (
+                f"{names.get(actor, actor)} broke the law {law_id}{quoted}, "
+                f"by the act '{d['act']}'{cost}."
+            )
+            item = MemoryItem(event.tick, text, importance, (actor,), NOTICE)
+            added.extend((vid, item) for vid, v in sorted(state.villagers.items()) if v.adult)
+        return added
+
+    @staticmethod
+    def _meetings(
+        events: Sequence[Event], names: Mapping[str, str], config: AgentConfig
+    ) -> list[tuple[str, MemoryItem]]:
+        """What each attendee of a held meeting heard: every speech, who said it, and the result
+        with the votes. The attendees are the ones whose votes were counted."""
+        added: list[tuple[str, MemoryItem]] = []
+        for result in (e for e in events if e.kind == MEETING_RESULT):
+            meeting = str(result.data["meeting"])
+            of = [e for e in events if e.data.get("meeting") == meeting]
+            voters = [(str(e.data["voter"]), str(e.data["vote"])) for e in of if e.kind == VOTE]
+            made: list[MemoryItem] = []
+            speech_importance = config.memory_importance.get(SPEECH)
+            for e in of:
+                if e.kind == SPEECH and speech_importance is not None:
+                    speaker, text = str(e.data["speaker"]), e.data["text"]
+                    said = f"At the meeting {meeting}, {names.get(speaker, speaker)} said: '{text}'"
+                    made.append(MemoryItem(e.tick, said, speech_importance, (speaker,), WITNESSED))
+            d = result.data
+            outcome = "passed" if d["passed"] else "did not pass"
+            votes = ", ".join(f"{names.get(v, v)} {vote}" for v, vote in voters)
+            text = (
+                f"The meeting {meeting} {outcome}: {d['yes']} yes, {d['no']} no, "
+                f"{d['abstain']} abstained ({d['attendees']} present). Votes: {votes}."
+            )
+            importance = config.memory_importance.get(MEETING_RESULT)
+            if importance is not None:
+                made.append(MemoryItem(result.tick, text, importance, (), WITNESSED))
+            added.extend((vid, item) for vid, _ in voters for item in made)
         return added
 
     @staticmethod
@@ -301,10 +388,13 @@ class Social:
         speaker, listener, about, act = (str(d[k]) for k in ("actor", "listener", "about", "act"))
         victim = None if d["victim"] is None else str(d["victim"])
         chain = (speaker, *(str(c) for c in d["chain"]))[: config.hearsay_chain_max]
-        what = _said(about, act, victim, listener, names)
+        law_id = d.get("law_id")
+        what = _said(about, act, victim, listener, names, None if law_id is None else str(law_id))
         text = f"{names.get(speaker, speaker)} told you that {what}: '{d['say']}'"
         item = MemoryItem(event.tick, text, config.hearsay_importance, (about,), HEARSAY)
-        return replace(item, chain=chain, claim=(act, victim))
+        return replace(
+            item, chain=chain, claim=(act, victim), law_id=None if law_id is None else str(law_id)
+        )
 
     def _apply_opinion_rules(
         self, events: Sequence[Event], config: AgentConfig, calendar: Calendar
@@ -375,12 +465,16 @@ class Social:
         """Move the listener's trust in the one accused by what they were told: the claim's
         weight times credence in the teller, `(trust + 1) / 2`. Nothing moves when the teller is
         fully distrusted, the claim weighs nothing, the listener is the accused, or the listener
-        was already in the chain (it is their own word coming back)."""
+        was already in the chain (it is their own word coming back). A claim the listener has
+        already weighed, from any memory, moves nothing more."""
         if item.source != HEARSAY or item.claim is None or not item.chain or not item.about:
             return
         act, victim = item.claim
         about, source = item.about[0], item.chain[0]
         if about == listener or source == listener or listener in item.chain:
+            return
+        key = (listener, (about, act, victim, item.law_id))
+        if key in self.claims_weighed:
             return
         known = self.opinions.get(listener, source)
         trust = known.trust if known else 0.0
@@ -388,8 +482,9 @@ class Social:
         delta = config.reputation.hearsay.get(act, 0.0) * credence
         if delta == 0:
             return
+        self.claims_weighed.add(key)
         day, _ = day_and_year(calendar, item.tick)
-        what = _said(about, act, victim, listener, names)
+        what = _said(about, act, victim, listener, names, item.law_id)
         note = f"heard from {names.get(source, source)} that {what}, day {day}"
         moved = self.opinions.adjust(listener, about, delta, note, config)
         self._log_trust(listener, about, HEARSAY, act, moved)
@@ -479,6 +574,12 @@ class Social:
         }
         if self.read_posts:
             out["read_posts"] = [list(pair) for pair in sorted(self.read_posts)]
+        if self.claims_weighed:
+            rows = [[holder, *claim] for holder, claim in self.claims_weighed]
+            # a claim's victim or law id may be None: sort those before any string
+            out["claims_weighed"] = sorted(
+                rows, key=lambda row: [(x is not None, x or "") for x in row]
+            )
         return out
 
     def replace_with(self, other: Social) -> None:
@@ -486,7 +587,7 @@ class Social:
         self.memories, self.opinions, self.goals = other.memories, other.opinions, other.goals
         self.positions, self.partners, self.vectors = other.positions, other.partners, other.vectors
         self.board, self.square_visits = other.board, other.square_visits
-        self.read_posts = other.read_posts
+        self.read_posts, self.claims_weighed = other.read_posts, other.claims_weighed
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Social:
@@ -501,4 +602,8 @@ class Social:
         social.board = [Post.from_dict(p) for p in data.get("board", [])]
         social.square_visits = {str(v): int(t) for v, t in data.get("square_visits", {}).items()}
         social.read_posts = {(str(v), str(p)) for v, p in data.get("read_posts", [])}
+        social.claims_weighed = {
+            (str(h), (str(a), str(act), _opt(v), _opt(law)))
+            for h, a, act, v, law in data.get("claims_weighed", [])
+        }
         return social

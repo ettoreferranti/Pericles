@@ -114,3 +114,74 @@ def test_verdicts_never_reach_agent_state(make_world: Callable[..., WorldState])
     assert "verdict" not in text
     for word in ('"true"', '"false"', '"unverifiable"'):
         assert word not in text
+
+
+def enacted(tick: int = 1, rule: dict[str, Any] | None = None, law_id: str = "law-1") -> Event:
+    rule = {"hook": "forbid", "action": "take", "scope": None} if rule is None else rule
+    law = {"id": law_id, "version": 1, "text": "No taking.", "author": "villagers", "rule": rule}
+    return Event(tick, 0, "law_enacted", {"law": law, "by": "villagers", "meeting": None})
+
+
+def violation(tick: int = 5, actor: str = "hugo", law_id: str = "law-1") -> Event:
+    data = {"actor": actor, "law_id": law_id, "version": 1, "act": "take"}
+    return Event(tick, 1, "law_violation", data)
+
+
+def broke_law(tick: int = 9, law_id: str | None = "law-1", **kw: Any) -> Event:
+    return accused(tick, act="broke_law", victim=None, law_id=law_id, **kw)
+
+
+@pytest.mark.req("REQ-SOC-012")
+@pytest.mark.parametrize(
+    ("log", "claim", "expected"),
+    [
+        ([enacted(), violation()], broke_law(), "true"),  # a violation of that law by the accused
+        ([enacted(), violation(actor="dov")], broke_law(), "false"),  # someone else broke it
+        ([enacted(), violation(law_id="law-2")], broke_law(), "false"),  # another law
+        ([enacted()], broke_law(), "false"),  # the law existed, no violation
+        ([enacted(), violation(tick=12)], broke_law(tick=9), "false"),  # violated after the claim
+        ([enacted(), violation(tick=9)], broke_law(tick=9), "true"),  # same tick, logged before
+        ([enacted(), violation()], broke_law(law_id="law-7"), "unverifiable"),  # unknown id
+        ([enacted(), violation()], broke_law(law_id=None), "unverifiable"),  # no id at all
+        ([enacted(tick=20)], broke_law(tick=9), "unverifiable"),  # not yet enacted
+    ],
+)
+def test_broke_law_verdicts(log: list[Event], claim: Event, expected: str) -> None:
+    """AC3: a broke_law claim is true if a law_violation of that law by the accused precedes it,
+    false if the law existed and there is none, unverifiable if the law is unknown, named by
+    no id, or has no rule."""
+    events = sorted([*KNOWN, *log, claim], key=lambda e: (e.tick, e.seq))
+    assert verdict(events, claim) == expected
+
+
+@pytest.mark.req("REQ-SOC-012")
+def test_broke_law_unverifiable_without_a_rule() -> None:
+    """AC3: a law with no rule (a by_villagers statement) cannot be broken, so a claim that it
+    was is unverifiable, not false; an amendment that adds a rule makes it checkable."""
+    plain = Event(
+        1,
+        0,
+        "law_enacted",
+        {"law": {"id": "law-1", "version": 1, "rule": None, "author": "villagers"}, "by": "x"},
+    )
+    claim = broke_law()
+    assert verdict(sorted([*KNOWN, plain, claim], key=lambda e: (e.tick, e.seq)), claim) == (
+        "unverifiable"
+    )
+    rule = {"hook": "forbid", "action": "take", "scope": None}
+    law = {"id": "law-1", "version": 2, "rule": rule, "author": "villagers"}
+    amended = Event(3, 0, "law_amended", {"law": law, "by": "villagers", "meeting": None})
+    events = sorted([*KNOWN, plain, amended, claim], key=lambda e: (e.tick, e.seq))
+    assert verdict(events, claim) == "false"
+
+
+@pytest.mark.req("REQ-SOC-012")
+def test_broke_law_claim_after_a_repeal_is_still_judged() -> None:
+    """AC3: a repeal does not make a law unknown: a claim after it is true if the accused broke
+    the law before, false if not."""
+    repealed = Event(7, 0, "law_repealed", {"law_id": "law-1", "version": 1, "by": "villagers"})
+    claim = broke_law(tick=9)
+    both = sorted([*KNOWN, enacted(), violation(), repealed, claim], key=lambda e: (e.tick, e.seq))
+    assert verdict(both, claim) == "true"
+    none = sorted([*KNOWN, enacted(), repealed, claim], key=lambda e: (e.tick, e.seq))
+    assert verdict(none, claim) == "false"
