@@ -6,12 +6,25 @@ from typing import Any
 
 import pytest
 
-from pericles.core.events import Event
+from pericles.core.config import EngineConfig
+from pericles.core.content.registry import Registry
+from pericles.core.engine import Engine
+from pericles.core.events import Event, EventSink
+from pericles.core.geometry import Coord
 from pericles.core.intents import Intent
-from pericles.core.state import WorldState
-from pericles.experiment.config import ExperimentError, experiment_from_mapping
+from pericles.core.laws import Law, repeal
+from pericles.core.mapgen import TileMap
+from pericles.core.state import Villager, WorldState
+from pericles.experiment.config import (
+    ExperimentError,
+    InitialLaw,
+    LawChange,
+    LawsSpec,
+    experiment_from_mapping,
+)
 from pericles.experiment.launch import advance, reopen, start
 from pericles.experiment.rundir import RunDirectory
+from pericles.experiment.runner import Authority
 from pericles.llm.gateway import BackendUnavailable
 
 PER_DAY = 144  # tick_minutes 10
@@ -407,3 +420,24 @@ def test_run_writes_m3c_metrics(tmp_path: Path) -> None:
     assert metrics["m3c.village.laws.enacted.authority"] == 1.0
     assert metrics["m3c.scripted.violations"] == 0.0
     assert metrics["m3c.scripted.compliance.authority"] == 0.0
+
+
+@pytest.mark.req("REQ-SOC-007")
+@pytest.mark.parametrize("op", ["repeal", "amend"])
+def test_authority_change_to_a_law_the_villagers_repealed(registry: Registry, op: str) -> None:
+    """AC3: a scheduled authority amend or repeal of a law the villagers already repealed does
+    not crash the run; it is logged as `authority_change_skipped` with the reason and the run
+    carries on (ADR-0024)."""
+    tilemap = TileMap(8, 4, ["grass"] * 32, [0.0] * 32)
+    state = WorldState.new(1, tilemap, [Villager("o", "Olu", Coord(1, 1))])
+    ctx = Engine(registry, EngineConfig()).context
+    law = Law("", 1, "No taking.", "authority", 0, "on_detection")
+    change = LawChange(5, op, "r1", None, {"text": "Gentler."} if op == "amend" else None)
+    authority = Authority(LawsSpec((InitialLaw("r1", law),), (change,)))
+    authority.apply(ctx, state)
+    assert repeal(ctx, state, "law-1", "villagers", "meeting-1", EventSink(2)) is None
+    state.tick = 5
+    events = authority.apply(ctx, state)
+    (skipped,) = [e.data for e in events if e.kind == "authority_change_skipped"]
+    assert skipped == {"ref": "r1", "op": op, "law_id": "law-1", "reason": "unknown law"}
+    assert not state.laws

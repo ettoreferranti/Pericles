@@ -62,7 +62,9 @@ class Authority:
     """The experimenter's laws, applied at tick boundaries (REQ-SOC-007 AC3).
 
     Initial laws are enacted when the run is at tick 0 and each scheduled change when the run
-    reaches its tick, in both cases before the controller decides. A snapshot is taken at the end
+    reaches its tick, in both cases before the controller decides. An amend or repeal the law's
+    state no longer allows (the villagers repealed it first) is logged as
+    `authority_change_skipped` and the run carries on. A snapshot is taken at the end
     of a tick, so a change due at the snapshot's tick has not been applied yet and fires again on
     resume, while earlier ones are already in the restored state. The last tick's events are
     kept so that a tick which failed half way and is retried in-process is not applied twice."""
@@ -90,8 +92,22 @@ class Authority:
                 self._check(problem, "initial law")
                 self._remember(initial.ref, sink)
         for change in self.spec.schedule:
-            if change.tick == tick:
-                self._check(self._change(ctx, state, change, sink), f"{change.op} at tick {tick}")
+            if change.tick != tick:
+                continue
+            problem = self._change(ctx, state, change, sink)
+            if problem is None:
+                continue
+            if change.op == "enact":
+                self._check(problem, f"enact at tick {tick}")
+            else:
+                # the villagers may have repealed or rewritten the law first (ADR-0024 §2)
+                sink.emit(
+                    "authority_change_skipped",
+                    ref=change.ref,
+                    op=change.op,
+                    law_id=self.ids[change.ref],
+                    reason=problem,
+                )
         self._done = (tick, sink.events)
         return sink.events
 
