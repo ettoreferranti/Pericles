@@ -55,7 +55,7 @@ OPINION_RULES: dict[str, tuple[str, str, bool, str]] = {
 }
 
 
-# What a claim is, whoever tells it: (about, act, victim, law_id); law_id is None until M3c laws.
+# What a claim is, whoever tells it: (about, act, victim, law_id).
 ClaimKey = tuple[str, str, str | None, str | None]
 
 
@@ -392,7 +392,9 @@ class Social:
         what = _said(about, act, victim, listener, names, None if law_id is None else str(law_id))
         text = f"{names.get(speaker, speaker)} told you that {what}: '{d['say']}'"
         item = MemoryItem(event.tick, text, config.hearsay_importance, (about,), HEARSAY)
-        return replace(item, chain=chain, claim=(act, victim))
+        return replace(
+            item, chain=chain, claim=(act, victim), law_id=None if law_id is None else str(law_id)
+        )
 
     def _apply_opinion_rules(
         self, events: Sequence[Event], config: AgentConfig, calendar: Calendar
@@ -471,7 +473,7 @@ class Social:
         about, source = item.about[0], item.chain[0]
         if about == listener or source == listener or listener in item.chain:
             return
-        key = (listener, (about, act, victim, None))
+        key = (listener, (about, act, victim, item.law_id))
         if key in self.claims_weighed:
             return
         known = self.opinions.get(listener, source)
@@ -482,7 +484,7 @@ class Social:
             return
         self.claims_weighed.add(key)
         day, _ = day_and_year(calendar, item.tick)
-        what = _said(about, act, victim, listener, names)
+        what = _said(about, act, victim, listener, names, item.law_id)
         note = f"heard from {names.get(source, source)} that {what}, day {day}"
         moved = self.opinions.adjust(listener, about, delta, note, config)
         self._log_trust(listener, about, HEARSAY, act, moved)

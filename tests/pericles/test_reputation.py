@@ -162,6 +162,24 @@ def test_hearsay_weighted_by_credence(
 
 
 @pytest.mark.req("REQ-SOC-013")
+def test_hearsay_key_includes_the_law(world: WorldState) -> None:
+    """AC1 (M3c note): the claim is about act, victim and law, so being told that Hugo broke
+    law-1 and then that he broke law-2 moves trust twice; the same claim again moves nothing,
+    and the law survives a save of the memory."""
+    social = Social()
+    tell(social, world, 1.0, act="broke_law", victim=None, law_id="law-1")
+    assert trust(social, "bram", "hugo") == pytest.approx(-0.3)
+    tell(social, world, 1.0, act="broke_law", victim=None, law_id="law-1")
+    assert trust(social, "bram", "hugo") == pytest.approx(-0.3)
+    tell(social, world, 1.0, act="broke_law", victim=None, law_id="law-2")
+    assert trust(social, "bram", "hugo") == pytest.approx(-0.6)
+    note = social.opinions.get("bram", "hugo")
+    assert note is not None and "law-2" in note.note
+    item = social.memories.of("bram")[0]
+    assert item.law_id == "law-1" and MemoryItem.from_dict(item.to_dict()) == item
+
+
+@pytest.mark.req("REQ-SOC-013")
 def test_distrusted_source_moves_nothing(world: WorldState) -> None:
     """AC1: a source trusted at -1 changes nothing and leaves no opinion note."""
     social = Social()

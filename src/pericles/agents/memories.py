@@ -37,6 +37,7 @@ class MemoryItem:
     source: str
     chain: tuple[str, ...] = ()  # hearsay: who told whom, the teller first (REQ-SOC-012)
     claim: tuple[str, str | None] | None = None  # hearsay: (act, victim)
+    law_id: str | None = None  # hearsay: the law a `broke_law` claim names
 
     def sort_key(self) -> tuple[int, str, str, int, tuple[str, ...]]:
         """Chronological, ties by text, then the rest, so a list's order is fully determined."""
@@ -54,6 +55,8 @@ class MemoryItem:
             data["chain"] = list(self.chain)
         if self.claim is not None:
             data["claim"] = list(self.claim)
+        if self.law_id is not None:
+            data["law_id"] = self.law_id
         return data
 
     @classmethod
@@ -66,6 +69,7 @@ class MemoryItem:
             source=str(data["source"]),
             chain=tuple(str(c) for c in data.get("chain", ())),
             claim=_claim(data.get("claim")),
+            law_id=None if data.get("law_id") is None else str(data["law_id"]),
         )
 
 
