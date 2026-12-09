@@ -169,6 +169,9 @@ agents:
     office_vacated: 6                   # the villager who left the office remembers it
     office_pay_short: 7                 # the holder remembers being paid short
     detained: 8                         # the detainee remembers it
+    assembly_report: 7                  # each attendee remembers the assembly's report
+    goal_set: 6                         # each attendee remembers a goal the meeting set
+    project_placed: 5                   # each attendee remembers a site the meeting placed
   reflection_hour: 21                   # hour of the day, 0..23
   reflection_template: reflect.v1
   reflection_recent: 20                 # recent memories shown to the reflection
@@ -187,6 +190,9 @@ agents:
   dialogues_per_day: 2                  # dialogues a villager may start per day
   dialogue_template: dialogue.v4
   meeting_speech_max_chars: 300         # a meeting speech is cut to this many characters
+  meeting_speech_template: meeting_speech.v2  # v2 shows the item heard and an assembly's report
+  meeting_vote_template: meeting_vote.v2
+  assembly_raise_template: assembly_raise.v1  # an assembly attendee's "anything to raise?" call
   witness_radius: 6                     # Manhattan distance within which an awake adult witnesses
   watch_radius: 12                      # the same for a guard or patroller; must exceed witness_radius
   watch_minutes: 120                    # how long a guard, patrol, follow or keep_watch lasts

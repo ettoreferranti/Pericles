@@ -139,6 +139,9 @@ def _memory_importance() -> dict[str, int]:
         "office_vacated": 6,
         "office_pay_short": 7,
         "detained": 8,
+        "assembly_report": 7,
+        "goal_set": 6,
+        "project_placed": 5,
     }
 
 
@@ -271,6 +274,10 @@ class AgentConfig:
     dialogue_template: str = "dialogue.v4"
     # Meetings (M3c): a speech is cut to this many characters before it is sent
     meeting_speech_max_chars: int = 300
+    # Meeting and assembly templates (M3d): v2 adds the village report and the item heard
+    meeting_speech_template: str = "meeting_speech.v2"
+    meeting_vote_template: str = "meeting_vote.v2"
+    assembly_raise_template: str = "assembly_raise.v1"
     witness_radius: int = 6
     witness_importance: dict[str, int] = field(default_factory=_witness_importance)
     # Watching (M3b): guards and patrollers witness from `watch_radius`; each watch lasts
@@ -413,6 +420,9 @@ def _problems(c: AgentConfig) -> list[str]:
             "plan_template and steering phrases must be non-empty",
         ),
         (bool(c.dialogue_template), "dialogue_template must be non-empty"),
+        (bool(c.meeting_speech_template), "meeting_speech_template must be non-empty"),
+        (bool(c.meeting_vote_template), "meeting_vote_template must be non-empty"),
+        (bool(c.assembly_raise_template), "assembly_raise_template must be non-empty"),
         (c.meeting_speech_max_chars >= 1, "meeting_speech_max_chars must be at least 1"),
         (c.memory_top_k >= 1, "memory_top_k must be at least 1"),
         (c.memory_max >= 1, "memory_max must be at least 1"),

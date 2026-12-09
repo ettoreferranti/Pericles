@@ -244,6 +244,57 @@ def _office_text(event: Event) -> tuple[str, tuple[str, ...]] | None:
     return text, (str(d["holder"]),)
 
 
+def report_text(report: Mapping[str, Any], names: Mapping[str, str]) -> str:
+    """An assembly report in words, from the fields of its `assembly_report` event: "the village
+    store holds 40 berries; 3 of 8 adults hungry; 2 losses reported (5 berries); offices: Guard
+    (Bram); laws: law-1." Holders are named by `names`."""
+    store = report["store"]
+    if store is None:
+        held = "there is no village store"
+    elif not store["items"]:
+        held = "the village store is empty"
+    else:
+        held = f"the village store holds {bundle(store['items'])}"
+    losses = report["losses"]
+    count = int(losses["count"])
+    if count == 0:
+        lost = "no losses reported"
+    else:
+        what = f" ({bundle(losses['items'])})" if losses["items"] else ""
+        lost = f"{count} {'loss' if count == 1 else 'losses'} reported{what}"
+    seats = [
+        f"{o['name']} ({' and '.join(names.get(h, h) for h in o['holders']) or 'vacant'})"
+        for o in report["offices"]
+    ]
+    laws = [str(law["id"]) for law in report["laws"]]
+    parts = (
+        held,
+        f"{report['hungry']} of {report['adults']} adults hungry",
+        lost,
+        f"offices: {', '.join(seats)}" if seats else "no offices",
+        f"laws: {', '.join(laws)}" if laws else "no laws",
+    )
+    return "; ".join(parts) + "."
+
+
+def outcome_text(event: Event, assemblies: Collection[str]) -> tuple[str, str] | None:
+    """`(meeting, text)` for what a meeting's passed item made, as its attendees remember it:
+    a goal set or a project site placed. `assemblies` are the meetings that are assemblies."""
+    d = event.data
+    if event.kind == "goal_set":
+        meeting = str(d["goal"]["meeting"])
+    elif event.kind == "project_placed":
+        meeting = str(d["meeting"])
+    else:
+        return None
+    body = "The assembly" if meeting in assemblies else "The meeting"
+    if event.kind == "goal_set":
+        goal = d["goal"]
+        return meeting, f"{body} {meeting} set the village goal {goal['id']}: {goal['text']}"
+    x, y = d["origin"]
+    return meeting, f"{body} {meeting} placed a {d['kind']} site ({d['building']}) at {x},{y}."
+
+
 def _penalty_text(d: Mapping[str, Any], name: Callable[[str], str]) -> str:
     """What the penalised villager remembers: what was taken and why, never the ground truth."""
     items = bundle(d["items"])

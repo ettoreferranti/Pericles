@@ -469,6 +469,12 @@ def _laws(view: View, villager: Villager) -> Section:
 def _meetings(view: View, villager: Villager) -> Section:
     lines = []
     for meeting in view.meetings_for(villager):
+        if meeting.assembly:  # its agenda is drawn up only at the opening: no topic yet
+            lines.append(
+                f"- {meeting.id}: the village assembly (at the town hall {meeting.town_hall}; "
+                f"{_when(view, meeting.at_tick)})"
+            )
+            continue
         lines.append(
             f"- {meeting.id}: {meeting.text} (called by {_name(view, meeting.caller)}; "
             f"topic {meeting.topic}; at the town hall {meeting.town_hall}; "

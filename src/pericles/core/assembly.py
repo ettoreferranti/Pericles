@@ -173,8 +173,8 @@ def _queued_problem(ctx: Context, state: WorldState, item: AgendaItem) -> str | 
     return None if problem is None else f"invalid_payload:{problem}"
 
 
-def _raised_problem(ctx: Context, state: WorldState, raised: Raised) -> str | None:
-    """Why floor topic `raised` cannot be heard, or None."""
+def raised_problem(ctx: Context, state: WorldState, raised: Raised) -> str | None:
+    """Why floor topic `raised` cannot be heard (its topic, payload or text), or None."""
     problem = topic_problem(raised.topic)
     if problem:
         return problem
@@ -182,6 +182,51 @@ def _raised_problem(ctx: Context, state: WorldState, raised: Raised) -> str | No
     if problem:
         return f"invalid_payload:{problem}"
     return text_problem(ctx, raised.topic, raised.text)
+
+
+def agenda(
+    ctx: Context,
+    state: WorldState,
+    meeting: str,
+    queue: Sequence[AgendaItem],
+    raised: Sequence[Raised],
+    attendees: Sequence[str],
+) -> tuple[list[AgendaItem], list[tuple[str, str]]]:
+    """The agenda assembly `meeting` would draw up now (pure): the valid `queue` items in
+    order, then the topics `raised` by `attendees` with no queued topic (one each), numbered
+    `<meeting>/<n>` in the order raised, at most `assembly_max_topics` in all; and the items
+    that lapse, as (item id, reason), in order. The agents layer uses it to hear exactly the
+    items core will."""
+    heard: list[AgendaItem] = []
+    lapsed: list[tuple[str, str]] = []
+
+    def take(item: AgendaItem, problem: str | None) -> None:
+        if problem is None and len(heard) >= ctx.config.assembly_max_topics:
+            problem = "max_topics"
+        if problem is None:
+            heard.append(item)
+        else:
+            lapsed.append((item.id, problem))
+
+    for item in queue:
+        take(item, _queued_problem(ctx, state, item))
+    queued = {item.proposer for item in queue}
+    spoke: set[str] = set()
+    floor = [r for r in raised if r.proposer in attendees]
+    for n, one in enumerate(floor, start=1):
+        payload = plain(one.payload) if isinstance(one.payload, Mapping) else {}
+        item = AgendaItem(
+            f"{meeting}/{n}", one.proposer, one.topic, one.text.strip(), payload, True
+        )
+        if one.proposer in queued:
+            problem: str | None = "topic_queued"
+        elif one.proposer in spoke:
+            problem = "already_raised"
+        else:
+            problem = raised_problem(ctx, state, one)
+        spoke.add(one.proposer)
+        take(item, problem)
+    return heard, lapsed
 
 
 def open_sitting(
@@ -194,41 +239,17 @@ def open_sitting(
 ) -> list[AgendaItem]:
     """Open assembly `meeting` with `attendees`: drain the queue, take the floor topics raised
     by attendees with no queued topic (one each), lapse the invalid ones and those beyond
-    `assembly_max_topics`, then read the report (resetting the losses). The agenda, in order."""
+    `assembly_max_topics` (see `agenda`), then read the report (resetting the losses). The
+    agenda, in order."""
     queue, state.meetings.queue = state.meetings.queue, []
-    agenda: list[AgendaItem] = []
-
-    def take(item: AgendaItem, problem: str | None) -> None:
-        if problem is None and len(agenda) >= ctx.config.assembly_max_topics:
-            problem = "max_topics"
-        if problem is None:
-            agenda.append(item)
-        else:
-            lapse(meeting.id, item.id, problem, sink)
-
-    for item in queue:
-        take(item, _queued_problem(ctx, state, item))
-    queued = {item.proposer for item in queue}
-    spoke: set[str] = set()
-    floor = [r for r in intent.raised if r.proposer in attendees]
-    for n, raised in enumerate(floor, start=1):
-        payload = plain(raised.payload) if isinstance(raised.payload, Mapping) else {}
-        item = AgendaItem(
-            f"{meeting.id}/{n}", raised.proposer, raised.topic, raised.text.strip(), payload, True
-        )
-        if raised.proposer in queued:
-            problem: str | None = "topic_queued"
-        elif raised.proposer in spoke:
-            problem = "already_raised"
-        else:
-            problem = _raised_problem(ctx, state, raised)
-        spoke.add(raised.proposer)
-        take(item, problem)
+    heard, lapsed = agenda(ctx, state, meeting.id, queue, intent.raised, attendees)
+    for item_id, reason in lapsed:
+        lapse(meeting.id, item_id, reason, sink)
     sink.emit(
         "assembly_report", meeting=meeting.id, attendees=sorted(attendees), **report(ctx, state)
     )
     state.meetings.losses_since = Losses()
-    return agenda
+    return heard
 
 
 def report(ctx: Context, state: WorldState) -> dict[str, Any]:

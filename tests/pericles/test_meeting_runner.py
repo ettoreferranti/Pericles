@@ -229,7 +229,8 @@ def test_meeting_prompts_state_facts_without_steering(
     assert "a speaks" in "\n".join(m.content for m in second.messages)
     votes = [r for r in rig.requests if r.kind == MEETING_VOTE]
     assert all("a speaks" in r.messages[-1].content for r in votes)
-    assert all(r.template == "meeting_vote.v1" for r in votes)
+    assert all(r.template == "meeting_vote.v2" for r in votes)
+    assert "Item meeting-1/1 (law), proposed by Ana (a): Let us agree a rule." in text
     config = AgentConfig()
     lowered = " ".join(m.content for r in rig.requests for m in r.messages).lower()
     assert not any(p in lowered for p in config.steering_phrases)

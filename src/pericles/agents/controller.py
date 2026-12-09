@@ -229,22 +229,27 @@ class Controller:
 
     def _hold_meetings(self, view: View) -> list[Intent]:
         """A `HoldMeeting` for each meeting that starts this tick, with the speeches and votes
-        of the attendees present at the start of it (REQ-SOC-005). One is sent even when too few
-        are present, so the engine closes the meeting for want of a quorum; nothing is asked of
-        the LLM then, or when the meeting cannot be held at all (its hall is gone, its caller is
-        dead: the engine closes it itself)."""
+        of the attendees present at the start of it (REQ-SOC-005, REQ-SOC-024). An ad-hoc
+        meeting's is sent by its caller even when too few are present, so the engine closes the
+        meeting for want of a quorum; an assembly's comes from its first attendee by id, and
+        none is sent when nobody came (the engine closes it at the end of the tick). Nothing is
+        asked of the LLM below the quorum, or when the meeting cannot be held at all (its hall
+        is gone, its caller is dead: the engine closes it itself)."""
         state, runner = view.state, self.meetings
         if runner is None:
             return []
         out: list[Intent] = []
         for meeting in sorted(state.meetings.pending.values(), key=lambda m: m.id):
-            if meeting.at_tick != state.tick or meeting.caller not in state.villagers:
+            if meeting.at_tick != state.tick or meeting.town_hall not in state.buildings:
                 continue
-            if meeting.town_hall not in state.buildings:
+            if not meeting.assembly and meeting.caller not in state.villagers:
                 continue
-            present = present_at(self.ctx, state, meeting)
+            present = sorted(present_at(self.ctx, state, meeting))
+            if meeting.assembly and not present:
+                continue
+            sender = present[0] if meeting.assembly else meeting.caller
             if len(present) < self.ctx.config.meeting_quorum:
-                out.append(HoldMeeting(meeting.caller, meeting.id))
+                out.append(HoldMeeting(sender, meeting.id))
             else:
                 out.append(runner.run(view, meeting, present))
         return out

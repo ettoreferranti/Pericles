@@ -1,0 +1,5 @@
+$sections
+
+The assembly is about to take its topics.
+
+Do you raise a topic?
