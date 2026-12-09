@@ -8,6 +8,7 @@ from functools import partial
 from pericles.core import (
     board,
     construction,
+    contracts,
     exchange,
     laws,
     lessons,
@@ -57,6 +58,7 @@ from pericles.core.intents import (
     StartAction,
     StartWatch,
     Take,
+    TerminateContract,
     Wait,
 )
 from pericles.core.invariants import InvariantError, check_tick, item_totals
@@ -116,6 +118,7 @@ class Engine:
             Detain: partial(permissions.detain, self.context),
             Release: partial(permissions.release, self.context),
             SpendCommunal: partial(permissions.spend, self.context),
+            TerminateContract: partial(contracts.terminate, self.context),
         }
         self._cache: tuple[TileMap, tuple[tuple[str, str, Coord], ...], TerrainCostField] | None = (
             None  # pragma: no mutate - cache sentinel; any non-matching value just forces a rebuild
@@ -203,6 +206,7 @@ class Engine:
         meetings.settle(self.context, state, sink)
         offices.settle(self.context, state, sink)
         permissions.settle(self.context, state, sink)
+        contracts.settle(self.context, state, sink)
         laws.learn_from_board(self.context, state, sink)
         state.modifiers = expire(state.modifiers, state.tick + 1)
         state.tick += 1

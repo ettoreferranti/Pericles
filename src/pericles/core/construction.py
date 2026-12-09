@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from pericles.core import inspection, violations
+from pericles.core import contracts, inspection, violations
 from pericles.core.buildings import (
     COMMUNAL,
     Building,
@@ -253,6 +253,7 @@ def deposit(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) ->
         ctx, state, villager.id, "deposit", building, intent.item, intent.qty, sink
     )
     inspection.moved(state, villager.id, building, intent.item, intent.qty, sink)
+    contracts.credit_deposit(ctx, state, villager.id, building.id, intent.item, intent.qty)
     return None
 
 

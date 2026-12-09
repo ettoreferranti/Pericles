@@ -261,6 +261,28 @@ class InformLawOutcome:
     speaker: str | None = None
 
 
+@dataclass(frozen=True)
+class ContractTerms:
+    """Party `a` gives `gives` and party `b` gives `gets`, every `period_days` days, for
+    `duration_days` (None: open-ended); termination takes `notice_days` (None: at will).
+    With `auto_pay`, what a villager party still owes moves at each period end (REQ-SOC-019)."""
+
+    gives: Bundle
+    gets: Bundle
+    period_days: int
+    duration_days: int | None
+    notice_days: int | None
+    auto_pay: bool
+
+
+@dataclass(frozen=True)
+class ContractOutcome:
+    """A contract `proposer` (party `a`) agreed with the other party of the conversation."""
+
+    proposer: str
+    terms: ContractTerms
+
+
 Outcome = (
     TradeOutcome
     | GiftOutcome
@@ -269,6 +291,7 @@ Outcome = (
     | CoupleOutcome
     | ClaimOutcome
     | InformLawOutcome
+    | ContractOutcome
 )
 
 
@@ -322,6 +345,15 @@ class SpendCommunal(Intent):
     to: str
     reason: str
     kind: ClassVar[str] = "spend_communal"
+
+
+@dataclass(frozen=True)
+class TerminateContract(Intent):
+    """End `contract`, as one of its villager parties, by its termination terms (REQ-SOC-019)."""
+
+    contract: str
+    reason: str
+    kind: ClassVar[str] = "terminate_contract"
 
 
 @dataclass(frozen=True)

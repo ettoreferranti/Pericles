@@ -6,7 +6,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 
-from pericles.core import offices, permissions, work
+from pericles.core import contracts, offices, permissions, work
 from pericles.core.buildings import (
     COMMUNAL,
     Building,
@@ -126,6 +126,7 @@ def die(ctx: Context, state: WorldState, vid: str, cause: str, sink: EventSink) 
     sink.emit("died", villager=vid, cause=cause, age_days=age_days(ctx, state, villager))
     offices.vacate_all(state, vid, "died", sink)
     permissions.release_dead(state, vid, sink)
+    contracts.end_for_dead(state, vid, sink)
     order = heirs(state, vid)
     _distribute(ctx, state, villager, sink)
     _reassign(state, vid, order[0] if order else None, sink)

@@ -16,6 +16,7 @@ from pericles.core.modifiers import Modifier
 from pericles.core.nodes import Node
 
 if TYPE_CHECKING:
+    from pericles.core.contracts import Contract
     from pericles.core.laws import Law
     from pericles.core.lessons import Lesson
     from pericles.core.meetings import Meetings
@@ -309,6 +310,9 @@ class WorldState:
     detentions: dict[str, Detention] = field(default_factory=dict)
     spent: dict[str, dict[str, list[list[int]]]] = field(default_factory=dict)
     violation_ticks: dict[str, list[int]] = field(default_factory=dict)
+    # Contracts (M3d): those in force, by id, and the id counter.
+    contracts: dict[str, Contract] = field(default_factory=dict)
+    next_contract: int = 0
 
     @classmethod
     def new(
@@ -387,10 +391,15 @@ class WorldState:
             "violation_ticks": {
                 villager: list(ticks) for villager, ticks in sorted(self.violation_ticks.items())
             },
+            "contracts": [
+                self.contracts[k].to_dict() for k in sorted(self.contracts, key=_by_number)
+            ],
+            "next_contract": self.next_contract,
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> WorldState:
+        from pericles.core.contracts import Contract
         from pericles.core.laws import Law
         from pericles.core.lessons import Lesson
         from pericles.core.meetings import Meetings
@@ -460,6 +469,8 @@ class WorldState:
                 str(v): [int(t) for t in ticks]
                 for v, ticks in data.get("violation_ticks", {}).items()
             },
+            contracts={c.id: c for c in (Contract.from_dict(x) for x in data.get("contracts", ()))},
+            next_contract=int(data.get("next_contract", 0)),
         )
 
     def digest(self) -> str:

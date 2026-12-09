@@ -222,10 +222,10 @@ def settle(ctx: Context, state: WorldState, sink: EventSink) -> None:
 Source = tuple[Inventory, Building | None]  # what is drawn from, and the store it belongs to
 
 
-def _sources(state: WorldState, target: Villager) -> list[Source]:
-    """Where a penalty is drawn from: what the target carries, the stores they own, then the
-    other stores they may use through their partner (communal stores are no one's to fine),
-    each by id."""
+def sources(state: WorldState, target: Villager) -> list[Source]:
+    """Where a penalty, or a contract's auto-pay, is drawn from: what the target carries, the
+    stores they own, then the other stores they may use through their partner (communal stores
+    are no one's to fine), each by id."""
     stores = [
         b
         for _, b in sorted(state.buildings.items())
@@ -236,11 +236,13 @@ def _sources(state: WorldState, target: Villager) -> list[Source]:
     return [(target.inventory, None), *((b.storage, b) for b in [*own, *household])]
 
 
-def _draw(state: WorldState, sources: list[Source], item: str, qty: int) -> tuple[int, list[Tool]]:
-    """Remove up to `qty` of `item` from `sources` in order; return how many and any tools.
+def draw(
+    state: WorldState, drawn_from: list[Source], item: str, qty: int
+) -> tuple[int, list[Tool]]:
+    """Remove up to `qty` of `item` from `drawn_from` in order; return how many and any tools.
     A store's owners are told the loss is explained (REQ-SOC-023)."""
     taken, tools = 0, []
-    for source, store in sources:
+    for source, store in drawn_from:
         count = min(qty - taken, source.count(item))
         if count:
             tools += source.remove(item, count)
@@ -332,11 +334,11 @@ def apply_penalty(
             **by_office,
         )
         return
-    sources = _sources(state, target)
+    drawn_from = sources(state, target)
     applied: dict[str, int] = {}
     destroyed: dict[str, int] = {}
     for item, qty in wanted.items():
-        taken, tools = _draw(state, sources, item, qty)
+        taken, tools = draw(state, drawn_from, item, qty)
         if not taken:
             continue
         applied[item] = taken

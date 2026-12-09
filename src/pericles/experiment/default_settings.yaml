@@ -62,6 +62,8 @@ engine:
   office_duties_max_chars: 200          # an office's duties may be at most this long
   max_office_term_days: 60              # the longest term an office may set
   detain_reach: 1                       # Manhattan distance from the detention building's footprint that counts as inside
+  max_contract_period_days: 7           # the longest period a contract may set
+  max_contract_duration_days: 60        # the longest duration a contract may set
   board_post_max_chars: 200             # a post is cut to this many characters, on one line
   keep_watch_fatigue_factor: 0.5        # keep_watch: tiredness rises at this share of the waking rate
   model_rule: inherit

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from pericles.core import lessons, lifecycle, promises
+from pericles.core import contracts, lessons, lifecycle, promises
 from pericles.core.context import Context, reject
 from pericles.core.events import EventSink
 from pericles.core.intents import (
     CLAIM_ACTS,
     Bundle,
     ClaimOutcome,
+    ContractOutcome,
     Converse,
     CoupleOutcome,
     GiftOutcome,
@@ -101,6 +102,7 @@ def _gift(
 ) -> None:
     _move(ctx, giver, receiver, items)
     promises.credit(state, giver.id, receiver.id, items)
+    contracts.credit(state, giver.id, receiver.id, items)
     sink.emit(
         "gift",
         giver=giver.id,
@@ -141,6 +143,8 @@ def converse(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -
             _converse_gift(ctx, state, intent, actor, partner, outcome, sink)
         elif isinstance(outcome, PromiseOutcome):
             _promise(ctx, state, intent, actor, partner, outcome, sink)
+        elif isinstance(outcome, ContractOutcome):
+            _contract(ctx, state, intent, actor, partner, outcome, sink)
         elif isinstance(outcome, TeachOutcome):
             _teach(ctx, state, intent, actor, partner, outcome, sink)
         elif isinstance(outcome, ClaimOutcome):
@@ -221,6 +225,8 @@ def _trade(
     _move(ctx, b, a, outcome.gets)
     promises.credit(state, a.id, b.id, outcome.gives)
     promises.credit(state, b.id, a.id, outcome.gets)
+    contracts.credit(state, a.id, b.id, outcome.gives)
+    contracts.credit(state, b.id, a.id, outcome.gets)
     sink.emit(
         "trade_executed",
         dialogue=intent.dialogue,
@@ -322,6 +328,29 @@ def _promise(
         intent.dialogue,
         sink,
     )
+
+
+def _contract(
+    ctx: Context,
+    state: WorldState,
+    intent: Converse,
+    actor: Villager,
+    partner: Villager,
+    outcome: ContractOutcome,
+    sink: EventSink,
+) -> None:
+    """The proposer, one of the two speakers, is party `a`; the other is party `b`. Both must
+    be able to contract (`contract_problem`); a failed offer is `outcome_rejected` alone."""
+    other = _other(actor, partner, outcome.proposer)
+    reason = (
+        "bad_party"
+        if other is None
+        else contracts.make(
+            ctx, state, outcome.proposer, other.id, outcome.terms, contracts.DIALOGUE, sink
+        )
+    )
+    if reason is not None:
+        sink.emit("outcome_rejected", dialogue=intent.dialogue, outcome="contract", reason=reason)
 
 
 def _teach(
