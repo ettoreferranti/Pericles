@@ -67,7 +67,7 @@ def world(make_world: MakeWorld, tick: int = AT) -> WorldState:
 
 
 def called(state: WorldState, topic: str = "law", payload: dict[str, Any] | None = None) -> Meeting:
-    meeting = Meeting(
+    meeting = Meeting.single(
         "meeting-1",
         "a",
         topic,

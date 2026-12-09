@@ -61,6 +61,7 @@ engine:
   office_name_max_chars: 40             # an office's name may be at most this long
   office_duties_max_chars: 200          # an office's duties may be at most this long
   max_office_term_days: 60              # the longest term an office may set
+  proposal_text_max_chars: 200          # a resolution's text or a communal goal may be at most this long
   detain_reach: 1                       # Manhattan distance from the detention building's footprint that counts as inside
   max_contract_period_days: 7           # the longest period a contract may set
   max_contract_duration_days: 60        # the longest duration a contract may set

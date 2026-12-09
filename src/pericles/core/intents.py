@@ -156,13 +156,37 @@ class CallMeeting(Intent):
 
 
 @dataclass(frozen=True)
+class Hearing:
+    """What one agenda item heard: its speeches, as (speaker, text) in order, and its votes, as
+    (voter, yes|no|abstain)."""
+
+    item: str
+    speeches: tuple[tuple[str, str], ...] = ()
+    votes: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class Raised:
+    """A topic an attendee raises from the floor of an assembly (REQ-SOC-024)."""
+
+    proposer: str
+    topic: str
+    text: str
+    payload: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class HoldMeeting(Intent):
     """Hold the due meeting `meeting`: the speeches given, as (speaker, text) in order, and the
-    votes, as (voter, yes|no|abstain). Sent by the agents layer at the meeting's start tick."""
+    votes, as (voter, yes|no|abstain). Sent by the agents layer at the meeting's start tick.
+    `hearings` give an agenda item its own speeches and votes, in place of these; `raised` are
+    the topics raised from the floor of an assembly."""
 
     meeting: str
     speeches: tuple[tuple[str, str], ...] = ()
     votes: tuple[tuple[str, str], ...] = ()
+    hearings: tuple[Hearing, ...] = ()
+    raised: tuple[Raised, ...] = ()
     kind: ClassVar[str] = "hold_meeting"
 
 

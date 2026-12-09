@@ -103,6 +103,8 @@ class EngineConfig:
     office_name_max_chars: int = 40
     office_duties_max_chars: int = 200
     max_office_term_days: int = 60
+    # Meeting topics (M3d): the longest resolution text or communal goal
+    proposal_text_max_chars: int = 200
     # Permissions (M3d): a detainee within `detain_reach` Manhattan tiles of the detention
     # building's footprint is inside it
     detain_reach: int = 1
@@ -180,6 +182,7 @@ def _problems(c: EngineConfig) -> list[str]:
         (c.office_name_max_chars >= 1, "office_name_max_chars must be at least 1"),
         (c.office_duties_max_chars >= 1, "office_duties_max_chars must be at least 1"),
         (c.max_office_term_days >= 1, "max_office_term_days must be at least 1"),
+        (c.proposal_text_max_chars >= 1, "proposal_text_max_chars must be at least 1"),
         (c.detain_reach >= 1, "detain_reach must be at least 1"),
         (c.max_contract_period_days >= 1, "max_contract_period_days must be at least 1"),
         (c.max_contract_duration_days >= 1, "max_contract_duration_days must be at least 1"),

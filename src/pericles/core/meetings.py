@@ -1,29 +1,39 @@
 """Meetings, votes and trials (REQ-SOC-005, REQ-SOC-006).
 
-An adult with a model, standing at a complete town hall, calls a meeting on a topic (`law` or
-`sanction` in M3c) with a payload saying what is proposed. The call is an event and a board
-notice, and the meeting is pending until its start tick (the call plus the notice). The agents
-layer then sends a `HoldMeeting` carrying the speeches and votes; core keeps those of the
-attendees, counts the votes and, if a majority of the attendees said yes, carries the outcome
-out. Abstaining and not voting are both "not yes", so a tie fails. A meeting that cannot be held
-(its caller is dead, its hall is gone, its law is gone, too few attendees, or nobody held it by
-its start tick) is closed with `meeting_failed` and a reason. Scripted adults (no
-model) are never invited and never attend, count or vote.
+An adult with a model, standing at a complete town hall, calls a meeting on a topic (any of
+`TOPICS`) with a payload saying what is proposed: the meeting's agenda is that one item. The
+call is an event and a board notice, and the meeting is pending until its start tick (the call
+plus the notice). The agents layer then sends a `HoldMeeting` carrying the speeches and votes;
+core keeps those of the attendees, counts the votes and, if a majority of the attendees said
+yes, carries the outcome out (see `_OUTCOMES`). The items of an agenda are heard in order, each
+with its own speeches, vote and result, and each passed item acts on the world the items
+before it left. Abstaining and not voting are both "not yes", so a tie fails. A meeting that
+cannot be held (its caller is dead, its hall is gone, its law is gone, too few attendees, or
+nobody held it by its start tick) is closed with `meeting_failed` and a reason. Scripted adults
+(no model) are never invited and never attend, count or vote.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from operator import attrgetter
 from typing import Any
 
-from pericles.core import board, life
-from pericles.core.buildings import Building, building_tiles
+from pericles.core import board, contracts, life, offices
+from pericles.core.buildings import COMMUNAL, Building, Ownership, building_tiles
+from pericles.core.construction import free_origin_near, place_site
 from pericles.core.context import Context, reject
 from pericles.core.events import EventSink
 from pericles.core.geometry import Coord
-from pericles.core.intents import CLAIM_ACTS, CallMeeting, HoldMeeting, Intent
+from pericles.core.intents import (
+    CLAIM_ACTS,
+    Bundle,
+    CallMeeting,
+    ContractTerms,
+    HoldMeeting,
+    Intent,
+)
 from pericles.core.laws import (
     CHANGE_KEYS,
     Law,
@@ -35,55 +45,144 @@ from pericles.core.laws import (
     learn,
     repeal,
 )
+from pericles.core.offices import VILLAGE, Office, draft_office
 from pericles.core.penalties import BROKE_LAW, MINUTES_PER_HOUR, apply_penalty
-from pericles.core.state import Villager, WorldState
+from pericles.core.state import Goal, Villager, WorldState
 
 TOPICS = ("proposal", "law", "office", "election", "project", "sanction", "contract")
-SUPPORTED_TOPICS = ("law", "sanction")
+SUPPORTED_TOPICS = TOPICS
 VOTES = ("yes", "no", "abstain")
 LAW_OPS = ("enact", "amend", "repeal")
 LAW_DRAFT_KEYS = ("text", "mode", "penalty", "rule")
 SANCTION_KEYS = ("accused", "act", "victim", "law_id", "penalty")
+OFFICE_OPS = ("create", "amend", "abolish")
+ASSIGN_KEYS = ("office_id", "assign", "replaces")
+REMOVE_KEYS = ("office_id", "remove")
+CONTRACT_KEYS = (
+    "party",
+    "party_gives",
+    "village_gives",
+    "period_days",
+    "duration_days",
+    "notice_days",
+    "auto_pay",
+)
 TRIAL = "trial"
 MEETING = "meeting"
+LAPSED = "topic_lapsed"
+
+
+@dataclass
+class AgendaItem:
+    """One topic on a meeting's agenda: who proposed it, what, and whether it was raised from
+    the floor of an assembly."""
+
+    id: str
+    proposer: str
+    topic: str
+    text: str
+    payload: dict[str, Any]
+    raised: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "proposer": self.proposer,
+            "topic": self.topic,
+            "text": self.text,
+            "payload": self.payload,
+            "raised": self.raised,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> AgendaItem:
+        return cls(
+            id=str(data["id"]),
+            proposer=str(data["proposer"]),
+            topic=str(data["topic"]),
+            text=str(data["text"]),
+            payload=dict(data["payload"]),
+            raised=bool(data.get("raised", False)),
+        )
 
 
 @dataclass
 class Meeting:
-    """A called meeting still waiting for its start tick."""
+    """A called meeting still waiting for its start tick, with its agenda. An ad-hoc meeting has
+    one item, `<meeting>/1`, proposed by its caller; an assembly is the village's own."""
 
     id: str
     caller: str
-    topic: str
-    text: str
-    payload: dict[str, Any]
     at_tick: int
     town_hall: str
     invited: list[str]
+    agenda: list[AgendaItem]
+    assembly: bool = False
+
+    @classmethod
+    def single(
+        cls,
+        id: str,
+        caller: str,
+        topic: str,
+        text: str,
+        payload: dict[str, Any],
+        at_tick: int,
+        town_hall: str,
+        invited: list[str],
+    ) -> Meeting:
+        """An ad-hoc meeting on one topic, proposed by its caller."""
+        item = AgendaItem(f"{id}/1", caller, topic, text, payload)
+        return cls(id, caller, at_tick, town_hall, invited, [item])
+
+    @property
+    def topic(self) -> str:
+        return self.agenda[0].topic
+
+    @property
+    def text(self) -> str:
+        return self.agenda[0].text
+
+    @property
+    def payload(self) -> dict[str, Any]:
+        return self.agenda[0].payload
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "caller": self.caller,
-            "topic": self.topic,
-            "text": self.text,
-            "payload": self.payload,
             "at_tick": self.at_tick,
             "hall": self.town_hall,
             "invited": list(self.invited),
+            "agenda": [item.to_dict() for item in self.agenda],
+            "assembly": self.assembly,
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Meeting:
+        """A meeting; an M3c one (topic, text and payload) loads as its one-item agenda."""
+        meeting_id, caller = str(data["id"]), str(data["caller"])
+        agenda = (
+            [AgendaItem.from_dict(x) for x in data["agenda"]]
+            if "agenda" in data
+            else [
+                AgendaItem(
+                    f"{meeting_id}/1",
+                    caller,
+                    str(data["topic"]),
+                    str(data["text"]),
+                    dict(data["payload"]),
+                )
+            ]
+        )
         return cls(
-            id=str(data["id"]),
-            caller=str(data["caller"]),
-            topic=str(data["topic"]),
-            text=str(data["text"]),
-            payload=dict(data["payload"]),
+            id=meeting_id,
+            caller=caller,
             at_tick=int(data["at_tick"]),
             town_hall=str(data["hall"]),
             invited=[str(v) for v in data["invited"]],
+            agenda=agenda,
+            assembly=bool(data.get("assembly", False)),
         )
 
 
@@ -128,23 +227,194 @@ def topic_problem(topic: str) -> str | None:
 
 
 def payload_problem(
-    ctx: Context, state: WorldState, topic: str, payload: Mapping[str, Any]
+    ctx: Context,
+    state: WorldState,
+    topic: str,
+    payload: Mapping[str, Any],
+    proposer: str | None = None,
 ) -> str | None:
-    """The first reason a meeting of `topic` with `payload` cannot be called now, or None.
+    """The first reason a topic `topic` with `payload`, proposed by `proposer`, cannot be put
+    to a meeting now, or None. Never raises, whatever the payload holds. With no `proposer`
+    the checks that need one (consent, what the proposer knows) are skipped.
 
+    - `proposal`: `{}`; the text is the resolution.
     - `law`: `{op: enact, law}` (a draft with text, mode and optionally penalty and rule),
       `{op: amend, law_id, change}` or `{op: repeal, law_id}`; the law is judged as a
       villagers' law.
+    - `office`: `{op: create, office}` (a draft with name, duties and optionally seats, pay,
+      term_days, permissions and stores), `{op: amend, office_id, change}` or
+      `{op: abolish, office_id}`.
+    - `election`: `{office_id, assign, replaces}`: the candidate an adult with a model, and
+      `replaces` a holder (needed when the office is full) or null; or `{office_id, remove}`
+      with a holder.
+    - `project`: `{build: kind}`, a building the proposer knows of, or `{goal: text}`.
     - `sanction`: `{accused, act, victim, law_id, penalty}`: the accused a villager, `act` one of
       the claim acts, `victim` null or a villager, `law_id` an existing law and required exactly
       when `act` is `broke_law`, `penalty` a fine or confiscation paid to the victim or village.
+    - `contract`: `{party, party_gives, village_gives, period_days, duration_days, notice_days,
+      auto_pay}`, a contract between `party` (who must be the proposer) and the village.
     """
     problem = topic_problem(topic)
     if problem is not None:
         return problem
-    if topic == "law":
-        return _law_payload_problem(ctx, state, payload)
-    return _sanction_problem(ctx, state, payload)
+    if not isinstance(payload, Mapping):
+        return "payload must be an object"
+    return _PAYLOAD_CHECKS[topic](ctx, state, payload, proposer)
+
+
+def text_problem(ctx: Context, topic: str, text: str) -> str | None:
+    """`empty_text`, or `text_too_long` for a resolution over `proposal_text_max_chars`."""
+    if not text.strip():
+        return "empty_text"
+    if topic == "proposal" and len(text.strip()) > ctx.config.proposal_text_max_chars:
+        return "text_too_long"
+    return None
+
+
+def _proposal_problem(
+    ctx: Context, state: WorldState, payload: Mapping[str, Any], proposer: str | None
+) -> str | None:
+    return "proposal takes no payload" if payload else None
+
+
+def _office_payload_problem(
+    ctx: Context, state: WorldState, payload: Mapping[str, Any], proposer: str | None
+) -> str | None:
+    op = payload.get("op")
+    if op == "create":
+        problem = _keys_problem(payload, ("op", "office"))
+        if problem:
+            return problem
+        draft = draft_office(payload["office"])
+        return draft if isinstance(draft, str) else offices.office_problem(ctx, state, draft)
+    if op == "amend":
+        problem = _keys_problem(payload, ("op", "office_id", "change")) or _known_office_problem(
+            state, payload["office_id"]
+        )
+        if problem:
+            return problem
+        change = payload["change"]
+        if not isinstance(change, Mapping):
+            return "change must be an object"
+        found = offices.amended(ctx, state, payload["office_id"], change)
+        return found if isinstance(found, str) else None
+    if op == "abolish":
+        return _keys_problem(payload, ("op", "office_id")) or _known_office_problem(
+            state, payload["office_id"]
+        )
+    return f"op must be one of {', '.join(OFFICE_OPS)}"
+
+
+def _known_office_problem(state: WorldState, office_id: object) -> str | None:
+    if not isinstance(office_id, str) or office_id not in state.offices:
+        return "unknown office"
+    return None
+
+
+def _election_problem(
+    ctx: Context, state: WorldState, payload: Mapping[str, Any], proposer: str | None
+) -> str | None:
+    keys = set(payload)
+    if keys not in (set(ASSIGN_KEYS), set(REMOVE_KEYS)):
+        return f"payload needs exactly {', '.join(ASSIGN_KEYS)} or {', '.join(REMOVE_KEYS)}"
+    problem = _known_office_problem(state, payload["office_id"])
+    if problem:
+        return problem
+    office = state.offices[payload["office_id"]]
+    holders = office.holder_ids()
+    if "remove" in payload:
+        return None if payload["remove"] in holders else "remove must name a holder"
+    candidate = payload["assign"]
+    found = state.villagers.get(candidate) if isinstance(candidate, str) else None
+    if found is None or not found.adult or found.model is None:
+        return "candidate must be an adult with a model"
+    replaces = payload["replaces"]
+    if replaces is not None and replaces not in holders:
+        return "replaces must name a holder"
+    if replaces is None and candidate not in holders and len(holders) >= office.seats:
+        return "office is full: replaces must name a holder"
+    return None
+
+
+def _project_problem(
+    ctx: Context, state: WorldState, payload: Mapping[str, Any], proposer: str | None
+) -> str | None:
+    if set(payload) not in ({"build"}, {"goal"}):
+        return "payload needs exactly build or goal"
+    if "goal" in payload:
+        goal = payload["goal"]
+        if not isinstance(goal, str):
+            return "goal must be text"
+        if not goal.strip():
+            return "empty goal"
+        if len(goal.strip()) > ctx.config.proposal_text_max_chars:
+            return "goal too long"
+        return None
+    kind = payload["build"]
+    if not isinstance(kind, str) or kind not in ctx.registry.buildings:
+        return "unknown building"
+    if proposer is None:
+        return None
+    villager = state.villagers.get(proposer)
+    if villager is None:
+        return "proposer is gone"
+    if not ctx.available(state, villager, kind):
+        return "building not available to the proposer"
+    return None
+
+
+def _whole(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _bundle(items: object) -> Bundle | None:
+    """`items` (item -> whole quantity) as a sorted bundle, or None if malformed."""
+    if not isinstance(items, Mapping) or not all(
+        isinstance(item, str) and _whole(qty) for item, qty in items.items()
+    ):
+        return None
+    return tuple(sorted(items.items()))
+
+
+def _contract_terms(payload: Mapping[str, Any]) -> ContractTerms | str:
+    """The terms of a contract payload, or why they are malformed."""
+    gives, gets = _bundle(payload["party_gives"]), _bundle(payload["village_gives"])
+    if gives is None:
+        return "party_gives must map items to whole quantities"
+    if gets is None:
+        return "village_gives must map items to whole quantities"
+    if not _whole(payload["period_days"]):
+        return "period_days must be a whole number"
+    for key in ("duration_days", "notice_days"):
+        if payload[key] is not None and not _whole(payload[key]):
+            return f"{key} must be a whole number or null"
+    if not isinstance(payload["auto_pay"], bool):
+        return "auto_pay must be true or false"
+    return ContractTerms(
+        gives,
+        gets,
+        payload["period_days"],
+        payload["duration_days"],
+        payload["notice_days"],
+        payload["auto_pay"],
+    )
+
+
+def _contract_payload_problem(
+    ctx: Context, state: WorldState, payload: Mapping[str, Any], proposer: str | None
+) -> str | None:
+    problem = _keys_problem(payload, CONTRACT_KEYS)
+    if problem:
+        return problem
+    party = payload["party"]
+    if not isinstance(party, str):
+        return "party must be a villager"
+    if proposer is not None and proposer != party:
+        return "the proposer must be the party"
+    terms = _contract_terms(payload)
+    if isinstance(terms, str):
+        return terms
+    return contracts.contract_problem(ctx, state, party, VILLAGE, terms)
 
 
 def _keys_problem(payload: Mapping[str, Any], required: tuple[str, ...]) -> str | None:
@@ -153,7 +423,9 @@ def _keys_problem(payload: Mapping[str, Any], required: tuple[str, ...]) -> str 
     return None
 
 
-def _law_payload_problem(ctx: Context, state: WorldState, payload: Mapping[str, Any]) -> str | None:
+def _law_payload_problem(
+    ctx: Context, state: WorldState, payload: Mapping[str, Any], proposer: str | None
+) -> str | None:
     op = payload.get("op")
     if op == "enact":
         return _keys_problem(payload, ("op", "law")) or _draft_problem(ctx, payload["law"])
@@ -246,7 +518,9 @@ def _trial_penalty(ctx: Context, penalty: object) -> Penalty | str:
     return law_problem(ctx, law) or found
 
 
-def _sanction_problem(ctx: Context, state: WorldState, payload: Mapping[str, Any]) -> str | None:
+def _sanction_problem(
+    ctx: Context, state: WorldState, payload: Mapping[str, Any], proposer: str | None
+) -> str | None:
     problem = _keys_problem(payload, SANCTION_KEYS)
     if problem:
         return problem
@@ -263,6 +537,18 @@ def _sanction_problem(ctx: Context, state: WorldState, payload: Mapping[str, Any
         return "unknown law"
     penalty = _trial_penalty(ctx, payload["penalty"])
     return penalty if isinstance(penalty, str) else None
+
+
+PayloadCheck = Callable[[Context, WorldState, Mapping[str, Any], str | None], str | None]
+_PAYLOAD_CHECKS: dict[str, PayloadCheck] = {
+    "proposal": _proposal_problem,
+    "law": _law_payload_problem,
+    "office": _office_payload_problem,
+    "election": _election_problem,
+    "project": _project_problem,
+    "sanction": _sanction_problem,
+    "contract": _contract_payload_problem,
+}
 
 
 def _law_gone(state: WorldState, topic: str, payload: Mapping[str, Any]) -> bool:
@@ -311,11 +597,14 @@ def _call_problem(ctx: Context, state: WorldState, intent: CallMeeting) -> str |
     problem = topic_problem(intent.topic)
     if problem:
         return problem
-    problem = payload_problem(ctx, state, intent.topic, intent.payload)
+    problem = payload_problem(ctx, state, intent.topic, intent.payload, intent.actor)
     if problem:
         return f"bad_payload:{problem}"
-    if not intent.text.strip():
-        return "empty_text"
+    problem = text_problem(ctx, intent.topic, intent.text)
+    if problem:
+        return problem
+    if _hall_busy(ctx, state, hall, state.tick + _ticks(ctx, ctx.config.meeting_notice_hours)):
+        return "hall_busy"
     meetings = state.meetings
     if any(m.town_hall == hall.id for m in meetings.pending.values()):
         return "meeting_pending"
@@ -334,6 +623,13 @@ def _call_problem(ctx: Context, state: WorldState, intent: CallMeeting) -> str |
     return None
 
 
+def _hall_busy(ctx: Context, state: WorldState, hall: Building, at_tick: int) -> bool:
+    """Whether the assembly starts at `at_tick` at `hall`."""
+    from pericles.core import assembly  # the assembly builds on meetings
+
+    return assembly.next_tick(ctx, state) == at_tick and assembly.hall(ctx, state) == hall.id
+
+
 def _ticks_or_zero(ctx: Context, hours: float) -> int:
     return 0 if hours == 0 else _ticks(ctx, hours)
 
@@ -347,15 +643,15 @@ def call(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> No
     assert hall is not None
     meetings = state.meetings
     meetings.next_meeting += 1
-    meeting = Meeting(
-        id=f"meeting-{meetings.next_meeting}",
-        caller=intent.actor,
-        topic=intent.topic,
-        text=intent.text.strip(),
-        payload=_plain(intent.payload),
-        at_tick=state.tick + _ticks(ctx, ctx.config.meeting_notice_hours),
-        town_hall=hall.id,
-        invited=[v.id for v in _model_adults(state)],
+    meeting = Meeting.single(
+        f"meeting-{meetings.next_meeting}",
+        intent.actor,
+        intent.topic,
+        intent.text.strip(),
+        _plain(intent.payload),
+        state.tick + _ticks(ctx, ctx.config.meeting_notice_hours),
+        hall.id,
+        [v.id for v in _model_adults(state)],
     )
     meetings.pending[meeting.id] = meeting
     meetings.last_call[intent.actor] = state.tick
@@ -372,6 +668,7 @@ def call(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> No
         at_tick=meeting.at_tick,
         town_hall=meeting.town_hall,
         invited=list(meeting.invited),
+        assembly=meeting.assembly,
     )
     board.pin(ctx, state, sink, meeting.caller, meeting.text)
 
@@ -391,16 +688,18 @@ def _model_adults(state: WorldState) -> list[Villager]:
 
 
 def _failure(ctx: Context, state: WorldState, meeting: Meeting) -> str | None:
-    """Why `meeting` cannot be held now, or None."""
-    if meeting.caller not in state.villagers:
+    """Why `meeting` cannot be held now, or None. An ad-hoc meeting also fails when its law is
+    gone or its topic is no longer valid; an assembly's items are judged one by one."""
+    if not meeting.assembly and meeting.caller not in state.villagers:
         return "caller_dead"
     hall = state.buildings.get(meeting.town_hall)
     if hall is None or not hall.complete:
         return "town_hall_gone"
-    if _law_gone(state, meeting.topic, meeting.payload):
-        return "law_gone"
-    if payload_problem(ctx, state, meeting.topic, meeting.payload):
-        return "invalid_payload"
+    for item in [] if meeting.assembly else meeting.agenda:
+        if _law_gone(state, item.topic, item.payload):
+            return "law_gone"
+        if payload_problem(ctx, state, item.topic, item.payload, item.proposer):
+            return "invalid_payload"
     return None
 
 
@@ -450,61 +749,138 @@ def hold(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> No
     if reason is not None:
         return _fail(state, meeting, reason, sink, attendees)
     del state.meetings.pending[meeting.id]
-    _speeches(ctx, intent, meeting, attendees, sink)
-    yes, no = _count(intent, meeting, attendees, sink)
+    for item in meeting.agenda:
+        _sit(ctx, state, intent, meeting, item, attendees, sink)
+
+
+def _hearing(
+    intent: HoldMeeting, meeting: Meeting, item: AgendaItem
+) -> tuple[tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]]:
+    """The speeches and votes `item` heard: its own hearing if sent, else (ad-hoc meetings
+    only) the intent's own speeches and votes."""
+    for hearing in intent.hearings:
+        if hearing.item == item.id:
+            return hearing.speeches, hearing.votes
+    return ((), ()) if meeting.assembly else (intent.speeches, intent.votes)
+
+
+def _sit(
+    ctx: Context,
+    state: WorldState,
+    intent: HoldMeeting,
+    meeting: Meeting,
+    item: AgendaItem,
+    attendees: list[str],
+    sink: EventSink,
+) -> None:
+    """Hear `item`'s speeches and votes, give its result and, if it passed, carry it out."""
+    speeches, votes = _hearing(intent, meeting, item)
+    heard = [(who, text) for who, text in speeches if who in attendees and text.strip()]
+    for order, (speaker, text) in enumerate(heard[: ctx.config.max_meeting_speeches]):
+        sink.emit(
+            "meeting_speech",
+            meeting=meeting.id,
+            item=item.id,
+            speaker=speaker,
+            text=text,
+            order=order,
+        )
+    cast: dict[str, str] = {}
+    for voter, vote in votes:
+        if voter in attendees and vote in VOTES and voter not in cast:
+            cast[voter] = vote
+            sink.emit("meeting_vote", meeting=meeting.id, item=item.id, voter=voter, vote=vote)
+    yes, no = list(cast.values()).count("yes"), list(cast.values()).count("no")
     passed = yes > len(attendees) - yes  # more than half the attendees
     sink.emit(
         "meeting_result",
         meeting=meeting.id,
+        item=item.id,
         passed=passed,
         yes=yes,
         no=no,
         abstain=len(attendees) - yes - no,
         attendees=len(attendees),
     )
+    payload = item.payload
+    if item.topic == "election" and "assign" in payload and payload["assign"] not in attendees:
+        return _lapse(meeting, item, "candidate_absent", sink)
     if passed:
-        _carry_out(ctx, state, meeting, attendees, sink)
+        _carry_out(ctx, state, meeting, item, attendees, sink)
 
 
-def _speeches(
-    ctx: Context, intent: HoldMeeting, meeting: Meeting, attendees: list[str], sink: EventSink
-) -> None:
-    heard = [(who, text) for who, text in intent.speeches if who in attendees and text.strip()]
-    for order, (speaker, text) in enumerate(heard[: ctx.config.max_meeting_speeches]):
-        sink.emit("meeting_speech", meeting=meeting.id, speaker=speaker, text=text, order=order)
-
-
-def _count(
-    intent: HoldMeeting, meeting: Meeting, attendees: list[str], sink: EventSink
-) -> tuple[int, int]:
-    """Emit each attendee's first valid vote; return the yes and no counts."""
-    cast: dict[str, str] = {}
-    for voter, vote in intent.votes:
-        if voter in attendees and vote in VOTES and voter not in cast:
-            cast[voter] = vote
-            sink.emit("meeting_vote", meeting=meeting.id, voter=voter, vote=vote)
-    tally = list(cast.values())
-    return tally.count("yes"), tally.count("no")
+def _lapse(meeting: Meeting, item: AgendaItem, reason: str, sink: EventSink) -> None:
+    sink.emit(LAPSED, item=item.id, meeting=meeting.id, reason=reason)
 
 
 def _carry_out(
-    ctx: Context, state: WorldState, meeting: Meeting, attendees: list[str], sink: EventSink
+    ctx: Context,
+    state: WorldState,
+    meeting: Meeting,
+    item: AgendaItem,
+    attendees: list[str],
+    sink: EventSink,
 ) -> None:
-    payload = meeting.payload
-    if meeting.topic == "sanction":
-        penalty = _trial_penalty(ctx, payload["penalty"])
-        assert isinstance(penalty, Penalty)  # validated when the meeting started
-        apply_penalty(
-            ctx,
-            state,
-            payload["accused"],
-            penalty,
-            payload["law_id"],
-            TRIAL,
-            payload["victim"],
-            sink,
-        )
-        return
+    """Carry out passed `item` on the world as the items before it left it; an item that is no
+    longer valid lapses instead."""
+    problem = payload_problem(ctx, state, item.topic, item.payload, item.proposer)
+    if problem:
+        return _lapse(meeting, item, f"invalid_payload:{problem}", sink)
+    _OUTCOMES[item.topic](ctx, state, meeting, item, attendees, sink)
+    return None
+
+
+def _body(meeting: Meeting) -> str:
+    return "The assembly" if meeting.assembly else "The meeting"
+
+
+def _name(state: WorldState, villager: str) -> str:
+    return state.villagers[villager].name
+
+
+def _resolution(
+    ctx: Context,
+    state: WorldState,
+    meeting: Meeting,
+    item: AgendaItem,
+    attendees: list[str],
+    sink: EventSink,
+) -> None:
+    sink.emit("resolution_passed", meeting=meeting.id, item=item.id, text=item.text)
+
+
+def _sanction(
+    ctx: Context,
+    state: WorldState,
+    meeting: Meeting,
+    item: AgendaItem,
+    attendees: list[str],
+    sink: EventSink,
+) -> None:
+    payload = item.payload
+    penalty = _trial_penalty(ctx, payload["penalty"])
+    assert isinstance(penalty, Penalty)  # validated just before
+    apply_penalty(
+        ctx,
+        state,
+        payload["accused"],
+        penalty,
+        payload["law_id"],
+        TRIAL,
+        payload["victim"],
+        sink,
+    )
+
+
+def _law(
+    ctx: Context,
+    state: WorldState,
+    meeting: Meeting,
+    item: AgendaItem,
+    attendees: list[str],
+    sink: EventSink,
+) -> None:
+    payload = item.payload
     op = payload["op"]
     if op == "repeal":
         if repeal(ctx, state, payload["law_id"], "villagers", meeting.id, sink) is None:
@@ -526,6 +902,144 @@ def _carry_out(
     current = state.laws[law_id]
     for vid in attendees:
         learn(state, vid, current.id, current.version, MEETING, sink)
+
+
+def _office(
+    ctx: Context,
+    state: WorldState,
+    meeting: Meeting,
+    item: AgendaItem,
+    attendees: list[str],
+    sink: EventSink,
+) -> None:
+    payload = item.payload
+    op = payload["op"]
+    if op == "abolish":
+        office_id = payload["office_id"]
+        name = state.offices[office_id].name
+        offices.abolish(ctx, state, office_id, meeting.id, sink)
+        return board.pin(
+            ctx, state, sink, VILLAGE, f"{_body(meeting)} abolished {office_id} {name}."
+        )
+    if op == "create":
+        draft = draft_office(payload["office"])
+        assert isinstance(draft, Office)  # validated just before
+        offices.create(ctx, state, draft, meeting.id, sink)
+        office_id, verb = f"office-{state.next_office}", "created"
+    else:
+        office_id, verb = payload["office_id"], "amended"
+        offices.amend(ctx, state, office_id, payload["change"], meeting.id, sink)
+    for vid in attendees:
+        offices.learn_office(state, vid, office_id, MEETING, sink)
+    name = state.offices[office_id].name
+    board.pin(ctx, state, sink, VILLAGE, f"{_body(meeting)} {verb} {office_id} {name}.")
+    return None
+
+
+def _election(
+    ctx: Context,
+    state: WorldState,
+    meeting: Meeting,
+    item: AgendaItem,
+    attendees: list[str],
+    sink: EventSink,
+) -> None:
+    payload = item.payload
+    office_id = payload["office_id"]
+    office = f"{office_id} {state.offices[office_id].name}"
+    if "remove" in payload:
+        holder = payload["remove"]
+        offices.unseat(state, office_id, holder, "removed", sink)
+        text = f"{_name(state, holder)} was removed from {office}."
+    else:
+        candidate, replaces = payload["assign"], payload["replaces"]
+        instead = "" if replaces in (None, candidate) else f" in place of {_name(state, replaces)}"
+        offices.seat(ctx, state, office_id, candidate, replaces, meeting.id, sink)
+        text = f"{_name(state, candidate)} was elected to {office}{instead}."
+    for vid in attendees:
+        offices.learn_office(state, vid, office_id, MEETING, sink)
+    board.pin(ctx, state, sink, VILLAGE, text)
+
+
+def _project(
+    ctx: Context,
+    state: WorldState,
+    meeting: Meeting,
+    item: AgendaItem,
+    attendees: list[str],
+    sink: EventSink,
+) -> None:
+    payload = item.payload
+    if "goal" in payload:
+        state.next_goal += 1
+        goal = Goal(f"goal-{state.next_goal}", payload["goal"].strip(), meeting.id, state.tick)
+        state.goals[goal.id] = goal
+        sink.emit("goal_set", goal=goal.to_dict())
+        return board.pin(ctx, state, sink, VILLAGE, f"Goal: {goal.text}")
+    kind = payload["build"]
+    hall = state.buildings[meeting.town_hall]
+    origin = free_origin_near(ctx, state, kind, hall.origin)
+    if origin is None:
+        sink.emit("project_failed", meeting=meeting.id, item=item.id, reason="no_site")
+        return None
+    building = place_site(ctx, state, kind, origin, Ownership(COMMUNAL), item.proposer, sink)
+    assert building is not None  # the origin is free
+    sink.emit(
+        "project_placed",
+        meeting=meeting.id,
+        item=item.id,
+        building=building,
+        kind=kind,
+        origin=list(origin),
+    )
+    where = f"{origin.x},{origin.y}"
+    board.pin(
+        ctx, state, sink, VILLAGE, f"{_body(meeting)} placed a {kind} site {building} at {where}."
+    )
+    return None
+
+
+def _items_text(items: Bundle) -> str:
+    return ", ".join(f"{qty} {item}" for item, qty in items)
+
+
+def _contract(
+    ctx: Context,
+    state: WorldState,
+    meeting: Meeting,
+    item: AgendaItem,
+    attendees: list[str],
+    sink: EventSink,
+) -> None:
+    payload = item.payload
+    terms = _contract_terms(payload)
+    assert isinstance(terms, ContractTerms)  # validated just before
+    party = payload["party"]
+    if contracts.make(ctx, state, party, VILLAGE, terms, meeting.id, sink) is not None:
+        return
+    gives = [
+        f"{who} gives {_items_text(items)}"
+        for who, items in ((_name(state, party), terms.gives), ("the village", terms.gets))
+        if items
+    ]
+    every = "day" if terms.period_days == 1 else f"{terms.period_days} days"
+    text = (
+        f"contract-{state.next_contract} made with the village: {' and '.join(gives)} "
+        f"every {every}."
+    )
+    board.pin(ctx, state, sink, VILLAGE, text)
+
+
+Outcome = Callable[[Context, WorldState, Meeting, AgendaItem, list[str], EventSink], None]
+_OUTCOMES: dict[str, Outcome] = {
+    "proposal": _resolution,
+    "law": _law,
+    "office": _office,
+    "election": _election,
+    "project": _project,
+    "sanction": _sanction,
+    "contract": _contract,
+}
 
 
 def settle(ctx: Context, state: WorldState, sink: EventSink) -> None:

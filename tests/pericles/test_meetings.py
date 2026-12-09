@@ -35,6 +35,7 @@ LAW_DRAFT: dict[str, Any] = {
 }
 ENACT = {"op": "enact", "law": LAW_DRAFT}
 YES, NO, ABSTAIN = "yes", "no", "abstain"
+I1 = "meeting-1/1"  # the one agenda item of an ad-hoc meeting-1
 
 
 def world(make_world: MakeWorld) -> WorldState:
@@ -126,6 +127,7 @@ def test_valid_call_emits_everything(registry: Registry, make_world: MakeWorld) 
         "at_tick": NOTICE,
         "town_hall": "h0",
         "invited": ["a", "b", "c", "d", "f"],
+        "assembly": False,
     }
     (post,) = of(events, "board_posted")
     assert post["actor"] == "a" and post["text"] == "Let us agree a rule."
@@ -140,8 +142,8 @@ def test_valid_call_emits_everything(registry: Registry, make_world: MakeWorld) 
         ("s", "law", ENACT, "no_model"),
         ("k", "law", ENACT, "too_young"),
         ("f", "law", ENACT, "not_at_town_hall"),
-        ("a", "election", {}, "topic_not_supported"),
-        ("a", "office", {}, "topic_not_supported"),
+        ("a", "election", {}, "bad_payload"),
+        ("a", "office", {}, "bad_payload"),
         ("a", "chat", {}, "unknown_topic"),
         ("a", "law", {"op": "enact"}, "bad_payload"),
         ("a", "law", {"op": "burn", "law_id": "law-1"}, "bad_payload"),
@@ -209,12 +211,20 @@ def test_meeting_passes_law_and_attendees_learn(registry: Registry, make_world: 
     speeches = (("b", "Good idea."), ("a", "Agreed."))
     events = hold(engine, state, speeches=speeches, votes=(*everyone(YES, "abc"), ("d", NO)))
     assert of(events, "meeting_speech") == [
-        {"meeting": "meeting-1", "speaker": "b", "text": "Good idea.", "order": 0},
-        {"meeting": "meeting-1", "speaker": "a", "text": "Agreed.", "order": 1},
+        {"meeting": "meeting-1", "item": I1, "speaker": "b", "text": "Good idea.", "order": 0},
+        {"meeting": "meeting-1", "item": I1, "speaker": "a", "text": "Agreed.", "order": 1},
     ]
     assert [d["voter"] for d in of(events, "meeting_vote")] == ["a", "b", "c", "d"]
     assert of(events, "meeting_result") == [
-        {"meeting": "meeting-1", "passed": True, "yes": 3, "no": 1, "abstain": 0, "attendees": 4}
+        {
+            "meeting": "meeting-1",
+            "item": I1,
+            "passed": True,
+            "yes": 3,
+            "no": 1,
+            "abstain": 0,
+            "attendees": 4,
+        }
     ]
     (enacted,) = of(events, "law_enacted")
     assert enacted["by"] == "villagers" and enacted["meeting"] == "meeting-1"
@@ -284,6 +294,7 @@ def test_abstain_counts_as_not_yes(registry: Registry, make_world: MakeWorld) ->
     (result,) = of(hold(engine, state, votes=votes), "meeting_result")
     assert result == {
         "meeting": "meeting-1",
+        "item": I1,
         "passed": False,
         "yes": 2,
         "no": 0,

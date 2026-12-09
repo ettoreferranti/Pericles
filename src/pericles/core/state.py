@@ -265,6 +265,23 @@ def _rng_from_json(data: Mapping[str, Any]) -> random.Random:
     return rng
 
 
+@dataclass(frozen=True)
+class Goal:
+    """A communal goal a meeting set (REQ-SOC-006 AC3), visible to all."""
+
+    id: str
+    text: str
+    meeting: str
+    tick: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "text": self.text, "meeting": self.meeting, "tick": self.tick}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Goal:
+        return cls(str(data["id"]), str(data["text"]), str(data["meeting"]), int(data["tick"]))
+
+
 @dataclass
 class WorldState:
     seed: int
@@ -313,6 +330,9 @@ class WorldState:
     # Contracts (M3d): those in force, by id, and the id counter.
     contracts: dict[str, Contract] = field(default_factory=dict)
     next_contract: int = 0
+    # Communal goals set by meetings (M3d), by id, and the id counter.
+    goals: dict[str, Goal] = field(default_factory=dict)
+    next_goal: int = 0
 
     @classmethod
     def new(
@@ -395,6 +415,8 @@ class WorldState:
                 self.contracts[k].to_dict() for k in sorted(self.contracts, key=_by_number)
             ],
             "next_contract": self.next_contract,
+            "goals": [self.goals[k].to_dict() for k in sorted(self.goals, key=_by_number)],
+            "next_goal": self.next_goal,
         }
 
     @classmethod
@@ -471,6 +493,8 @@ class WorldState:
             },
             contracts={c.id: c for c in (Contract.from_dict(x) for x in data.get("contracts", ()))},
             next_contract=int(data.get("next_contract", 0)),
+            goals={g.id: g for g in (Goal.from_dict(x) for x in data.get("goals", ()))},
+            next_goal=int(data.get("next_goal", 0)),
         )
 
     def digest(self) -> str:

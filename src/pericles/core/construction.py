@@ -91,17 +91,55 @@ def place_building(ctx: Context, state: WorldState, intent: Intent, sink: EventS
         return reject(sink, intent, problem)
     if not near(villager.pos, tiles):
         return reject(sink, intent, "not_at_location")
+    place_site(ctx, state, definition.id, origin, ownership, villager.id, sink)
+    return None
+
+
+def place_site(
+    ctx: Context,
+    state: WorldState,
+    kind: str,
+    origin: Coord,
+    ownership: Ownership,
+    actor: str,
+    sink: EventSink,
+) -> str | None:
+    """Place a site of `kind` at `origin` for `actor` (`site_placed`) and return its id, or None
+    if it cannot stand there."""
+    if site_problem(ctx, state, ctx.registry.buildings[kind], origin) is not None:
+        return None
     building_id = f"b{state.next_building}"
     state.next_building += 1
-    state.buildings[building_id] = Building(building_id, definition.id, origin, ownership)
+    state.buildings[building_id] = Building(building_id, kind, origin, ownership)
     sink.emit(
         "site_placed",
-        actor=villager.id,
+        actor=actor,
         building=building_id,
-        kind=definition.id,
+        kind=kind,
         origin=list(origin),
         ownership=ownership.to_dict(),
     )
+    return building_id
+
+
+def free_origin_near(ctx: Context, state: WorldState, kind: str, center: Coord) -> Coord | None:
+    """The first origin where a site of `kind` can stand, searching outwards from `center` by
+    Manhattan ring and, within a ring, by row then column; None if there is none on the map."""
+    definition = ctx.registry.buildings[kind]
+    tilemap = state.tilemap
+    for ring in range(tilemap.width + tilemap.height):
+        found = sorted(
+            (
+                Coord(center.x + dx, center.y + dy)
+                for dx in range(-ring, ring + 1)
+                for dy in {ring - abs(dx), abs(dx) - ring}
+            ),
+            key=lambda c: (c.y, c.x),
+        )
+        for origin in found:
+            if tilemap.in_bounds(origin) and site_problem(ctx, state, definition, origin) is None:
+                return origin
+    return None
 
 
 def _site(

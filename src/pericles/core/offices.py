@@ -169,6 +169,88 @@ class Office:
         )
 
 
+DRAFT_KEYS = ("name", "duties", "seats", "pay", "term_days", "permissions", "stores")
+PAY_KEYS = ("item", "qty", "every_days", "source")
+PERMISSION_KEYS = ("kind", "max_hours", "item", "limit", "every_days")
+
+
+def _whole(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _pay_shape(pay: object) -> str | None:
+    if pay is None:
+        return None
+    if (
+        not isinstance(pay, Mapping)
+        or not {"item", "qty", "every_days"} <= set(pay) <= set(PAY_KEYS)
+        or not isinstance(pay["item"], str)
+        or not isinstance(pay.get("source", VILLAGE), str)
+    ):
+        return "pay needs item, qty and every_days"
+    if not (_whole(pay["qty"]) and _whole(pay["every_days"])):
+        return "pay qty and every_days must be whole numbers"
+    return None
+
+
+def _permission_shape(permission: object) -> str | None:
+    if not isinstance(permission, Mapping) or not isinstance(permission.get("kind"), str):
+        return "a permission needs a kind"
+    unknown = sorted(set(permission) - set(PERMISSION_KEYS))
+    if unknown:
+        return f"unknown permission field {unknown[0]!r}"
+    checks = (
+        ("max_hours", _number),
+        ("item", lambda v: isinstance(v, str)),
+        ("limit", _whole),
+        ("every_days", _whole),
+    )
+    for key, ok in checks:
+        if permission.get(key) is not None and not ok(permission[key]):
+            return f"permission {key} is malformed"
+    return None
+
+
+def field_problem(key: str, value: object) -> str | None:
+    """Why `value` is not a well-formed `key` of an office draft or change, or None. Only the
+    shape is checked here; the rules are `office_problem`'s."""
+    if key in ("name", "duties"):
+        return None if isinstance(value, str) else f"{key} must be text"
+    if key == "seats":
+        return None if _whole(value) else "seats must be a whole number"
+    if key == "term_days":
+        return None if value is None or _whole(value) else "term_days must be a whole number"
+    if key == "pay":
+        return _pay_shape(value)
+    if key == "permissions":
+        if not isinstance(value, list):
+            return "permissions must be a list"
+        return next((p for p in map(_permission_shape, value) if p), None)
+    if key == "stores":
+        if not isinstance(value, list) or not all(isinstance(b, str) for b in value):
+            return "stores must be a list of building ids"
+        return None
+    return f"unknown office field {key!r}"
+
+
+def draft_office(draft: object) -> Office | str:
+    """The `Office` a villager's draft (name, duties and optionally seats, pay, term_days,
+    permissions and stores) describes, or why it is malformed. Never raises."""
+    if not isinstance(draft, Mapping):
+        return "office must be an object"
+    unknown = sorted(set(draft) - set(DRAFT_KEYS))
+    if unknown:
+        return f"unknown office field {unknown[0]!r}"
+    if "name" not in draft or "duties" not in draft:
+        return "office needs name and duties"
+    problem = next((p for p in (field_problem(k, v) for k, v in draft.items()) if p), None)
+    return problem or Office.from_dict(draft)
+
+
 def _is_store(ctx: Context, state: WorldState, building_id: str) -> bool:
     building = state.buildings.get(building_id)
     return building is not None and storage_capacity(ctx.registry, building) > 0
@@ -260,16 +342,11 @@ def create(
     return None
 
 
-def amend(
-    ctx: Context,
-    state: WorldState,
-    office_id: str,
-    change: Mapping[str, Any],
-    meeting: str | None,
-    sink: EventSink,
-) -> str | None:
-    """Amend `office_id` with `change` (any of `CHANGE_KEYS`, in record form); its holders keep
-    their seats and terms. Return a rejection reason or None."""
+def amended(
+    ctx: Context, state: WorldState, office_id: str, change: Mapping[str, Any]
+) -> Office | str:
+    """`office_id` as `change` (any of `CHANGE_KEYS`, in record form) would leave it, or why the
+    change is refused. Never raises on a malformed change; changes nothing."""
     current = state.offices.get(office_id)
     if current is None:
         return "unknown_office"
@@ -278,6 +355,9 @@ def amend(
     unknown = sorted(set(change) - set(CHANGE_KEYS))
     if unknown:
         return f"unknown change {unknown[0]!r}"
+    shape = next((p for p in (field_problem(k, v) for k, v in change.items()) if p), None)
+    if shape:
+        return shape
     merged = current.to_dict()
     merged.update(change)
     candidate = Office.from_dict(merged)
@@ -286,13 +366,29 @@ def amend(
         return problem
     if candidate.seats < len(current.holders):
         return "seats_below_holders"
-    amended = _trimmed(candidate)
-    state.offices[office_id] = amended
-    sink.emit("office_amended", office=amended.to_dict(), change=dict(change), meeting=meeting)
-    dropped = [store for store in current.stores if store not in amended.stores]
-    for seat in amended.holders:
+    return _trimmed(candidate)
+
+
+def amend(
+    ctx: Context,
+    state: WorldState,
+    office_id: str,
+    change: Mapping[str, Any],
+    meeting: str | None,
+    sink: EventSink,
+) -> str | None:
+    """Amend `office_id` with `change` (see `amended`); its holders keep their seats and terms.
+    Return a rejection reason or None."""
+    new = amended(ctx, state, office_id, change)
+    if isinstance(new, str):
+        return new
+    current = state.offices[office_id]
+    state.offices[office_id] = new
+    sink.emit("office_amended", office=new.to_dict(), change=dict(change), meeting=meeting)
+    dropped = [store for store in current.stores if store not in new.stores]
+    for seat in new.holders:
         _drop_views(state, dropped, seat.villager)
-        _first_views(state, amended, seat.villager)
+        _first_views(state, new, seat.villager)
     return None
 
 

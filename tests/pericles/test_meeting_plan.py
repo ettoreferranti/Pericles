@@ -72,7 +72,7 @@ def view_of(registry: Registry, state: WorldState) -> View:
 
 
 def invite(state: WorldState, *who: str, at: int = 120, meeting: str = "meeting-1") -> Meeting:
-    called = Meeting(meeting, "b", "law", "A rule.", ENACT, at, "h0", list(who))
+    called = Meeting.single(meeting, "b", "law", "A rule.", ENACT, at, "h0", list(who))
     state.meetings.pending[meeting] = called
     return called
 
