@@ -12,12 +12,14 @@ from pathlib import Path
 from pericles.agents.config import MINUTES_PER_HOUR, RELIEFS, day_and_year
 from pericles.agents.memories import MemoryItem
 from pericles.agents.opinions import Opinion
-from pericles.agents.plan import Catalog, Plan, uses_law_vocabulary
-from pericles.agents.social import Post
+from pericles.agents.plan import Catalog, Plan, uses_institutions, uses_law_vocabulary
+from pericles.agents.social import ASSEMBLY_REPORT_TEXT, Post
 from pericles.agents.view import View
 from pericles.core.buildings import COMMUNAL, Building, remaining_cost
-from pericles.core.laws import Law
+from pericles.core.contracts import Contract
+from pericles.core.laws import RULE_ACTIONS, Law
 from pericles.core.lifecycle import age_days
+from pericles.core.offices import VILLAGE, Office, Pay, Permission
 from pericles.core.state import Villager
 from pericles.core.watch import FOLLOW, GUARD, KEEP_WATCH
 from pericles.llm.types import Message
@@ -29,6 +31,9 @@ ALWAYS = 99  # a rank: sections at this rank are never trimmed
 RECIPES, NEARBY, MEMORIES, OPINIONS, STORES, FAMILY, BELONGINGS = 1, 2, 3, 4, 5, 6, 7
 LAWS = BELONGINGS + 1
 KIN_STATE, MEETINGS = LAWS + 1, LAWS + 2  # plan.v6 sections: trimmed after the rest, in this order
+# plan.v7 sections, trimmed after those, in this order: the report (also among the memories), the
+# offices known, the goals, one's contracts and seats, and the assembly line last.
+REPORT, OFFICES, VILLAGE_GOALS, CONTRACTS, OWN_OFFICE, ASSEMBLY = range(MEETINGS + 1, MEETINGS + 7)
 # The dialogue prompt's own ranks, first trimmed to last: teachables, memories (3), said lines.
 TEACHABLE, SAID = 1, 4
 # How a memory that was not witnessed is marked, by its source.
@@ -507,6 +512,162 @@ def _promises(view: View, villager: Villager) -> Section:
     return Section("Your promises", tuple(lines), ALWAYS)
 
 
+def _day(view: View, tick: int) -> int:
+    """The day of the year of `tick`, as "You" numbers today."""
+    return day_and_year(view.ctx.config.calendar, tick)[0]
+
+
+def _on(view: View, tick: int) -> str:
+    """'today', 'tomorrow' or 'day N' for a coming `tick`."""
+    calendar = view.ctx.config.calendar
+    days = calendar.time_of(tick).day - calendar.time_of(view.state.tick).day
+    if days == 0:
+        return "today"
+    return "tomorrow" if days == 1 else f"day {_day(view, tick)}"
+
+
+def _every(days: int) -> str:
+    return "every day" if days == 1 else f"every {days} days"
+
+
+def _items(bundle: Mapping[str, int]) -> str:
+    """'2 berries and 1 wood', or 'nothing'."""
+    return " and ".join(f"{qty} {item}" for item, qty in sorted(bundle.items())) or "nothing"
+
+
+def _assembly(view: View, villager: Villager) -> Section:
+    at_tick = view.next_assembly()
+    if at_tick is None:
+        return Section(
+            "Village assembly", ("Next assembly: none; there is no town hall.",), ASSEMBLY
+        )
+    minute = view.ctx.config.calendar.time_of(at_tick).minute_of_day
+    hour, minute = divmod(minute, MINUTES_PER_HOUR)
+    line = f"Next assembly: {_on(view, at_tick)} {hour}:{minute:02d} at the town hall."
+    item = view.queued_topic(villager)
+    if item is not None:
+        line += f" Your topic: {item.topic} \u2014 '{item.text}'"
+    return Section("Village assembly", (line,), ASSEMBLY)
+
+
+def _known_office(view: View, office: Office) -> str:
+    holders = " and ".join(
+        _name(view, seat.villager)
+        + ("" if seat.term_end_tick is None else f" until day {_day(view, seat.term_end_tick)}")
+        for seat in office.holders
+    )
+    seats = "1 seat" if office.seats == 1 else f"{office.seats} seats"
+    return f"- {office.id} {office.name} (held by {holders or 'nobody'}; {seats}): {office.duties}"
+
+
+def _offices(view: View, villager: Villager) -> Section:
+    lines = tuple(_known_office(view, office) for office in view.known_offices(villager))
+    return Section("Offices you know", lines, OFFICES)
+
+
+def _permission(permission: Permission) -> str:
+    if permission.kind == "detain":
+        return f"detain up to {permission.max_hours:g} h"
+    if permission.kind == "spend_communal":
+        every = _every(int(permission.every_days or 1))
+        return f"spend up to {permission.limit} {permission.item} {every} from the village store"
+    return permission.kind
+
+
+def _source(view: View, pay: Pay) -> str:
+    if pay.source == VILLAGE:
+        return "the village store"
+    building = view.state.buildings.get(pay.source)
+    return pay.source if building is None else f"{_store_name(view, building)} {building.id}"
+
+
+def _own_office(view: View, villager: Villager) -> Section:
+    lines = []
+    for office, seat in view.own_seats(villager):
+        end = seat.term_end_tick
+        line = f"You hold {office.id} {office.name}"
+        line += "." if end is None else f" until day {_day(view, end)}."
+        line += f" Duties: {office.duties}"
+        if office.permissions:
+            line += f" You may: {', '.join(_permission(p) for p in office.permissions)}."
+        pay = office.pay
+        if pay is None:
+            line += " Pay: none."
+        else:
+            line += (
+                f" Pay: {pay.qty} {pay.item} {_every(pay.every_days)} from {_source(view, pay)}."
+            )
+        lines.append(line)
+    return Section("Your office", tuple(lines), OWN_OFFICE)
+
+
+def _party(view: View, party: str) -> str:
+    return "the village" if party == VILLAGE else _name(view, party)
+
+
+def _gave(contract: Contract, party: str) -> str:
+    """What `party` delivered this period against what it owes: '1 of 2', or per item."""
+    owed = contract.gives[party]
+    done = contract.delivered.get(party, {})
+    if len(owed) == 1:
+        ((item, qty),) = owed.items()
+        return f"{done.get(item, 0)} of {qty}"
+    return " and ".join(f"{done.get(i, 0)} of {q} {i}" for i, q in sorted(owed.items()))
+
+
+def _contract_line(view: View, villager: Villager, contract: Contract) -> str:
+    me, other = villager.id, contract.other(villager.id)
+    them = _party(view, other)
+    end = contract.end_tick
+    until = "" if end is None else f" until day {_day(view, end)}"
+    terms = (
+        f"you give {_items(contract.gives[me])}, {them} gives {_items(contract.gives[other])}, "
+        f"{_every(contract.period_days)}{until}"
+    )
+    gave = [
+        f"{who} gave {_gave(contract, party)}"
+        for who, party in (("you", me), (them, other))
+        if contract.gives[party]
+    ]
+    return f"- {contract.id} with {them}: {terms}; this period {', '.join(gave)}."
+
+
+def _contracts(view: View, villager: Villager) -> Section:
+    lines = tuple(_contract_line(view, villager, c) for c in view.contracts_of(villager))
+    return Section("Your contracts", lines, CONTRACTS)
+
+
+def _village_goals(view: View) -> Section:
+    lines = tuple(f"- {g.id} (day {_day(view, g.tick)}): {g.text}" for g in view.goals())
+    return Section("Village goals", lines, VILLAGE_GOALS)
+
+
+def _report(view: View, villager: Villager) -> Section:
+    heard = view.last_report(villager)
+    if heard is None:
+        return Section("Last assembly report", (), REPORT)
+    text = heard.text.removeprefix(ASSEMBLY_REPORT_TEXT)
+    return Section(
+        "Last assembly report",
+        (f"Last assembly report (day {_day(view, heard.tick)}): {text}",),
+        REPORT,
+    )
+
+
+def _institutions(view: View, villager: Villager) -> list[Section]:
+    """plan.v7: the assembly line (only with the assembly on), then the offices known, one's
+    seats, contracts, the village goals and the last report heard, each when it has lines."""
+    found = [
+        _offices(view, villager),
+        _own_office(view, villager),
+        _contracts(view, villager),
+        _village_goals(view),
+        _report(view, villager),
+    ]
+    line = [_assembly(view, villager)] if view.ctx.config.assembly_enabled else []
+    return line + [s for s in found if s.lines]
+
+
 def _stores(view: View, villager: Villager) -> Section:
     totals: dict[str, int] = {}
     for building in view.stores(villager):
@@ -570,9 +731,11 @@ def sections(
     catalog: Catalog,
     *,
     accusers: bool = False,
+    institutions: bool = False,
 ) -> list[Section]:
     """The prompt's sections; `accusers` (plan.v6 and later) adds who accuses whom on the board
-    and the laws, meetings and family state the villager knows."""
+    and the laws, meetings and family state the villager knows; `institutions` (plan.v7 and
+    later) the assembly, offices, contracts, goals and the last report."""
     remembered = situation.recall
     goals = _goals(remembered.goals)
     promises = _promises(view, villager)
@@ -592,6 +755,7 @@ def sections(
         *([promises] if promises.lines else []),  # never trimmed, but left out when there are none
         *([board] if board.lines else []),  # left out when the villager has no recent visit
         *(_known(view, villager) if accusers else []),
+        *(_institutions(view, villager) if institutions else []),
         _stores(view, villager),
         _sights(view, villager),
         _knowledge(view, villager, catalog),
@@ -604,11 +768,26 @@ def plan_messages(
 ) -> tuple[Message, Message]:
     config = view.config
     catalog = catalog.for_template(template.version)
-    system = template.system.substitute(name=villager.name, max_steps=config.max_plan_steps)
+    engine = view.ctx.config
+    system = template.system.substitute(
+        name=villager.name,
+        max_steps=config.max_plan_steps,
+        max_text=engine.proposal_text_max_chars,
+        max_term=engine.max_office_term_days,
+        rule_actions=", ".join(RULE_ACTIONS),
+    )
     frame = template.user.substitute(sections="")
     fixed = len(system) + 1 + len(frame)  # the joining newline as estimate_tokens counts it
+    version = template.version
     kept = fit(
-        sections(view, villager, situation, catalog, accusers=names_accusations(template.version)),
+        sections(
+            view,
+            villager,
+            situation,
+            catalog,
+            accusers=names_accusations(version),
+            institutions=uses_institutions(version),
+        ),
         config.prompt_budget_tokens,
         config.chars_per_token,
         fixed,

@@ -55,12 +55,23 @@ M3B_CLAIM_ACTS: tuple[str, ...] = tuple(a for a in CLAIM_ACTS if a != "broke_law
 LAW_ACTIONS = frozenset({"call_meeting", "attend"})
 LAW_FIELDS = ("law_id", "topic", "payload")
 LAWS_FROM = 6  # the first plan template version with laws, meetings and broke_law claims
+INSTITUTIONS_FROM = 7  # the first with the assembly, offices, contracts and goals (M3d)
+
+
+def _plan_from(version: str, first: int) -> bool:
+    head, _, number = version.rpartition(".v")
+    return head == "plan" and number.isdigit() and int(number) >= first
 
 
 def uses_law_vocabulary(version: str) -> bool:
     """Whether the plan template `version` (plan.vN) has the law vocabulary: from plan.v6."""
-    head, _, number = version.rpartition(".v")
-    return head == "plan" and number.isdigit() and int(number) >= LAWS_FROM
+    return _plan_from(version, LAWS_FROM)
+
+
+def uses_institutions(version: str) -> bool:
+    """Whether the plan template `version` (plan.vN) shows the assembly, offices, contracts,
+    goals and the last report: from plan.v7."""
+    return _plan_from(version, INSTITUTIONS_FROM)
 
 
 CLAIM_FIELDS = ("accusation", "about", "act", "victim", "law_id")

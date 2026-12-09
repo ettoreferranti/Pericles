@@ -35,6 +35,7 @@ WITNESSED = "witnessed"
 NOTICE = "notice"  # a public notice the engine published (REQ-SOC-015 AC3)
 LAW_NOTICE, MEETING_RESULT = "law_notice", "meeting_result"
 MEETING_TOPIC, ASSEMBLY_REPORT = "meeting_topic", "assembly_report"
+ASSEMBLY_REPORT_TEXT = "Assembly report: "  # how an attendee's memory of a report begins
 SPEECH, VOTE = "meeting_speech", "meeting_vote"  # event kinds; SPEECH also names an importance
 HEARSAY = "hearsay"
 REPORTED = "reported"
@@ -413,7 +414,7 @@ class Social:
         for e in reports:
             if heard_report is None:
                 break
-            text = f"Assembly report: {report_text(e.data, names)}"
+            text = f"{ASSEMBLY_REPORT_TEXT}{report_text(e.data, names)}"
             item = MemoryItem(e.tick, text, heard_report, (), WITNESSED)
             added.extend((vid, item) for vid in sorted(str(v) for v in e.data["attendees"]))
         assemblies = {str(e.data["meeting"]) for e in reports}
