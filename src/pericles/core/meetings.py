@@ -7,7 +7,7 @@ layer then sends a `HoldMeeting` carrying the speeches and votes; core keeps tho
 attendees, counts the votes and, if a majority of the attendees said yes, carries the outcome
 out. Abstaining and not voting are both "not yes", so a tie fails. A meeting that cannot be held
 (its caller is dead, its hall is gone, its law is gone, too few attendees, or nobody held it by
-the tick after its start) is closed with `meeting_failed` and a reason. Scripted adults (no
+its start tick) is closed with `meeting_failed` and a reason. Scripted adults (no
 model) are never invited and never attend, count or vote.
 """
 
@@ -529,14 +529,15 @@ def _carry_out(
 
 
 def settle(ctx: Context, state: WorldState, sink: EventSink) -> None:
-    """Close the due meetings that cannot be held (caller dead, hall or law gone) and, once the
-    tick after the start has passed with no `HoldMeeting`, the ones nobody held."""
+    """Close the due meetings that cannot be held (caller dead, hall or law gone) and, at the end
+    of the start tick, the ones nobody held: `no_quorum` if fewer than the quorum were present,
+    else `not_held`."""
     for meeting in sorted(state.meetings.pending.values(), key=lambda m: m.id):
         if state.tick < meeting.at_tick:
             continue
         reason = _failure(ctx, state, meeting)
-        if reason is None and state.tick >= meeting.at_tick + 1:
-            reason = "no_quorum"
-        if reason is not None:
-            came = present_at(ctx, state, meeting) if reason == "no_quorum" else []
-            _fail(state, meeting, reason, sink, came)
+        came: list[str] = []
+        if reason is None:  # still pending at the end of its start tick: nobody held it
+            came = present_at(ctx, state, meeting)
+            reason = "no_quorum" if len(came) < ctx.config.meeting_quorum else "not_held"
+        _fail(state, meeting, reason, sink, came if reason == "no_quorum" else ())

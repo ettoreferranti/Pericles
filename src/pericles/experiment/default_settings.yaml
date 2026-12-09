@@ -149,6 +149,8 @@ agents:
     law_notice: 7
     meeting_speech: 4
     meeting_result: 6
+    penalty_applied: 7                  # the penalised villager remembers it
+    trade_refused: 4                    # the refused party remembers it
   reflection_hour: 21                   # hour of the day, 0..23
   reflection_template: reflect.v1
   reflection_recent: 20                 # recent memories shown to the reflection

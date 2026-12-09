@@ -38,7 +38,12 @@ FAILURES = ("intent_rejected", "move_failed")
 INTERRUPTED, ENGINE_CAUSE = "work_interrupted", "engine"
 WATCHED = frozenset((*FAILURES, INTERRUPTED))  # the only kinds `failed_event` can accept
 ACTION, CONSTRUCTION, TAKE = "action", "construction", "take"
-HEARD = ("help_refused", "dialogue_declined", "reported")  # dialogue notes the parties remember
+HEARD = (
+    "help_refused",
+    "dialogue_declined",
+    "trade_refused",
+    "reported",
+)  # dialogue notes the parties remember
 
 
 class MindFailure(Exception):

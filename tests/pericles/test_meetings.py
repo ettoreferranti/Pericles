@@ -438,13 +438,13 @@ def test_meeting_failures_close_cleanly(registry: Registry, make_world: MakeWorl
     state.villagers["c"].pos = FAR
     events = hold(engine, state, votes=everyone(YES))
     assert of(events, "meeting_failed")[0]["reason"] == "no_quorum"
-    # nobody holds it: closed after the start tick, not before
+    # nobody holds it: closed at the end of the start tick (not_held; quorum was there)
     state, engine = world(make_world), engine_for(registry)
     call(engine, state)
-    state.tick = NOTICE
+    state.tick = NOTICE - 1
     assert not of(engine.step(state, [])[1], "meeting_failed")
     assert of(engine.step(state, [])[1], "meeting_failed") == [
-        {"meeting": "meeting-1", "reason": "no_quorum", "attendees": ["a", "b", "c", "d"]}
+        {"meeting": "meeting-1", "reason": "not_held", "attendees": []}
     ]
     assert not state.meetings.pending
     # a hold before the start is rejected and leaves the meeting pending
@@ -626,9 +626,9 @@ def test_failed_meeting_names_who_came(registry: Registry, make_world: MakeWorld
     del state.buildings["h0"]
     (failed,) = of(hold(engine, state), "meeting_failed")
     assert failed == {"meeting": "meeting-1", "reason": "town_hall_gone", "attendees": []}
-    state, engine = world(make_world), engine_for(registry)
+    state = world(make_world)
+    engine = engine_for(registry, EngineConfig(**CFG, meeting_quorum=5))
     call(engine, state)
     state.tick = NOTICE
-    engine.step(state, [])
     (failed,) = of(engine.step(state, [])[1], "meeting_failed")
     assert failed["reason"] == "no_quorum" and failed["attendees"] == present

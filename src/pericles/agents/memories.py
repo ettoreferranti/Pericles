@@ -202,7 +202,27 @@ def _exchange_text(
         if kind == "help_refused":
             return f"{name('actor')} refused to help {name('target')}: {d['reason']}", who
         return f"{name('actor')} would not talk with {name('target')}.", who
+    if kind == "trade_refused":
+        text = f"{name('actor')} refused to trade with you: {d['reason']}"
+        return text, (str(d["actor"]), str(d["target"]))
+    if kind == "penalty_applied":
+        return _penalty_text(d, name), (str(d["target"]),)
     return None
+
+
+def _penalty_text(d: Mapping[str, Any], name: Callable[[str], str]) -> str:
+    """What the penalised villager remembers: what was taken and why, never the ground truth."""
+    items = bundle(d["items"])
+    text = f"You were fined {items}" if d["kind"] == "fine" else f"You had {items} confiscated"
+    if d["cause"] == "trial":
+        text += " by the meeting's verdict"
+    elif d["cause"] == "office" and d.get("holder") is not None:
+        office = d.get("office_name") or d.get("office")
+        text += f" by {name('holder')} as {office}"
+    elif d.get("law_id") is not None:
+        text += f" under {d['law_id']}"
+    short = sum(d["shortfall"].values())
+    return text + (f" ({short} short)." if short else ".")
 
 
 def notable(

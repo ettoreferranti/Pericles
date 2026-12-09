@@ -133,6 +133,8 @@ def _memory_importance() -> dict[str, int]:
         "law_notice": 7,
         "meeting_speech": 4,
         "meeting_result": 6,
+        "penalty_applied": 7,
+        "trade_refused": 4,
     }
 
 

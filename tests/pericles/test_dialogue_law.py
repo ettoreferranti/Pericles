@@ -209,8 +209,8 @@ def test_partner_inform_law_teaches_the_initiator(world: WorldState, registry: R
 def test_speaker_outside_the_conversation_is_rejected(
     world: WorldState, registry: Registry
 ) -> None:
-    """AC1: an outcome naming a speaker who is neither party rejects the Converse."""
+    """AC1: an outcome naming a speaker who is neither party is dropped alone."""
     events = _talk(world, registry, (ClaimOutcome("a", "other", speaker="c"),))
-    (rejected,) = [e.data for e in events if e.kind == "intent_rejected"]
+    (rejected,) = [e.data for e in events if e.kind == "outcome_rejected"]
     assert rejected["reason"] == "bad_speaker"
     assert not [e for e in events if e.kind == "claim_made"]

@@ -76,7 +76,15 @@ def test_lean_village_is_hungry_but_survivable(tmp_path: Path) -> None:
         hungry: set[str] = set()
         state = session.state
         for until in range(STEP, DAYS * per_day + 1, STEP):  # sample hunger every STEP ticks
-            state = run(session.run_dir, session.engine, state, session.controller, until, per_day)
+            state = run(
+                session.run_dir,
+                session.engine,
+                state,
+                session.controller,
+                until,
+                per_day,
+                authority=None,
+            )
             if until <= 2 * per_day:
                 hungry |= {v.id for v in state.villagers.values() if v.needs["hunger"] >= threshold}
         session.run_dir.close()

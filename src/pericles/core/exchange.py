@@ -124,14 +124,17 @@ def converse(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -
     partner = state.villagers.get(intent.partner)
     if partner is None or partner is actor or sleeping(partner) or not _near(ctx, actor, partner):
         return reject(sink, intent, "partner_gone")
-    for outcome in intent.outcomes:
+    for outcome in intent.outcomes:  # a bad outcome is dropped alone; the rest still applies
         if isinstance(outcome, (ClaimOutcome, InformLawOutcome)) and outcome.speaker not in (
             None,
             actor.id,
             partner.id,
         ):
-            return reject(sink, intent, "bad_speaker")
-    for outcome in intent.outcomes:
+            kind = "claim" if isinstance(outcome, ClaimOutcome) else "inform_law"
+            sink.emit(
+                "outcome_rejected", dialogue=intent.dialogue, outcome=kind, reason="bad_speaker"
+            )
+            continue
         if isinstance(outcome, TradeOutcome):
             _trade(ctx, state, intent, actor, partner, outcome, sink)
         elif isinstance(outcome, GiftOutcome):

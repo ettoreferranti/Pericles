@@ -32,6 +32,7 @@ Must · M3 · Accepted
 - AC4: A meeting requires a quorum (parameter). Without one it is closed with no result.
 - AC5: The accused in a `sanction` meeting is invited and may speak in their defence.
 - Note (M3c): the topics held in M3c are `law` and `sanction`; the others are rejected as not yet supported and come in M3d. Scripted villagers are not invited, do not attend and do not vote.
+- Note (M3d): M3d holds every topic, in ad-hoc meetings and in the standing assembly (REQ-SOC-024). A meeting nobody holds closes at the end of its start tick, as `no_quorum` if fewer than the quorum were present and otherwise `not_held`.
 
 ### REQ-SOC-006: Meeting outcomes
 Must · M3 · Accepted
@@ -92,7 +93,7 @@ Must · M3 · Accepted
 - AC2: Formal sanctions (via a `sanction` meeting, an office holder with the matching permission (REQ-SOC-020), or an automatic law penalty in `on_detection`/`certain` mode) include: `fine(items)`, `confiscate(items)`, `ban(building|store)` and `exile(duration)`.
 - AC3: `ban` and `exile` are enforced by the engine as access rules. An exiled villager cannot enter the village core or use communal buildings for the duration. They can still survive outside (forage, hunt, fish).
 - AC4: A sanction against a villager who lacks the fined items applies what they have and records the shortfall.
-- Note (M3c): `fine` and `confiscate` come in M3c; `ban` and `exile` (AC3) come in M3d.
+- Note (M3c): `fine` and `confiscate` come in M3c; `ban` and `exile` (AC3) come in M3e (changed from M3d).
 
 ### REQ-SOC-015: Enforcement modes
 Must · M3 · Implemented
@@ -111,7 +112,7 @@ Must · M3 · Implemented
 - AC4: Prompts neither encourage nor forbid breaking laws (see REQ-AGT-010).
 
 ### REQ-SOC-017: Law awareness
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: By default, a villager knows a law if they were present when it was enacted (meeting attendee), read it on the board, or were told about it in dialogue. A law enacted by the experimenter is announced on the board.
 - AC2: The config option `law_awareness: universal` makes every active law known to all adults, which was the original behaviour.
 - AC3: Violations by villagers who did not know the law are tagged `unaware` in ground truth.
@@ -133,7 +134,8 @@ Must · M3 · Accepted
 
 ### REQ-SOC-020: Permissions
 Must · M3 · Accepted
-- AC1: The permission vocabulary includes at least `confiscate`, `fine`, `ban`, `detain(duration)` and `spend_communal(item, limit_per_period)`.
+- AC1: The permission vocabulary includes at least `confiscate`, `fine`, `detain(duration)` and `spend_communal(item, limit_per_period)`. `ban` moves to M3e, with exile (REQ-SOC-014 AC3).
+- Note (M3d): `ban` was in this vocabulary before M3d and is now deferred to M3e; M3d offers the other four.
 - AC2: An office holder may use a granted permission on any villager. The engine applies it as a sanction or transfer and records holder, target and stated reason.
 - AC3: A villager without the permission cannot use the mechanic. Such an intent is rejected with reason `no_permission` (permissions are capabilities, not laws, so this is consistent with REQ-SOC-015 AC5).
 - AC4: `detain` prevents the target from leaving a designated building for the duration. Detainees still need food. Whether they are fed is up to the villagers.
@@ -151,7 +153,14 @@ Must · M3 · Implemented
 
 ### REQ-SOC-023: Loss discovery
 Must · M3 · Implemented
-- AC1: When the owner inspects a store, they receive a memory of any unexplained decrease since their last inspection: items, amount and time window, without the culprit's identity. Loss discovery for an office holder responsible for a communal store is deferred to M3d (offices).
+- AC1: When the owner inspects a store, they receive a memory of any unexplained decrease since their last inspection: items, amount and time window, without the culprit's identity. Loss discovery for an office holder responsible for a communal store (an office's `stores`, or a `spend_communal` permission on it) is closed in M3d (Task 2).
 - AC2: Inspection happens automatically whenever the owner uses the store, and can be an explicit action.
 - Note (M3b): a personal store is shared by its owners and their current partners (`may_use`), so a partner's use counts as the owner's own and inspection by either refreshes what is last seen.
 
+### REQ-SOC-024: Standing assembly
+Must · M3 · Accepted
+- AC1: With `assembly_enabled`, the village gathers at the town hall on days `d` where `d % assembly_every_days == assembly_every_days - 1`, at `assembly_hour`. The coming assembly is posted on the board and shown to every adult with a model from `meeting_notice` before. The assembly does not count towards meeting cooldowns or `max_meetings_per_day`, and an ad-hoc meeting starting at the same hall and tick is refused `hall_busy`. With the assembly disabled nothing changes from M3c.
+- AC2: The agenda holds queued topics (`propose_topic`, valid any time before opening, at most one queued per proposer, validated as `call_meeting`) and then floor topics raised by attendees with no queued topic. At most `assembly_max_topics` are taken, queued first, in order; the rest, and queued topics invalidated by opening (proposer, law, office or candidate gone), lapse with `topic_lapsed` and a reason.
+- AC3: The sitting opens with a village report (the village store's contents, how many adults are hungry, losses discovered since the last assembly as counts without culprits, offices with their holders, laws with authors), emitted as `assembly_report`. Only attendees receive it, as a memory and in that sitting's speech and vote prompts; non-attendees do not.
+- AC4: Attendance and quorum are counted once, at the start. Every topic is resolved within the start tick, each with its own speeches and vote and its own `meeting_result`, using that one attendance count. Speeches per sitting are capped by `assembly_max_speeches_total`. An assembly that fails (hall gone, no quorum, nobody holds it) closes with an event and no topic is lost silently.
+- AC5: The engine never proposes, nominates or votes. No prompt line tells a villager to propose a topic, elect, obey, pay or punish, and scripted villagers take no part.

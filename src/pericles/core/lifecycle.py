@@ -19,6 +19,7 @@ from pericles.core.context import Context, reject
 from pericles.core.events import Event, EventSink
 from pericles.core.intents import AcceptCouple, Intent, ProposeCouple, SetHome
 from pericles.core.inventory import EPSILON, Inventory, transfer
+from pericles.core.laws import learn
 from pericles.core.state import Deceased, Pregnancy, Proposal, Villager, WorldState
 
 OLD_AGE = "old_age"
@@ -416,3 +417,7 @@ def come_of_age(ctx: Context, state: WorldState, sink: EventSink) -> None:
         child.memories = child.witnessed
         child.witnessed = []
         sink.emit("came_of_age", villager=vid, model=child.model)
+        if ctx.config.law_awareness == "universal":
+            for law_id in sorted(state.laws, key=lambda i: (len(i), i)):
+                law = state.laws[law_id]
+                learn(state, vid, law.id, law.version, "universal", sink)

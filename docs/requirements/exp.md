@@ -65,3 +65,10 @@ Should · M3 · Implemented
 - AC2: A scripted-only run of each has nobody starve before day 3, and no meeting is held.
 - AC3: A variant (`experiments/lean-village-imposed.yaml` and a mistral twin) adds an authority law, "no taking from a store you may not use", with an `on_detection` fine, enacted by an intervention from day 2.
 - AC4: A live check of three days on each model reports the M3c metrics (meetings, laws by author, violations with their tags, trials, compliance by author) and calls per adult per day (three-day mean at most 40, each day shown), renders both chronicles, and states whether any meeting or law came from an LLM villager unprompted.
+
+### REQ-EXP-012: Assembly demo experiment
+Should · M3 · Accepted
+- AC1: Assembly experiments (`experiments/lean-village-assembly.yaml` for llama, `lean-village-assembly-mistral.yaml` for mistral) are the lean law village (town hall built from tick 0, no imposed law) with the assembly enabled, and differ only in the model.
+- AC2: Each starts with a communal storehouse stocked with about one village-day of food, the quantity set in the config; the config says in a comment that this departs from the M3c baseline on purpose.
+- AC3: A scripted-only run of each has nobody starve before day 3.
+- AC4: A live check of three days on each model reports the M3d metrics (assemblies with attendance and topics, offices, elections, projects, contracts, permission uses and pay shortfalls) and calls per adult per day (three-day mean at most 40, each day shown), renders both chronicles, and states whether any office, election, project, contract or villager law arose and had an effect, quoting its chain from proposal to effect. A run where nothing arises is a valid result and is reported as such. It does not compare theft counts with M3c.

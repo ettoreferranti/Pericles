@@ -82,6 +82,7 @@ def test_run_writes_events_and_snapshots(
         SourceAgents(source_for(walkable)),
         until_tick=25,
         snapshot_every=10,
+        authority=None,
     )
     assert final.tick == 25
     assert run_dir.event_log.last_tick() == 24
@@ -97,7 +98,9 @@ def test_resume_after_crash_matches_uninterrupted_run(
     state, walkable = initial(small_map, registry)
     source = SourceAgents(source_for(walkable))
     clean = RunDirectory.create(tmp_path / "clean", {}, seed=4)
-    clean_final = run(clean, Engine(registry), state, source, until_tick=50, snapshot_every=10)
+    clean_final = run(
+        clean, Engine(registry), state, source, until_tick=50, snapshot_every=10, authority=None
+    )
 
     state2, _ = initial(small_map, registry)
     crashing = RunDirectory.create(tmp_path / "crash", {}, seed=4)
@@ -115,6 +118,7 @@ def test_resume_after_crash_matches_uninterrupted_run(
             SourceAgents(exploding),
             until_tick=50,
             snapshot_every=10,
+            authority=None,
         )
     assert crashing.event_log.last_tick() == 36
     crashing.close()
@@ -123,7 +127,15 @@ def test_resume_after_crash_matches_uninterrupted_run(
     resumed, _ = resume(reopened)
     assert resumed.tick == 30
     assert reopened.event_log.last_tick() == 29
-    final = run(reopened, Engine(registry), resumed, source, until_tick=50, snapshot_every=10)
+    final = run(
+        reopened,
+        Engine(registry),
+        resumed,
+        source,
+        until_tick=50,
+        snapshot_every=10,
+        authority=None,
+    )
     assert final.digest() == clean_final.digest()
     assert reopened.event_log.digest() == clean.event_log.digest()
     clean.close()
@@ -153,6 +165,7 @@ def test_failed_event_write_leaves_no_partial_tick(
             SourceAgents(source_for(walkable)),
             until_tick=20,
             snapshot_every=10,
+            authority=None,
         )
     assert log.last_tick() == 11
     assert run_dir.snapshot_ticks() == [0, 10]
@@ -177,6 +190,7 @@ def test_run_rejects_bad_arguments(tmp_path: Path, registry: Registry, small_map
             SourceAgents(source_for(walkable)),
             until_tick=5,
             snapshot_every=0,
+            authority=None,
         )
     with pytest.raises(ValueError, match="until_tick"):
         run(
@@ -186,6 +200,7 @@ def test_run_rejects_bad_arguments(tmp_path: Path, registry: Registry, small_map
             SourceAgents(source_for(walkable)),
             until_tick=-1,
             snapshot_every=5,
+            authority=None,
         )
     run_dir.close()
 
@@ -206,7 +221,9 @@ def test_resume_matches_a_run_that_never_stopped(
     engine = Engine(registry, default_config())
     straight_agents = scripted_controller(engine.context, AgentConfig())
     straight = RunDirectory.create(tmp_path / "a", {"seed": 4}, seed=4)
-    straight_final = run(straight, engine, village(registry, small_map), straight_agents, 600, 50)
+    straight_final = run(
+        straight, engine, village(registry, small_map), straight_agents, 600, 50, authority=None
+    )
     crashed = RunDirectory.create(tmp_path / "b", {"seed": 4}, seed=4)
     run(
         crashed,
@@ -215,6 +232,7 @@ def test_resume_matches_a_run_that_never_stopped(
         scripted_controller(engine.context, AgentConfig()),
         60,
         50,
+        authority=None,
     )
     crashed.close()
     digests = []
@@ -227,7 +245,9 @@ def test_resume_matches_a_run_that_never_stopped(
         controller = scripted_controller(Engine(registry, default_config()).context, AgentConfig())
         if load:
             controller.load(agents)
-        final = run(reopened, Engine(registry, default_config()), state, controller, 600, 50)
+        final = run(
+            reopened, Engine(registry, default_config()), state, controller, 600, 50, authority=None
+        )
         if load:
             assert reopened.event_log.digest() == straight.event_log.digest()
             assert final.digest() == straight_final.digest()
@@ -244,7 +264,9 @@ def test_resume_skips_corrupt_and_mismatched_snapshots(
     """AC3: a damaged newest snapshot is skipped and reported, not fatal."""
     state, walkable = initial(small_map, registry)
     run_dir = RunDirectory.create(tmp_path / "run", {"seed": 4}, seed=4)
-    run(run_dir, Engine(registry), state, SourceAgents(source_for(walkable)), 30, 10)
+    run(
+        run_dir, Engine(registry), state, SourceAgents(source_for(walkable)), 30, 10, authority=None
+    )
     snaps = run_dir.path / "snapshots"
     (snaps / "tick-0000000030.json").write_text('{"world": {"tick"', encoding="utf-8")
     os.replace(snaps / "tick-0000000010.json", snaps / "tick-0000000020.json")
@@ -260,7 +282,9 @@ def test_resume_never_starts_ahead_of_the_log(
     """AC2/AC3: a snapshot newer than the logged ticks is not used."""
     state, walkable = initial(small_map, registry)
     run_dir = RunDirectory.create(tmp_path / "run", {"seed": 4}, seed=4)
-    run(run_dir, Engine(registry), state, SourceAgents(source_for(walkable)), 30, 10)
+    run(
+        run_dir, Engine(registry), state, SourceAgents(source_for(walkable)), 30, 10, authority=None
+    )
     run_dir.event_log.truncate_after(14)
     resumed, _ = resume(run_dir)
     assert resumed.tick == 10
@@ -307,7 +331,9 @@ def test_a_run_stops_when_the_village_dies_out(
     """AC1: an extinct village ends the run early, snapshotted at the end."""
     state = WorldState.new(4, small_map, [Villager("v0", "V", small_map.start())])
     run_dir = RunDirectory.create(tmp_path / "run", {"seed": 4}, seed=4)
-    final = run(run_dir, Engine(life), state, SourceAgents(lambda s: []), 10_000, 1000)
+    final = run(
+        run_dir, Engine(life), state, SourceAgents(lambda s: []), 10_000, 1000, authority=None
+    )
     assert not final.villagers
     assert final.tick < 10_000
     assert run_dir.snapshot_ticks()[-1] == final.tick
@@ -319,7 +345,9 @@ def test_resume_skips_a_snapshot_whose_world_cannot_be_rebuilt(
     """AC3: a well-formed but incomplete world is skipped, never a raw KeyError."""
     state, walkable = initial(small_map, registry)
     run_dir = RunDirectory.create(tmp_path / "run", {"seed": 4}, seed=4)
-    run(run_dir, Engine(registry), state, SourceAgents(source_for(walkable)), 20, 10)
+    run(
+        run_dir, Engine(registry), state, SourceAgents(source_for(walkable)), 20, 10, authority=None
+    )
     (run_dir.path / "snapshots" / "tick-0000000020.json").write_text(
         '{"world": {"tick": 20}, "agents": {}}', encoding="utf-8"
     )
@@ -341,7 +369,7 @@ def test_run_snapshots_carry_the_agent_memory(
     """AC1/AC3: periodic and end-of-run snapshots both store the agents' memory."""
     state, _ = initial(small_map, registry)
     run_dir = RunDirectory.create(tmp_path / "run", {"seed": 4}, seed=4)
-    run(run_dir, Engine(registry), state, MemoryAgents(lambda s: []), 10, 5)
+    run(run_dir, Engine(registry), state, MemoryAgents(lambda s: []), 10, 5, authority=None)
     _, agents = resume(run_dir)
     assert agents == {"memory": "kept"}
     first = next(s for s in run_dir.snapshots() if s.tick == 0)
@@ -349,7 +377,7 @@ def test_run_snapshots_carry_the_agent_memory(
 
     lone = WorldState.new(4, small_map, [Villager("v0", "V", small_map.start())])
     dying = RunDirectory.create(tmp_path / "dying", {"seed": 4}, seed=4)
-    final = run(dying, Engine(life), lone, MemoryAgents(lambda s: []), 10_000, 1000)
+    final = run(dying, Engine(life), lone, MemoryAgents(lambda s: []), 10_000, 1000, authority=None)
     last = dying.latest_snapshot()
     assert last is not None and last.tick == final.tick
     assert last.agents == {"memory": "kept"}
@@ -361,7 +389,9 @@ def test_resume_boundary_with_the_log(
     """AC2/AC3: a snapshot exactly at the end of the log is used; one tick beyond is skipped."""
     state, walkable = initial(small_map, registry)
     run_dir = RunDirectory.create(tmp_path / "run", {"seed": 4}, seed=4)
-    run(run_dir, Engine(registry), state, SourceAgents(source_for(walkable)), 30, 10)
+    run(
+        run_dir, Engine(registry), state, SourceAgents(source_for(walkable)), 30, 10, authority=None
+    )
     run_dir.event_log.truncate_after(19)
     resumed, _ = resume(run_dir)
     assert resumed.tick == 20
@@ -381,7 +411,9 @@ def test_resume_skips_a_snapshot_one_tick_ahead_of_the_log(
     """AC2/AC3: with ticks 0-18 logged, the snapshot at 20 (needing 0-19) is not used."""
     state, walkable = initial(small_map, registry)
     run_dir = RunDirectory.create(tmp_path / "run", {"seed": 4}, seed=4)
-    run(run_dir, Engine(registry), state, SourceAgents(source_for(walkable)), 20, 10)
+    run(
+        run_dir, Engine(registry), state, SourceAgents(source_for(walkable)), 20, 10, authority=None
+    )
     run_dir.event_log.truncate_after(18)
     resumed, _ = resume(run_dir)
     assert resumed.tick == 10
@@ -395,7 +427,9 @@ def test_stray_snapshot_names_are_skipped_not_fatal(
     """AC3: files that are not exactly tick-%010d.json are reported and ignored."""
     state, walkable = initial(small_map, registry)
     run_dir = RunDirectory.create(tmp_path / "run", {"seed": 4}, seed=4)
-    run(run_dir, Engine(registry), state, SourceAgents(source_for(walkable)), 10, 10)
+    run(
+        run_dir, Engine(registry), state, SourceAgents(source_for(walkable)), 10, 10, authority=None
+    )
     snaps = run_dir.path / "snapshots"
     (snaps / "tick-old.json").write_text("{}", encoding="utf-8")
     (snaps / "tick-10.json").write_text("{}", encoding="utf-8")
@@ -412,12 +446,14 @@ def test_the_final_snapshot_of_an_extinct_run_replaces_a_corrupt_file(
     """AC1/AC3: the end-of-run snapshot is always rewritten."""
     state = WorldState.new(4, small_map, [Villager("v0", "V", small_map.start())])
     first = RunDirectory.create(tmp_path / "first", {"seed": 4}, seed=4)
-    final = run(first, Engine(life), state, SourceAgents(lambda s: []), 10_000, 1000)
+    final = run(
+        first, Engine(life), state, SourceAgents(lambda s: []), 10_000, 1000, authority=None
+    )
     first.close()
     again = RunDirectory.create(tmp_path / "again", {"seed": 4}, seed=4)
     (again.path / "snapshots" / f"tick-{final.tick:010d}.json").write_text("{", encoding="utf-8")
     state = WorldState.new(4, small_map, [Villager("v0", "V", small_map.start())])
-    run(again, Engine(life), state, SourceAgents(lambda s: []), 10_000, 1000)
+    run(again, Engine(life), state, SourceAgents(lambda s: []), 10_000, 1000, authority=None)
     snapshot = again.latest_snapshot()
     assert snapshot is not None and snapshot.tick == final.tick
     again.close()
@@ -444,7 +480,7 @@ def test_resume_skips_a_snapshot_whose_agents_blob_will_not_load(
     state, walkable = initial(small_map, registry)
     run_dir = RunDirectory.create(tmp_path / "run", {}, seed=4)
     engine = Engine(registry, default_config())
-    run(run_dir, engine, state, SourceAgents(source_for(walkable)), 20, 10)
+    run(run_dir, engine, state, SourceAgents(source_for(walkable)), 20, 10, authority=None)
     bad = run_dir.snapshot_path(20)
     payload = json.loads(bad.read_text(encoding="utf-8"))
     payload["agents"] = {"memory": {"v0": "not a memory"}}
@@ -483,13 +519,29 @@ def test_agent_events_follow_the_engine_events_of_their_tick(
     state, walkable = initial(small_map, registry)
     source = source_for(walkable)
     base = RunDirectory.create(tmp_path / "base", {}, seed=4)
-    run(base, Engine(registry), state, SourceAgents(source), until_tick=3, snapshot_every=10)
+    run(
+        base,
+        Engine(registry),
+        state,
+        SourceAgents(source),
+        until_tick=3,
+        snapshot_every=10,
+        authority=None,
+    )
     engine_events = list(base.event_log.events())
     assert engine_events  # the comparison below is not vacuous
 
     noted = RunDirectory.create(tmp_path / "noted", {}, seed=4)
     state, _ = initial(small_map, registry)  # the engine mutates its input world
-    run(noted, Engine(registry), state, NotingAgents(source), until_tick=3, snapshot_every=10)
+    run(
+        noted,
+        Engine(registry),
+        state,
+        NotingAgents(source),
+        until_tick=3,
+        snapshot_every=10,
+        authority=None,
+    )
     logged = list(noted.event_log.events())
     for tick in range(3):
         mine = [e for e in logged if e.tick == tick]
