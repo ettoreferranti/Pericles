@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from pericles.core import inspection
-from pericles.core.buildings import COMMUNAL, Building, may_use, storage_capacity
+from pericles.core.buildings import COMMUNAL, Building, may_use, storage_capacity, village_store
 from pericles.core.context import Context
 from pericles.core.events import Event, EventSink
 from pericles.core.inventory import Inventory, Tool, capacity_for
@@ -279,11 +279,8 @@ def _deliver(
         if person.home is not None and person.home in state.buildings:
             homes = [b for b in [state.buildings[person.home]] if b.complete]
     elif beneficiary == "village":
-        homes = [
-            b
-            for _, b in sorted(state.buildings.items())
-            if b.complete and b.ownership.kind == COMMUNAL and storage_capacity(ctx.registry, b)
-        ][:1]
+        store = village_store(ctx, state)
+        homes = [] if store is None else [store]
     for store in homes:
         fit = min(qty, _room(ctx, store))
         _put(ctx, store.storage, item, fit, tools)

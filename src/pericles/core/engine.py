@@ -14,6 +14,7 @@ from pericles.core import (
     life,
     lifecycle,
     meetings,
+    offices,
     penalties,
     promises,
     violations,
@@ -44,6 +45,7 @@ from pericles.core.intents import (
     Post,
     ProposeCouple,
     Research,
+    Resign,
     SetHome,
     Sleep,
     StartAction,
@@ -102,6 +104,7 @@ class Engine:
             Intervene: partial(work.intervene, self.context),
             Post: partial(board.post, self.context),
             CallMeeting: partial(meetings.call, self.context),
+            Resign: partial(offices.resign, self.context),
         }
         self._cache: tuple[TileMap, tuple[tuple[str, str, Coord], ...], TerrainCostField] | None = (
             None  # pragma: no mutate - cache sentinel; any non-matching value just forces a rebuild
@@ -185,6 +188,7 @@ class Engine:
         lifecycle.witness(self.context, state, sink.events)
         penalties.settle(self.context, state, sink)
         meetings.settle(self.context, state, sink)
+        offices.settle(self.context, state, sink)
         laws.learn_from_board(self.context, state, sink)
         state.modifiers = expire(state.modifiers, state.tick + 1)
         state.tick += 1

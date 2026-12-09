@@ -96,6 +96,13 @@ class EngineConfig:
     meeting_quorum: int = 3
     max_meeting_speeches: int = 6
     voting_rule: str = "majority_of_attendees"
+    # The village store (M3d): the first complete communal building of kind
+    # `village_store_building` by id; when empty, the first complete communal store by id
+    village_store_building: str = ""
+    # Offices (M3d): caps on an office's name and duties, and its longest term
+    office_name_max_chars: int = 40
+    office_duties_max_chars: int = 200
+    max_office_term_days: int = 60
     # Experiment guard (ADR-0017 §9): a typo in map size must not hang map generation
     max_map_tiles: int = 1_048_576
 
@@ -164,6 +171,9 @@ def _problems(c: EngineConfig) -> list[str]:
         (c.meeting_quorum >= 1, "meeting_quorum must be at least 1"),
         (c.max_meeting_speeches >= 1, "max_meeting_speeches must be at least 1"),
         (c.voting_rule in VOTING_RULES, f"voting_rule must be one of {VOTING_RULES}"),
+        (c.office_name_max_chars >= 1, "office_name_max_chars must be at least 1"),
+        (c.office_duties_max_chars >= 1, "office_duties_max_chars must be at least 1"),
+        (c.max_office_term_days >= 1, "max_office_term_days must be at least 1"),
         (c.max_map_tiles >= 1, "max_map_tiles must be at least 1"),
     ]
     return [message for ok, message in checks if not ok]

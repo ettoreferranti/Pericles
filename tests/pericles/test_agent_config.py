@@ -160,6 +160,9 @@ def test_memory_and_reflection_defaults() -> None:
         "meeting_result": 6,
         "penalty_applied": 7,
         "trade_refused": 4,
+        "office_seated": 7,
+        "office_vacated": 6,
+        "office_pay_short": 7,
     }
     assert (c.reflection_hour, c.reflection_template, c.reflection_recent) == (21, "reflect.v1", 20)
     assert (c.reflection_max_memories, c.reflection_max_goals) == (3, 3)

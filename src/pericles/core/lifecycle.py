@@ -6,7 +6,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 
-from pericles.core import work
+from pericles.core import offices, work
 from pericles.core.buildings import (
     COMMUNAL,
     Building,
@@ -124,6 +124,7 @@ def die(ctx: Context, state: WorldState, vid: str, cause: str, sink: EventSink) 
         sink.emit("pregnancy_lost", mother=vid, father=villager.pregnancy.father)
         villager.pregnancy = None
     sink.emit("died", villager=vid, cause=cause, age_days=age_days(ctx, state, villager))
+    offices.vacate_all(state, vid, "died", sink)
     order = heirs(state, vid)
     _distribute(ctx, state, villager, sink)
     _reassign(state, vid, order[0] if order else None, sink)
@@ -421,3 +422,5 @@ def come_of_age(ctx: Context, state: WorldState, sink: EventSink) -> None:
             for law_id in sorted(state.laws, key=lambda i: (len(i), i)):
                 law = state.laws[law_id]
                 learn(state, vid, law.id, law.version, "universal", sink)
+            for office_id in sorted(state.offices, key=offices.office_order):
+                offices.learn_office(state, vid, office_id, offices.UNIVERSAL, sink)

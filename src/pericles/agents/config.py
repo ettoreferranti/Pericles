@@ -135,6 +135,9 @@ def _memory_importance() -> dict[str, int]:
         "meeting_result": 6,
         "penalty_applied": 7,
         "trade_refused": 4,
+        "office_seated": 7,
+        "office_vacated": 6,
+        "office_pay_short": 7,
     }
 
 

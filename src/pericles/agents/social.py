@@ -35,7 +35,15 @@ LAW_NOTICE, MEETING_RESULT = "law_notice", "meeting_result"
 SPEECH, VOTE = "meeting_speech", "meeting_vote"  # event kinds; SPEECH also names an importance
 HEARSAY = "hearsay"
 REPORTED = "reported"
-TARGET_ONLY = ("penalty_applied", "trade_refused")  # remembered by `data["target"]` alone
+# Remembered only by the villager named by the key: the penalised or refused party, the one
+# seated or unseated, the holder paid short
+ONLY_BY = {
+    "penalty_applied": "target",
+    "trade_refused": "target",
+    "office_seated": "villager",
+    "office_vacated": "villager",
+    "office_pay_short": "holder",
+}
 ACCUSED = "accused"
 TRUST_CHANGED = "trust_changed"  # log-only: why trust moved (witnessed or hearsay), for analysis
 BUILDING_COMPLETED = "building_completed"
@@ -519,8 +527,8 @@ class Social:
     ) -> list[str]:
         if event.kind in ("need_critical", "tool_broken"):
             return [vid for vid in about if vid in state.villagers]
-        if event.kind in TARGET_ONLY:  # only the penalised or the refused party remembers
-            target = str(event.data["target"])
+        if event.kind in ONLY_BY:  # only the villager concerned remembers
+            target = str(event.data[ONLY_BY[event.kind]])
             return [target] if target in state.villagers else []
         centres = [self._where(state, vid) for vid in about]
         if event.kind == BUILDING_COMPLETED:

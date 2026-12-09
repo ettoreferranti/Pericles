@@ -207,7 +207,34 @@ def _exchange_text(
         return text, (str(d["actor"]), str(d["target"]))
     if kind == "penalty_applied":
         return _penalty_text(d, name), (str(d["target"]),)
-    return None
+    return _office_text(event)
+
+
+VACATED = {
+    "removed": "removed",
+    "term_end": "term ended",
+    "resigned": "resigned",
+    "died": "died",
+    "abolished": "office abolished",
+}
+
+
+def _office_text(event: Event) -> tuple[str, tuple[str, ...]] | None:
+    """What the villager concerned remembers of their own seat, its end and short pay."""
+    d = event.data
+    kind = event.kind
+    if kind not in ("office_seated", "office_vacated", "office_pay_short"):
+        return None
+    office = f"{d['office_id']} {d['office_name']}"
+    if kind == "office_seated":
+        return f"You were elected {office}.", (str(d["villager"]),)
+    if kind == "office_vacated":
+        why = VACATED.get(str(d["reason"]), str(d["reason"]))
+        return f"You left {office} ({why}).", (str(d["villager"]),)
+    paid = sum(d["paid"].values())
+    short = sum(d["shortfall"].values())
+    text = f"You were paid {paid} of {bundle(d['owed'])} for {office} ({short} short)."
+    return text, (str(d["holder"]),)
 
 
 def _penalty_text(d: Mapping[str, Any], name: Callable[[str], str]) -> str:

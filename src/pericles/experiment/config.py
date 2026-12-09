@@ -312,7 +312,7 @@ def _map(data: object, registry: Registry, engine: EngineConfig) -> MapParams:
 
 
 def _check_engine(engine: EngineConfig, registry: Registry) -> None:
-    for name in ("board_building", "town_hall_building"):
+    for name in ("board_building", "town_hall_building", "village_store_building"):
         kind = getattr(engine, name)  # "" means none; anything else must be a building
         if kind and kind not in registry.buildings:
             raise ExperimentError(f"engine.{name}: unknown building {kind!r}")

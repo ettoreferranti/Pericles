@@ -167,6 +167,14 @@ class HoldMeeting(Intent):
 
 
 @dataclass(frozen=True)
+class Resign(Intent):
+    """Leave a seat of office `office` (REQ-SOC-018), from anywhere."""
+
+    office: str
+    kind: ClassVar[str] = "resign"
+
+
+@dataclass(frozen=True)
 class SetHome(Intent):
     building: str
     kind: ClassVar[str] = "set_home"

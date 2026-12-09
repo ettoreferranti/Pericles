@@ -19,12 +19,18 @@ if TYPE_CHECKING:
     from pericles.core.laws import Law
     from pericles.core.lessons import Lesson
     from pericles.core.meetings import Meetings
+    from pericles.core.offices import Office
     from pericles.core.penalties import Pending
     from pericles.core.promises import Promise
 
 
 def _optional_str(value: Any) -> str | None:
     return None if value is None else str(value)
+
+
+def _by_number(ident: str) -> tuple[int, str]:
+    """`office-2` before `office-10`."""
+    return (len(ident), ident)
 
 
 def _no_meetings() -> Meetings:
@@ -291,6 +297,11 @@ class WorldState:
     pending_detection: list[Pending] = field(default_factory=list)
     # Meetings (M3c): the pending ones, each caller's last call and the day's call count.
     meetings: Meetings = field(default_factory=_no_meetings)
+    # Offices (M3d): those in force, who knows which (villager -> office ids, in id order), and
+    # the id counter. The board look in `board_laws_since` covers offices too.
+    offices: dict[str, Office] = field(default_factory=dict)
+    office_knowledge: dict[str, list[str]] = field(default_factory=dict)
+    next_office: int = 0
 
     @classmethod
     def new(
@@ -356,6 +367,11 @@ class WorldState:
             "board_laws_since": dict(sorted(self.board_laws_since.items())),
             "pending_detection": [p.to_dict() for p in self.pending_detection],
             "meetings": self.meetings.to_dict(),
+            "offices": [self.offices[k].to_dict() for k in sorted(self.offices, key=_by_number)],
+            "office_knowledge": {
+                villager: list(known) for villager, known in sorted(self.office_knowledge.items())
+            },
+            "next_office": self.next_office,
         }
 
     @classmethod
@@ -363,6 +379,7 @@ class WorldState:
         from pericles.core.laws import Law
         from pericles.core.lessons import Lesson
         from pericles.core.meetings import Meetings
+        from pericles.core.offices import Office
         from pericles.core.penalties import Pending
         from pericles.core.promises import Promise
 
@@ -407,6 +424,12 @@ class WorldState:
             board_laws_since={str(v): int(t) for v, t in data.get("board_laws_since", {}).items()},
             pending_detection=[Pending.from_dict(x) for x in data.get("pending_detection", ())],
             meetings=Meetings.from_dict(data.get("meetings", {})),
+            offices={o.id: o for o in (Office.from_dict(x) for x in data.get("offices", ()))},
+            office_knowledge={
+                str(villager): [str(o) for o in known]
+                for villager, known in data.get("office_knowledge", {}).items()
+            },
+            next_office=int(data.get("next_office", 0)),
         )
 
     def digest(self) -> str:

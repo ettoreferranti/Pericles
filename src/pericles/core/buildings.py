@@ -11,6 +11,7 @@ from pericles.core.geometry import Coord
 from pericles.core.inventory import Inventory
 
 if TYPE_CHECKING:
+    from pericles.core.context import Context
     from pericles.core.state import Villager, WorldState
 
 COMMUNAL = "communal"  # everyone owns it; it lists no owners
@@ -131,3 +132,16 @@ def may_use(villager: Villager, building: Building, state: WorldState) -> bool:
         return True
     partner = villager.partner
     return partner is not None and partner in state.villagers and ownership.owned_by(partner)
+
+
+def village_store(ctx: Context, state: WorldState) -> Building | None:
+    """The village's store (M3d): the first complete communal building of kind
+    `village_store_building`, by id; when that setting is empty, the first complete communal
+    building with storage, by id. None when there is no such building."""
+    kind = ctx.config.village_store_building
+    for _, building in sorted(state.buildings.items()):
+        if not building.complete or building.ownership.kind != COMMUNAL:
+            continue
+        if building.kind == kind if kind else storage_capacity(ctx.registry, building):
+            return building
+    return None
