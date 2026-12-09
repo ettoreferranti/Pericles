@@ -571,3 +571,35 @@ def test_contract_settings() -> None:
         EngineConfig(max_contract_period_days=0)
     with pytest.raises(ValueError, match="max_contract_duration_days must be at least 1"):
         EngineConfig(max_contract_duration_days=0)
+
+
+@pytest.mark.req("REQ-SOC-019")
+def test_auto_pay_never_draws_from_receivers_store(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC3: auto-pay between partners never takes from a store the receiver owns, so the
+    receiver is never paid with their own goods: the period is a breach and nothing moves."""
+    eng = engine(registry)
+    state = village(make_world)
+    state.villagers["a"].partner = "b"
+    state.villagers["b"].partner = "a"
+    state.buildings["z2"].storage.items["berries"] = 5  # b's house, which a may use
+    cid = make(eng, state, "a", "b", terms({"berries": 2}, {}, auto_pay=True))
+    events = run_to(eng, state, DAY)
+    assert judged(events) == [
+        (
+            "contract_breached",
+            {
+                "contract_id": cid,
+                "party": "a",
+                "period": 1,
+                "owed": {"berries": 2},
+                "delivered": {},
+                "shortfall": {"berries": 2},
+            },
+        ),
+        ("contract_fulfilled", {"contract_id": cid, "party": "b", "period": 1}),
+    ]
+    assert state.buildings["z2"].storage.items == {"berries": 5}
+    assert state.villagers["a"].inventory.items == {}
+    assert state.villagers["b"].inventory.items == {}

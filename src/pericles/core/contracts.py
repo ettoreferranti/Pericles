@@ -255,11 +255,17 @@ def _period_end(ctx: Context, state: WorldState, contract: Contract) -> bool:
     return served > 0 and served % period == 0
 
 
-def _payer_sources(ctx: Context, state: WorldState, party: str) -> list[Source]:
+def _payer_sources(ctx: Context, state: WorldState, party: str, receiver: str) -> list[Source]:
+    """What `party` pays from: the village store, or the penalty order (carried, own stores,
+    household stores) without any store `receiver` owns, so no one is paid with their own goods."""
     if party == VILLAGE:
         store = village_store(ctx, state)
         return [] if store is None else [(store.storage, store)]
-    return sources(state, state.villagers[party])
+    return [
+        (inventory, store)
+        for inventory, store in sources(state, state.villagers[party])
+        if store is None or receiver not in store.ownership.owners
+    ]
 
 
 def _destinations(
@@ -290,8 +296,9 @@ def _auto_pay(
     ctx: Context, state: WorldState, contract: Contract, payer: str, sink: EventSink
 ) -> None:
     """Move what `payer` still owes, what it has and what fits, to the other party."""
-    drawn = _payer_sources(ctx, state, payer)
-    places = _destinations(ctx, state, contract.other(payer), drawn)
+    receiver = contract.other(payer)
+    drawn = _payer_sources(ctx, state, payer, receiver)
+    places = _destinations(ctx, state, receiver, drawn)
     paid: dict[str, int] = {}
     for item, owed in contract.owed(payer).items():
         held = sum(inventory.count(item) for inventory, _ in drawn)
