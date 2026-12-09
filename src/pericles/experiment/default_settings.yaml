@@ -61,6 +61,7 @@ engine:
   office_name_max_chars: 40             # an office's name may be at most this long
   office_duties_max_chars: 200          # an office's duties may be at most this long
   max_office_term_days: 60              # the longest term an office may set
+  detain_reach: 1                       # Manhattan distance from the detention building's footprint that counts as inside
   board_post_max_chars: 200             # a post is cut to this many characters, on one line
   keep_watch_fatigue_factor: 0.5        # keep_watch: tiredness rises at this share of the waking rate
   model_rule: inherit
@@ -158,6 +159,7 @@ agents:
     office_seated: 7                    # the seated villager remembers it
     office_vacated: 6                   # the villager who left the office remembers it
     office_pay_short: 7                 # the holder remembers being paid short
+    detained: 8                         # the detainee remembers it
   reflection_hour: 21                   # hour of the day, 0..23
   reflection_template: reflect.v1
   reflection_recent: 20                 # recent memories shown to the reflection

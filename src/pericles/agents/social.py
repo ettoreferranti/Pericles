@@ -36,13 +36,14 @@ SPEECH, VOTE = "meeting_speech", "meeting_vote"  # event kinds; SPEECH also name
 HEARSAY = "hearsay"
 REPORTED = "reported"
 # Remembered only by the villager named by the key: the penalised or refused party, the one
-# seated or unseated, the holder paid short
+# seated or unseated, the holder paid short, the detainee
 ONLY_BY = {
     "penalty_applied": "target",
     "trade_refused": "target",
     "office_seated": "villager",
     "office_vacated": "villager",
     "office_pay_short": "holder",
+    "detained": "target",
 }
 ACCUSED = "accused"
 TRUST_CHANGED = "trust_changed"  # log-only: why trust moved (witnessed or hearsay), for analysis

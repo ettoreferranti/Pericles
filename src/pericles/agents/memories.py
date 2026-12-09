@@ -207,6 +207,13 @@ def _exchange_text(
         return text, (str(d["actor"]), str(d["target"]))
     if kind == "penalty_applied":
         return _penalty_text(d, name), (str(d["target"]),)
+    if kind == "detained":
+        building = str(d["building_kind"]).replace("_", " ")
+        text = (
+            f"{name('by')}, as {d['office_name']}, detained you in the {building} "
+            f"for {float(d['hours']):g} h: '{d['reason']}'."
+        )
+        return text, (str(d["target"]), str(d["by"]))
     return _office_text(event)
 
 

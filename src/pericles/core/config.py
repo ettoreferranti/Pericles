@@ -103,6 +103,9 @@ class EngineConfig:
     office_name_max_chars: int = 40
     office_duties_max_chars: int = 200
     max_office_term_days: int = 60
+    # Permissions (M3d): a detainee within `detain_reach` Manhattan tiles of the detention
+    # building's footprint is inside it
+    detain_reach: int = 1
     # Experiment guard (ADR-0017 §9): a typo in map size must not hang map generation
     max_map_tiles: int = 1_048_576
 
@@ -174,6 +177,7 @@ def _problems(c: EngineConfig) -> list[str]:
         (c.office_name_max_chars >= 1, "office_name_max_chars must be at least 1"),
         (c.office_duties_max_chars >= 1, "office_duties_max_chars must be at least 1"),
         (c.max_office_term_days >= 1, "max_office_term_days must be at least 1"),
+        (c.detain_reach >= 1, "detain_reach must be at least 1"),
         (c.max_map_tiles >= 1, "max_map_tiles must be at least 1"),
     ]
     return [message for ok, message in checks if not ok]

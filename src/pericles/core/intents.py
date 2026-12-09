@@ -273,6 +273,58 @@ Outcome = (
 
 
 @dataclass(frozen=True)
+class Fine(Intent):
+    """Fine `target` `items` for the village, as an office holder with `fine` (REQ-SOC-020)."""
+
+    target: str
+    items: Bundle
+    reason: str
+    kind: ClassVar[str] = "fine"
+
+
+@dataclass(frozen=True)
+class Confiscate(Intent):
+    """Confiscate `items` from `target` for the village, with `confiscate` (REQ-SOC-020)."""
+
+    target: str
+    items: Bundle
+    reason: str
+    kind: ClassVar[str] = "confiscate"
+
+
+@dataclass(frozen=True)
+class Detain(Intent):
+    """Keep `target` at `building` for `hours`, with `detain` (REQ-SOC-020 AC4)."""
+
+    target: str
+    building: str
+    hours: float
+    reason: str
+    kind: ClassVar[str] = "detain"
+
+
+@dataclass(frozen=True)
+class Release(Intent):
+    """End `target`'s detention, as any holder of a `detain` permission (REQ-SOC-020)."""
+
+    target: str
+    reason: str
+    kind: ClassVar[str] = "release"
+
+
+@dataclass(frozen=True)
+class SpendCommunal(Intent):
+    """Move `qty` of `item` from the village store to `to`, a villager or a construction site,
+    with `spend_communal` (REQ-SOC-020)."""
+
+    item: str
+    qty: int
+    to: str
+    reason: str
+    kind: ClassVar[str] = "spend_communal"
+
+
+@dataclass(frozen=True)
 class Converse(Intent):
     partner: str
     dialogue: str

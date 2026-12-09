@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from pericles.core.meetings import Meetings
     from pericles.core.offices import Office
     from pericles.core.penalties import Pending
+    from pericles.core.permissions import Detention
     from pericles.core.promises import Promise
 
 
@@ -302,6 +303,12 @@ class WorldState:
     offices: dict[str, Office] = field(default_factory=dict)
     office_knowledge: dict[str, list[str]] = field(default_factory=dict)
     next_office: int = 0
+    # Permissions (M3d): detentions by detainee; each office's `spend_communal` uses in the
+    # current window (office -> item -> [tick, qty] pairs); and each villager's `law_violation`
+    # ticks within `report_window_hours`, for the analyst's abuse-of-office flag only.
+    detentions: dict[str, Detention] = field(default_factory=dict)
+    spent: dict[str, dict[str, list[list[int]]]] = field(default_factory=dict)
+    violation_ticks: dict[str, list[int]] = field(default_factory=dict)
 
     @classmethod
     def new(
@@ -372,6 +379,14 @@ class WorldState:
                 villager: list(known) for villager, known in sorted(self.office_knowledge.items())
             },
             "next_office": self.next_office,
+            "detentions": {k: self.detentions[k].to_dict() for k in sorted(self.detentions)},
+            "spent": {
+                office: {item: [list(use) for use in uses] for item, uses in sorted(by.items())}
+                for office, by in sorted(self.spent.items(), key=lambda kv: _by_number(kv[0]))
+            },
+            "violation_ticks": {
+                villager: list(ticks) for villager, ticks in sorted(self.violation_ticks.items())
+            },
         }
 
     @classmethod
@@ -381,6 +396,7 @@ class WorldState:
         from pericles.core.meetings import Meetings
         from pericles.core.offices import Office
         from pericles.core.penalties import Pending
+        from pericles.core.permissions import Detention
         from pericles.core.promises import Promise
 
         villagers = [Villager.from_dict(v) for v in data["villagers"]]
@@ -430,6 +446,20 @@ class WorldState:
                 for villager, known in data.get("office_knowledge", {}).items()
             },
             next_office=int(data.get("next_office", 0)),
+            detentions={
+                str(k): Detention.from_dict(v) for k, v in data.get("detentions", {}).items()
+            },
+            spent={
+                str(office): {
+                    str(item): [[int(tick), int(qty)] for tick, qty in uses]
+                    for item, uses in by.items()
+                }
+                for office, by in data.get("spent", {}).items()
+            },
+            violation_ticks={
+                str(v): [int(t) for t in ticks]
+                for v, ticks in data.get("violation_ticks", {}).items()
+            },
         )
 
     def digest(self) -> str:

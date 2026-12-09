@@ -26,6 +26,7 @@ from pericles.core.watch import AT_BUILDING
 
 ON_DETECTION, CERTAIN = "on_detection", "certain"  # law modes
 SEEN, REPORTED, ALWAYS = "seen", "reported", "always"  # `penalty_applied.cause` (or `trial`)
+OFFICE = "office"  # `penalty_applied.cause` of a fine or confiscation by an office holder
 TOOK_FROM, BROKE_LAW = "took_from", "broke_law"
 BOARD_POSTED, CLAIM_MADE = "board_posted", "claim_made"
 MINUTES_PER_HOUR = 60  # a unit, not a parameter
@@ -114,6 +115,13 @@ def _rightful_users(
     ]
 
 
+def report_window(ctx: Context) -> int:
+    """`report_window_hours` in ticks, at least 1."""
+    config = ctx.config
+    minutes = config.report_window_hours * MINUTES_PER_HOUR
+    return max(1, round(minutes / config.calendar.tick_minutes))
+
+
 def record(
     ctx: Context,
     state: WorldState,
@@ -138,9 +146,7 @@ def record(
         )
         apply_penalty(ctx, state, actor_id, law.penalty, law_id, ALWAYS, victim, sink)
         return
-    config = ctx.config
-    minutes = config.report_window_hours * MINUTES_PER_HOUR
-    window = max(1, round(minutes / config.calendar.tick_minutes))
+    window = report_window(ctx)
     state.pending_detection.append(
         Pending(
             actor_id,
@@ -289,13 +295,27 @@ def apply_penalty(
     cause: str,
     victim: str | None,
     sink: EventSink,
+    *,
+    office: str | None = None,
+    holder: str | None = None,
 ) -> None:
     """Take `penalty`'s items from `target_id` (carried first, then owned stores, then a
     household store), what is there and no more, and give them to the beneficiary. Items with
     no place to go, or for the authority, leave the world (`penalty_items_removed`). A dead
-    target pays nothing and the whole penalty is the shortfall. `penalty_applied` says it all."""
+    target pays nothing and the whole penalty is the shortfall. `penalty_applied` says it all;
+    a use of `office` by `holder` has cause `office` and names the office, its name and the
+    holder."""
     wanted = {item: qty for item, qty in sorted(penalty.items)}
     beneficiary = _effective(state, penalty, victim)
+    by_office: dict[str, Any] = {}
+    if office is not None:
+        cause = OFFICE
+        found = state.offices.get(office)
+        by_office = {
+            "office": office,
+            "holder": holder,
+            "office_name": None if found is None else found.name,
+        }
     target = state.villagers.get(target_id)
     if target is None:
         sink.emit(
@@ -309,6 +329,7 @@ def apply_penalty(
             beneficiary=beneficiary,
             cause=cause,
             reason="dead",
+            **by_office,
         )
         return
     sources = _sources(state, target)
@@ -339,6 +360,7 @@ def apply_penalty(
         },
         beneficiary=beneficiary,
         cause=cause,
+        **by_office,
     )
     if destroyed:
         sink.emit("penalty_items_removed", target=target_id, law_id=law_id, destroyed=destroyed)
