@@ -123,6 +123,12 @@ def storage_capacity(registry: Registry, building: Building) -> int:
     return registry.buildings[building.kind].storage if building.complete else 0
 
 
+def room(registry: Registry, store: Building) -> int:
+    """How many more units `store` has room for."""
+    stored = sum(store.storage.totals().values())
+    return max(0, storage_capacity(registry, store) - stored)
+
+
 def may_use(villager: Villager, building: Building, state: WorldState) -> bool:
     """Whether `building` is the villager's to use: communal, owned by them, or owned by their
     current (living) partner (REQ-SOC-023). A death clears the partner link, so an ex-partner

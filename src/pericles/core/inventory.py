@@ -106,6 +106,18 @@ def transfer(registry: Registry, source: Inventory, target: Inventory, item: str
         target.add(registry, item, qty)
 
 
+def put(registry: Registry, inventory: Inventory, item: str, qty: int, tools: list[Tool]) -> None:
+    """Add `qty` of `item` to `inventory`: the first `qty` of `tools` (removed from that list)
+    when items left as tools, else fresh items."""
+    if qty == 0:
+        return
+    if tools:
+        inventory.add_tools(tools[:qty])
+        del tools[:qty]
+    else:
+        inventory.add(registry, item, qty)
+
+
 def bundle_weight(registry: Registry, bundle: Mapping[str, int]) -> float:
     return sum(registry.items[item].weight * qty for item, qty in bundle.items())
 

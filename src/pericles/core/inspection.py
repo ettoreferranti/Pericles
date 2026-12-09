@@ -124,6 +124,12 @@ def first_view(state: WorldState, viewer: str, building: Building) -> None:
         _record(state, viewer, building)
 
 
+def drop_view(state: WorldState, viewer: str, store: str) -> None:
+    """Forget `viewer`'s view of `store`, if any (they no longer keep it)."""
+    state.store_seen.get(viewer, {}).pop(store, None)
+    state.store_seen_at.get(viewer, {}).pop(store, None)
+
+
 def seed_views(state: WorldState, building: Building | None = None) -> None:
     """Give every adult owner a first view of `building` (default: every owned building), as of
     now, so a theft before the owner's first use is still found."""

@@ -16,10 +16,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from pericles.core import inspection
-from pericles.core.buildings import COMMUNAL, Building, may_use, storage_capacity, village_store
+from pericles.core.buildings import COMMUNAL, Building, may_use, room, village_store
 from pericles.core.context import Context
 from pericles.core.events import Event, EventSink
-from pericles.core.inventory import Inventory, Tool, capacity_for
+from pericles.core.inventory import Inventory, Tool, capacity_for, put
 from pericles.core.laws import Law, Penalty
 from pericles.core.state import Villager, WorldState
 from pericles.core.watch import AT_BUILDING
@@ -244,22 +244,6 @@ def _draw(state: WorldState, sources: list[Source], item: str, qty: int) -> tupl
     return taken, tools
 
 
-def _put(ctx: Context, inventory: Inventory, item: str, qty: int, tools: list[Tool]) -> None:
-    if qty == 0:
-        return
-    if tools:
-        inventory.add_tools(tools[:qty])
-        del tools[:qty]
-    else:
-        inventory.add(ctx.registry, item, qty)
-
-
-def _room(ctx: Context, store: Building) -> int:
-    """How many more units `store` has room for."""
-    stored = sum(store.storage.totals().values())
-    return max(0, storage_capacity(ctx.registry, store) - stored)
-
-
 def _deliver(
     ctx: Context,
     state: WorldState,
@@ -274,7 +258,7 @@ def _deliver(
     if beneficiary == "victim" and victim is not None:
         person = state.villagers[victim]
         fit = min(qty, capacity_for(ctx.registry, person.inventory, item, ctx.config.carry_limit))
-        _put(ctx, person.inventory, item, fit, tools)
+        put(ctx.registry, person.inventory, item, fit, tools)
         qty -= fit
         if person.home is not None and person.home in state.buildings:
             homes = [b for b in [state.buildings[person.home]] if b.complete]
@@ -282,8 +266,8 @@ def _deliver(
         store = village_store(ctx, state)
         homes = [] if store is None else [store]
     for store in homes:
-        fit = min(qty, _room(ctx, store))
-        _put(ctx, store.storage, item, fit, tools)
+        fit = min(qty, room(ctx.registry, store))
+        put(ctx.registry, store.storage, item, fit, tools)
         inspection.shifted(state, store, item, fit)
         qty -= fit
     return qty

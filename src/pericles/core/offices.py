@@ -10,16 +10,16 @@ and never parsed; `stores` names the stores whose holders inspect them as owners
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
 from pericles.core import inspection
-from pericles.core.buildings import Building, storage_capacity, village_store
+from pericles.core.buildings import Building, room, storage_capacity, village_store
 from pericles.core.context import Context, reject
 from pericles.core.events import EventSink
 from pericles.core.intents import Intent, Resign
-from pericles.core.inventory import Inventory, Tool, capacity_for
+from pericles.core.inventory import capacity_for, put
 from pericles.core.state import WorldState
 
 VILLAGE = "village"
@@ -289,7 +289,9 @@ def amend(
     amended = _trimmed(candidate)
     state.offices[office_id] = amended
     sink.emit("office_amended", office=amended.to_dict(), change=dict(change), meeting=meeting)
+    dropped = [store for store in current.stores if store not in amended.stores]
     for seat in amended.holders:
+        _drop_views(state, dropped, seat.villager)
         _first_views(state, amended, seat.villager)
     return None
 
@@ -369,6 +371,18 @@ def _first_views(state: WorldState, office: Office, villager: str) -> None:
             inspection.first_view(state, villager, building)
 
 
+def _drop_views(state: WorldState, stores: Sequence[str], villager: str) -> None:
+    """Forget `villager`'s view of each of `stores` they no longer own or keep, so that if they
+    keep it again they look afresh and what left it meanwhile is never found as a loss."""
+    for store in stores:
+        building = state.buildings.get(store)
+        if building is not None and (
+            villager in building.ownership.owners or villager in inspection.keepers(state, building)
+        ):
+            continue
+        inspection.drop_view(state, villager, store)
+
+
 def unseat(
     state: WorldState, office_id: str, villager: str, reason: str, sink: EventSink
 ) -> str | None:
@@ -380,6 +394,7 @@ def unseat(
         return "not_holder"
     holders = tuple(s for s in office.holders if s.villager != villager)
     state.offices[office_id] = replace(office, holders=holders)
+    _drop_views(state, office.stores, villager)
     sink.emit(
         "office_vacated",
         office_id=office_id,
@@ -453,21 +468,6 @@ def _source(ctx: Context, state: WorldState, pay: Pay) -> Building | None:
     return building
 
 
-def _room(ctx: Context, store: Building) -> int:
-    stored = sum(store.storage.totals().values())
-    return max(0, storage_capacity(ctx.registry, store) - stored)
-
-
-def _put(ctx: Context, inventory: Inventory, item: str, qty: int, tools: list[Tool]) -> None:
-    if qty == 0:
-        return
-    if tools:
-        inventory.add_tools(tools[:qty])
-        del tools[:qty]
-    else:
-        inventory.add(ctx.registry, item, qty)
-
-
 def _pay(
     ctx: Context, state: WorldState, office: Office, pay: Pay, holder: str, sink: EventSink
 ) -> None:
@@ -483,14 +483,14 @@ def _pay(
     home = state.buildings.get(villager.home) if villager.home is not None else None
     if home is not None and (home is source or not home.complete):
         home = None
-    stored = 0 if home is None else min(wanted - carried, _room(ctx, home))
+    stored = 0 if home is None else min(wanted - carried, room(ctx.registry, home))
     paid = carried + stored
     if source is not None and paid:
         tools = source.storage.remove(pay.item, paid)
         inspection.shifted(state, source, pay.item, -paid)
-        _put(ctx, villager.inventory, pay.item, carried, tools)
+        put(ctx.registry, villager.inventory, pay.item, carried, tools)
         if home is not None and stored:
-            _put(ctx, home.storage, pay.item, stored, tools)
+            put(ctx.registry, home.storage, pay.item, stored, tools)
             inspection.shifted(state, home, pay.item, stored)
         sink.emit(
             "office_pay",

@@ -621,3 +621,32 @@ def test_office_memories_for_the_villager_concerned(registry: Registry) -> None:
     config = AgentConfig()
     assert config.memory_importance["office_seated"] == 7
     assert config.memory_importance["office_vacated"] == 6
+
+
+@pytest.mark.req("REQ-SOC-023")
+def test_former_keeper_view_is_dropped_and_retaken(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: a holder who leaves an office stops keeping its stores (their view is dropped), so
+    when re-elected they look afresh: what left the store in between (a successor's pay) is
+    never found as a loss. Taking a store off the office drops its holders' views too."""
+    eng = engine(registry)
+    ctx = eng.context
+    state = village(make_world)
+    for vid in "abc":
+        state.villagers[vid].pos = Coord(3, 0)
+    oid = created(ctx, state, replace(GUARD, stores=("s0",), term_days=1))
+    assert offices.seat(ctx, state, oid, "a", None, None, EventSink(0)) is None
+    pay_ticks(ctx, state, range(1, DAY + 1))  # a paid; the term ends at DAY
+    assert state.offices[oid].holders == ()
+    assert "s0" not in state.store_seen.get("a", {})
+    assert "s0" not in state.store_seen_at.get("a", {})
+    assert offices.seat(ctx, state, oid, "b", None, None, EventSink(state.tick)) is None
+    pay_ticks(ctx, state, range(DAY + 1, 2 * DAY + 1))  # b paid from s0
+    assert offices.seat(ctx, state, oid, "a", None, None, EventSink(state.tick)) is None
+    assert state.store_seen["a"]["s0"] == {"berries": 14}
+    state.tick += 1
+    events = eng.step(state, [Inspect("a", "s0")])[1]
+    assert not of(events, "loss_discovered")
+    assert offices.amend(ctx, state, oid, {"stores": []}, None, EventSink(state.tick)) is None
+    assert "s0" not in state.store_seen["a"]
