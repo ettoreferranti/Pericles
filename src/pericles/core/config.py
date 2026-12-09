@@ -105,6 +105,16 @@ class EngineConfig:
     max_office_term_days: int = 60
     # Meeting topics (M3d): the longest resolution text or communal goal
     proposal_text_max_chars: int = 200
+    # The standing assembly (M3d): when enabled, held at the town hall on day indexes `d` with
+    # `d % assembly_every_days == assembly_every_days - 1`, at `assembly_hour`; it takes at most
+    # `assembly_max_topics` topics and hears at most `assembly_max_speeches_total` speeches. Its
+    # report counts an adult as hungry at `report_hunger_fraction` of the eating need's critical
+    assembly_enabled: bool = False
+    assembly_every_days: int = 2
+    assembly_hour: int = 19
+    assembly_max_topics: int = 3
+    assembly_max_speeches_total: int = 12
+    report_hunger_fraction: float = 0.5
     # Permissions (M3d): a detainee within `detain_reach` Manhattan tiles of the detention
     # building's footprint is inside it
     detain_reach: int = 1
@@ -183,6 +193,15 @@ def _problems(c: EngineConfig) -> list[str]:
         (c.office_duties_max_chars >= 1, "office_duties_max_chars must be at least 1"),
         (c.max_office_term_days >= 1, "max_office_term_days must be at least 1"),
         (c.proposal_text_max_chars >= 1, "proposal_text_max_chars must be at least 1"),
+        (c.assembly_every_days >= 1, "assembly_every_days must be at least 1"),
+        (
+            c.assembly_hour >= 0
+            and (not c.assembly_enabled or c.assembly_hour * 60 < c.calendar.day_minutes),
+            "assembly_hour must be an hour of the day",
+        ),
+        (c.assembly_max_topics >= 1, "assembly_max_topics must be at least 1"),
+        (c.assembly_max_speeches_total >= 1, "assembly_max_speeches_total must be at least 1"),
+        (0 < c.report_hunger_fraction <= 1, "report_hunger_fraction must be in (0, 1]"),
         (c.detain_reach >= 1, "detain_reach must be at least 1"),
         (c.max_contract_period_days >= 1, "max_contract_period_days must be at least 1"),
         (c.max_contract_duration_days >= 1, "max_contract_duration_days must be at least 1"),

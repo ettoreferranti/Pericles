@@ -156,6 +156,17 @@ class CallMeeting(Intent):
 
 
 @dataclass(frozen=True)
+class ProposeTopic(Intent):
+    """Queue `topic` for the next standing assembly, from anywhere (REQ-SOC-024); at most one
+    queued topic per proposer. `payload` is validated as `CallMeeting`'s."""
+
+    topic: str
+    text: str
+    payload: dict[str, Any] = field(default_factory=dict)
+    kind: ClassVar[str] = "propose_topic"
+
+
+@dataclass(frozen=True)
 class Hearing:
     """What one agenda item heard: its speeches, as (speaker, text) in order, and its votes, as
     (voter, yes|no|abstain)."""

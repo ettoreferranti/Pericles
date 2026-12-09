@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from functools import partial
 
 from pericles.core import (
+    assembly,
     board,
     construction,
     contracts,
@@ -49,6 +50,7 @@ from pericles.core.intents import (
     PlaceBuilding,
     Post,
     ProposeCouple,
+    ProposeTopic,
     Release,
     Research,
     Resign,
@@ -112,6 +114,7 @@ class Engine:
             Intervene: partial(work.intervene, self.context),
             Post: partial(board.post, self.context),
             CallMeeting: partial(meetings.call, self.context),
+            ProposeTopic: partial(assembly.propose, self.context),
             Resign: partial(offices.resign, self.context),
             Fine: partial(permissions.penalise, self.context),
             Confiscate: partial(permissions.penalise, self.context),
@@ -203,6 +206,7 @@ class Engine:
         self._settle_social(state, sink)
         lifecycle.witness(self.context, state, sink.events)
         penalties.settle(self.context, state, sink)
+        assembly.schedule(self.context, state, sink)
         meetings.settle(self.context, state, sink)
         offices.settle(self.context, state, sink)
         permissions.settle(self.context, state, sink)

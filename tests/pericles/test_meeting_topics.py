@@ -493,6 +493,25 @@ def test_absent_candidate_lapses(registry: Registry, make_world: MakeWorld) -> N
 
 
 @pytest.mark.req("REQ-SOC-006")
+def test_defeated_election_of_absent_candidate_does_not_lapse(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: an election that fails gives only its `meeting_result`: a defeated motion is not a
+    lapse, even when its candidate is absent."""
+    state, engine = world(make_world), Engine(registry, CONFIG)
+    with_guard(engine, state)
+    events = passes(
+        engine,
+        state,
+        "election",
+        {"office_id": "office-1", "assign": "f", "replaces": None},
+        vote=NO,
+    )
+    assert [r["passed"] for r in of(events, "meeting_result")] == [False]
+    assert not of(events, "topic_lapsed") and not of(events, "office_seated")
+
+
+@pytest.mark.req("REQ-SOC-006")
 def test_project_places_communal_site(registry: Registry, make_world: MakeWorld) -> None:
     """AC3: a passed build project places a communal site of that kind at the first free origin
     near the hall (by Manhattan ring, then row, then column), placed by the proposer."""

@@ -10,7 +10,9 @@ with its own speeches, vote and result, and each passed item acts on the world t
 before it left. Abstaining and not voting are both "not yes", so a tie fails. A meeting that
 cannot be held (its caller is dead, its hall is gone, its law is gone, too few attendees, or
 nobody held it by its start tick) is closed with `meeting_failed` and a reason. Scripted adults
-(no model) are never invited and never attend, count or vote.
+(no model) are never invited and never attend, count or vote. The standing assembly
+(`pericles.core.assembly`) is a meeting the village calls, whose agenda is drawn up at its
+opening and whose caller never dies.
 """
 
 from __future__ import annotations
@@ -187,14 +189,41 @@ class Meeting:
 
 
 @dataclass
+class Losses:
+    """The losses discovered since the last assembly: how many `loss_discovered` events, and
+    the items they found missing, in total."""
+
+    count: int = 0
+    items: dict[str, int] = field(default_factory=dict)
+
+    def add(self, items: Mapping[str, int]) -> None:
+        """Count one more discovered loss of `items`."""
+        self.count += 1
+        for item, qty in items.items():
+            self.items[item] = self.items.get(item, 0) + qty
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"count": self.count, "items": dict(sorted(self.items.items()))}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Losses:
+        items = data.get("items", {})
+        return cls(int(data.get("count", 0)), {str(k): int(v) for k, v in items.items()})
+
+
+@dataclass
 class Meetings:
     """Pending meetings by id, the tick of each caller's last successful call, the ticks of the
-    successful calls of the current day, and the id counter."""
+    successful calls of the current day, and the id counter; for the standing assembly, the
+    queued topics in order, their id counter and the losses discovered since the last one."""
 
     pending: dict[str, Meeting] = field(default_factory=dict)
     last_call: dict[str, int] = field(default_factory=dict)
     call_ticks: list[int] = field(default_factory=list)
     next_meeting: int = 0
+    queue: list[AgendaItem] = field(default_factory=list)
+    next_topic: int = 0
+    losses_since: Losses = field(default_factory=Losses)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -202,6 +231,9 @@ class Meetings:
             "last_call": dict(sorted(self.last_call.items())),
             "call_ticks": list(self.call_ticks),
             "next_meeting": self.next_meeting,
+            "queue": [item.to_dict() for item in self.queue],
+            "next_topic": self.next_topic,
+            "losses_since": self.losses_since.to_dict(),
         }
 
     @classmethod
@@ -211,6 +243,9 @@ class Meetings:
             last_call={str(k): int(v) for k, v in data.get("last_call", {}).items()},
             call_ticks=[int(t) for t in data.get("call_ticks", ())],
             next_meeting=int(data.get("next_meeting", 0)),
+            queue=[AgendaItem.from_dict(x) for x in data.get("queue", ())],
+            next_topic=int(data.get("next_topic", 0)),
+            losses_since=Losses.from_dict(data.get("losses_since", {})),
         )
 
 
@@ -603,7 +638,7 @@ def _call_problem(ctx: Context, state: WorldState, intent: CallMeeting) -> str |
     problem = text_problem(ctx, intent.topic, intent.text)
     if problem:
         return problem
-    if _hall_busy(ctx, state, hall, state.tick + _ticks(ctx, ctx.config.meeting_notice_hours)):
+    if _hall_busy(ctx, state, hall, state.tick + notice_ticks(ctx)):
         return "hall_busy"
     meetings = state.meetings
     if any(m.town_hall == hall.id for m in meetings.pending.values()):
@@ -630,6 +665,11 @@ def _hall_busy(ctx: Context, state: WorldState, hall: Building, at_tick: int) ->
     return assembly.next_tick(ctx, state) == at_tick and assembly.hall(ctx, state) == hall.id
 
 
+def notice_ticks(ctx: Context) -> int:
+    """The ticks between calling a meeting and its start."""
+    return _ticks(ctx, ctx.config.meeting_notice_hours)
+
+
 def _ticks_or_zero(ctx: Context, hours: float) -> int:
     return 0 if hours == 0 else _ticks(ctx, hours)
 
@@ -648,10 +688,10 @@ def call(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> No
         intent.actor,
         intent.topic,
         intent.text.strip(),
-        _plain(intent.payload),
-        state.tick + _ticks(ctx, ctx.config.meeting_notice_hours),
+        plain(intent.payload),
+        state.tick + notice_ticks(ctx),
         hall.id,
-        [v.id for v in _model_adults(state)],
+        [v.id for v in model_adults(state)],
     )
     meetings.pending[meeting.id] = meeting
     meetings.last_call[intent.actor] = state.tick
@@ -673,14 +713,14 @@ def call(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> No
     board.pin(ctx, state, sink, meeting.caller, meeting.text)
 
 
-def _plain(payload: Mapping[str, Any]) -> dict[str, Any]:
+def plain(payload: Mapping[str, Any]) -> dict[str, Any]:
     """A deep copy of `payload` as plain dicts, lists and scalars, so the meeting owns it."""
     import json
 
     return dict(json.loads(json.dumps(payload)))
 
 
-def _model_adults(state: WorldState) -> list[Villager]:
+def model_adults(state: WorldState) -> list[Villager]:
     return [v for _, v in sorted(state.villagers.items()) if v.adult and v.model is not None]
 
 
@@ -733,6 +773,9 @@ def present_at(ctx: Context, state: WorldState, meeting: Meeting) -> list[str]:
 
 
 def hold(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> None:
+    """Hold due meeting `intent.meeting`: count attendance once and check the quorum, then hear
+    its agenda item by item. An assembly is held by one of its attendees; its agenda is drawn up
+    at the opening (`assembly.open_sitting`) and its speeches are also capped per sitting."""
     assert isinstance(intent, HoldMeeting)
     sender = state.villagers.get(intent.actor)
     if sender is None or not sender.adult:
@@ -744,13 +787,23 @@ def hold(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> No
         return reject(sink, intent, "not_due")
     reason = _failure(ctx, state, meeting)
     attendees = present_at(ctx, state, meeting) if reason is None else []
+    if reason is None and meeting.assembly and intent.actor not in attendees:
+        return reject(sink, intent, "not_attendee")
     if reason is None and len(attendees) < ctx.config.meeting_quorum:
         reason = "no_quorum"
     if reason is not None:
         return _fail(state, meeting, reason, sink, attendees)
     del state.meetings.pending[meeting.id]
-    for item in meeting.agenda:
-        _sit(ctx, state, intent, meeting, item, attendees, sink)
+    agenda, room = meeting.agenda, None
+    if meeting.assembly:
+        from pericles.core import assembly  # the assembly builds on meetings
+
+        agenda = assembly.open_sitting(ctx, state, meeting, intent, attendees, sink)
+        room = ctx.config.assembly_max_speeches_total
+    for item in agenda:
+        heard = _sit(ctx, state, intent, meeting, item, attendees, room, sink)
+        room = None if room is None else room - heard
+    return None
 
 
 def _hearing(
@@ -771,12 +824,31 @@ def _sit(
     meeting: Meeting,
     item: AgendaItem,
     attendees: list[str],
+    room: int | None,
     sink: EventSink,
-) -> None:
-    """Hear `item`'s speeches and votes, give its result and, if it passed, carry it out."""
+) -> int:
+    """Hear `item`'s speeches (at most `max_meeting_speeches`, and at most `room` if given) and
+    votes, give its result and, if it passed, carry it out; an assembly first announces the
+    item. The number of speeches heard."""
+    if meeting.assembly:
+        sink.emit(
+            "meeting_topic",
+            meeting=meeting.id,
+            item=item.id,
+            proposer=item.proposer,
+            topic=item.topic,
+            text=item.text,
+            payload=item.payload,
+            raised=item.raised,
+        )
     speeches, votes = _hearing(intent, meeting, item)
-    heard = [(who, text) for who, text in speeches if who in attendees and text.strip()]
-    for order, (speaker, text) in enumerate(heard[: ctx.config.max_meeting_speeches]):
+    cap = (
+        ctx.config.max_meeting_speeches
+        if room is None
+        else min(ctx.config.max_meeting_speeches, room)
+    )
+    heard = [(who, text) for who, text in speeches if who in attendees and text.strip()][:cap]
+    for order, (speaker, text) in enumerate(heard):
         sink.emit(
             "meeting_speech",
             meeting=meeting.id,
@@ -803,14 +875,22 @@ def _sit(
         attendees=len(attendees),
     )
     payload = item.payload
+    if not passed:
+        return len(heard)
     if item.topic == "election" and "assign" in payload and payload["assign"] not in attendees:
-        return _lapse(meeting, item, "candidate_absent", sink)
-    if passed:
+        _lapse(meeting, item, "candidate_absent", sink)
+    else:
         _carry_out(ctx, state, meeting, item, attendees, sink)
+    return len(heard)
 
 
 def _lapse(meeting: Meeting, item: AgendaItem, reason: str, sink: EventSink) -> None:
-    sink.emit(LAPSED, item=item.id, meeting=meeting.id, reason=reason)
+    lapse(meeting.id, item.id, reason, sink)
+
+
+def lapse(meeting: str, item: str, reason: str, sink: EventSink) -> None:
+    """Emit `topic_lapsed`: agenda item `item` of `meeting` will not be (or was not) acted on."""
+    sink.emit(LAPSED, item=item, meeting=meeting, reason=reason)
 
 
 def _carry_out(

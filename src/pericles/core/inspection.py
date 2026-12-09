@@ -114,6 +114,7 @@ def _inspect(
                 since_tick=state.store_seen_at[owner][building.id],
                 until_tick=state.tick,
             )
+            state.meetings.losses_since.add(missing)  # for the next assembly's report
     _record(state, owner, building)
 
 
