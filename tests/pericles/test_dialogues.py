@@ -417,7 +417,7 @@ def test_dialogue_rounds_batch_speakers_across_dialogues(
         ["a", "c"],
     ]
     first = sim.batches[0][0]
-    assert first.kind == "dialogue" and first.model == "m" and first.template == "dialogue.v4"
+    assert first.kind == "dialogue" and first.model == "m" and first.template == "dialogue.v5"
 
 
 @pytest.mark.req("REQ-SOC-003")
@@ -666,7 +666,7 @@ def test_turn_schema_restricts_terms_items_and_about() -> None:
         "anyOf": [{"enum": ["ada", "smelting"]}, {"type": "null"}]
     }
     assert Turn.model_json_schema() == original  # the model's own schema is untouched
-    big = turn_schema(["berries", "wood"], ["ada", "smelting"], 1)
+    big = turn_schema(["berries", "wood"], ["ada", "smelting"], 1, contracts=True)
     assert big["$defs"]["Terms"] == original["$defs"]["Terms"]
     assert big["properties"]["about"] == original["properties"]["about"]
     none = turn_schema([], [], 64)

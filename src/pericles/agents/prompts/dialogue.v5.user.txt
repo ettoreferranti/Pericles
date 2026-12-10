@@ -1,0 +1,7 @@
+$sections
+
+A proposal from $partner on the table binds only when you answer accept; until then nothing is agreed.
+
+Turn $turn of $max_turns.
+
+What do you say?

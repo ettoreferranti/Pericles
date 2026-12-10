@@ -1,0 +1,306 @@
+{
+ "v3": {
+  "$defs": {
+   "Terms": {
+    "additionalProperties": false,
+    "properties": {
+     "give": {
+      "type": "object",
+      "properties": {
+       "berries": {
+        "type": "integer",
+        "minimum": 1
+       },
+       "wood": {
+        "type": "integer",
+        "minimum": 1
+       }
+      },
+      "additionalProperties": false
+     },
+     "get": {
+      "type": "object",
+      "properties": {
+       "berries": {
+        "type": "integer",
+        "minimum": 1
+       },
+       "wood": {
+        "type": "integer",
+        "minimum": 1
+       }
+      },
+      "additionalProperties": false
+     },
+     "partner": {
+      "default": false,
+      "title": "Partner",
+      "type": "boolean"
+     },
+     "due_days": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Due Days"
+     }
+    },
+    "title": "Terms",
+    "type": "object"
+   }
+  },
+  "additionalProperties": false,
+  "properties": {
+   "say": {
+    "maxLength": 400,
+    "minLength": 1,
+    "title": "Say",
+    "type": "string"
+   },
+   "intent": {
+    "enum": [
+     "offer",
+     "accept",
+     "reject",
+     "promise",
+     "inform",
+     "ask",
+     "threaten",
+     "teach",
+     "report",
+     "accuse",
+     "refuse_help",
+     "leave"
+    ],
+    "title": "Intent",
+    "type": "string"
+   },
+   "terms": {
+    "anyOf": [
+     {
+      "$ref": "#/$defs/Terms"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null
+   },
+   "about": {
+    "anyOf": [
+     {
+      "enum": [
+       "ada",
+       "bo",
+       "smelting"
+      ]
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "act": {
+    "anyOf": [
+     {
+      "enum": [
+       "took_from",
+       "broke_promise",
+       "other"
+      ],
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "title": "Act"
+   },
+   "victim": {
+    "anyOf": [
+     {
+      "enum": [
+       "ada",
+       "bo",
+       "cy"
+      ]
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "required": [
+   "say",
+   "intent"
+  ],
+  "title": "Turn",
+  "type": "object"
+ },
+ "v4": {
+  "$defs": {
+   "Terms": {
+    "additionalProperties": false,
+    "properties": {
+     "give": {
+      "type": "object",
+      "properties": {
+       "berries": {
+        "type": "integer",
+        "minimum": 1
+       },
+       "wood": {
+        "type": "integer",
+        "minimum": 1
+       }
+      },
+      "additionalProperties": false
+     },
+     "get": {
+      "type": "object",
+      "properties": {
+       "berries": {
+        "type": "integer",
+        "minimum": 1
+       },
+       "wood": {
+        "type": "integer",
+        "minimum": 1
+       }
+      },
+      "additionalProperties": false
+     },
+     "partner": {
+      "default": false,
+      "title": "Partner",
+      "type": "boolean"
+     },
+     "due_days": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Due Days"
+     }
+    },
+    "title": "Terms",
+    "type": "object"
+   }
+  },
+  "additionalProperties": false,
+  "properties": {
+   "say": {
+    "maxLength": 400,
+    "minLength": 1,
+    "title": "Say",
+    "type": "string"
+   },
+   "intent": {
+    "enum": [
+     "offer",
+     "accept",
+     "reject",
+     "promise",
+     "inform",
+     "ask",
+     "threaten",
+     "teach",
+     "report",
+     "accuse",
+     "refuse_help",
+     "leave",
+     "inform_law"
+    ],
+    "title": "Intent",
+    "type": "string"
+   },
+   "terms": {
+    "anyOf": [
+     {
+      "$ref": "#/$defs/Terms"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null
+   },
+   "about": {
+    "anyOf": [
+     {
+      "enum": [
+       "ada",
+       "bo",
+       "smelting"
+      ]
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "act": {
+    "anyOf": [
+     {
+      "enum": [
+       "took_from",
+       "broke_promise",
+       "broke_law",
+       "other"
+      ],
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "title": "Act"
+   },
+   "victim": {
+    "anyOf": [
+     {
+      "enum": [
+       "ada",
+       "bo",
+       "cy"
+      ]
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "law_id": {
+    "anyOf": [
+     {
+      "enum": [
+       "law-1"
+      ]
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "required": [
+   "say",
+   "intent"
+  ],
+  "title": "Turn",
+  "type": "object"
+ }
+}

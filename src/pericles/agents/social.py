@@ -13,6 +13,7 @@ from pericles.agents.memories import (
     MemoryStore,
     bundle,
     claim_text,
+    contract_memories,
     discovered,
     notable,
     outcome_text,
@@ -299,6 +300,7 @@ class Social:
                     added.append((str(event.data["listener"]), heard))
         added.extend(self._notices(state, events, names, config))
         added.extend(self._meetings(events, names, config))
+        added.extend(self._contracts(state, events, names, config, calendar))
         self.ensure_vectors((item.text for _, item in added), state.tick, embed)
         for vid, item in added:
             self.memories.add(vid, item, config.memory_max)
@@ -361,6 +363,25 @@ class Social:
             )
             item = MemoryItem(event.tick, text, importance, (actor,), NOTICE)
             added.extend((vid, item) for vid, v in sorted(state.villagers.items()) if v.adult)
+        return added
+
+    @staticmethod
+    def _contracts(
+        state: WorldState,
+        events: Sequence[Event],
+        names: Mapping[str, str],
+        config: AgentConfig,
+        calendar: Calendar,
+    ) -> list[tuple[str, MemoryItem]]:
+        """What each living villager party remembers of their contracts (REQ-SOC-019)."""
+        added: list[tuple[str, MemoryItem]] = []
+        for event in events:
+            importance = config.memory_importance.get(event.kind)
+            if importance is None:
+                continue
+            for vid, text, about in contract_memories(event, names, calendar.ticks_per_day):
+                if vid in state.villagers:
+                    added.append((vid, MemoryItem(event.tick, text, importance, about, WITNESSED)))
         return added
 
     @staticmethod

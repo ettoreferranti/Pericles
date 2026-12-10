@@ -172,6 +172,10 @@ agents:
     assembly_report: 7                  # each attendee remembers the assembly's report
     goal_set: 6                         # each attendee remembers a goal the meeting set
     project_placed: 5                   # each attendee remembers a site the meeting placed
+    contract_made: 6                    # both villager parties remember a contract made
+    contract_fulfilled: 5               # both villager parties remember each period kept
+    contract_breached: 7                # both villager parties remember each period short
+    contract_terminated: 6              # both villager parties remember a contract ended
   reflection_hour: 21                   # hour of the day, 0..23
   reflection_template: reflect.v1
   reflection_recent: 20                 # recent memories shown to the reflection
@@ -188,7 +192,7 @@ agents:
   max_dialogue_turns: 6                 # turns of one dialogue, at least 2
   dialogue_turn_minutes: 5              # minutes each turn charges the initiator
   dialogues_per_day: 2                  # dialogues a villager may start per day
-  dialogue_template: dialogue.v4
+  dialogue_template: dialogue.v5        # v5 adds the contract offer; v1-v4 stay pinned
   meeting_speech_max_chars: 300         # a meeting speech is cut to this many characters
   meeting_speech_template: meeting_speech.v2  # v2 shows the item heard and an assembly's report
   meeting_vote_template: meeting_vote.v2

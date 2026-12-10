@@ -150,6 +150,10 @@ def _memory_importance() -> dict[str, int]:
         "assembly_report": 7,
         "goal_set": 6,
         "project_placed": 5,
+        "contract_made": 6,
+        "contract_fulfilled": 5,
+        "contract_breached": 7,
+        "contract_terminated": 6,
     }
 
 
@@ -279,7 +283,7 @@ class AgentConfig:
     max_dialogue_turns: int = 6
     dialogue_turn_minutes: int = 5
     dialogues_per_day: int = 2
-    dialogue_template: str = "dialogue.v4"
+    dialogue_template: str = "dialogue.v5"  # v5 adds the contract offer; v1-v4 stay pinned
     # Meetings (M3c): a speech is cut to this many characters before it is sent
     meeting_speech_max_chars: int = 300
     # Meeting and assembly templates (M3d): v2 adds the village report and the item heard

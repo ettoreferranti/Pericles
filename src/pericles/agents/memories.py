@@ -16,6 +16,7 @@ from pericles.agents.config import (
 from pericles.core.buildings import COMMUNAL, Building
 from pericles.core.calendar import Calendar
 from pericles.core.events import Event
+from pericles.core.offices import VILLAGE
 from pericles.core.state import WorldState
 from pericles.llm.types import EmbedRequest, Vector
 
@@ -249,6 +250,80 @@ def _office_text(event: Event) -> tuple[str, tuple[str, ...]] | None:
     short = sum(d["shortfall"].values())
     text = f"You were paid {paid} of {bundle(d['owed'])} for {office} ({short} short)."
     return text, (str(d["holder"]),)
+
+
+CONTRACT_KINDS = ("contract_made", "contract_fulfilled", "contract_breached", "contract_terminated")
+VILLAGE_NAME = "the village"  # how a villager names the village as a contract party
+CONTRACT_DIED = "died"  # `contract_terminated.reason` when a party dies (core.contracts.DIED)
+
+
+def contract_memories(
+    event: Event, names: Mapping[str, str], ticks_per_day: int
+) -> list[tuple[str, str, tuple[str, ...]]]:
+    """`(party, text, about)` for each villager party of a contract event, in party order, each
+    in their own words; the village remembers nothing. A party who died is not told."""
+    kind, d = event.kind, event.data
+    if kind not in CONTRACT_KINDS:
+        return []
+    record = d["contract"] if kind == "contract_made" else d
+    parties = [str(p) for p in record["parties"]]
+    cid = str(record["id"] if kind == "contract_made" else d["contract_id"])
+    about = tuple(sorted(p for p in parties if p != VILLAGE))
+
+    def name(party: str) -> str:
+        return VILLAGE_NAME if party == VILLAGE else names.get(party, party)
+
+    out: list[tuple[str, str, tuple[str, ...]]] = []
+    for me in parties:
+        if me == VILLAGE:
+            continue
+        other = parties[1] if me == parties[0] else parties[0]
+        them = name(other)
+        if kind == "contract_made":
+            text = (
+                f"You agreed with {them}: {_contract_deal(record, me, other, them, ticks_per_day)}."
+            )
+        elif kind in ("contract_fulfilled", "contract_breached"):
+            who = "you" if d["party"] == me else name(str(d["party"]))
+            done = (
+                "kept it"
+                if kind == "contract_fulfilled"
+                else f"fell {bundle(d['shortfall'])} short"
+            )
+            text = f"{cid} with {them}: {who} {done} this period."
+        elif d["by"] == me:
+            if d["reason"] == CONTRACT_DIED:
+                continue
+            early = " early" if d["early"] else ""
+            text = f"You ended {cid} with {them}{early}: {_flat(d['reason'])}."
+        elif d["reason"] == CONTRACT_DIED:
+            text = f"{cid} with {them} ended: {them} died."
+        else:
+            early = " early" if d["early"] else ""
+            text = f"{them} ended {cid}{early}: {_flat(d['reason'])}."
+        out.append((me, text, about))
+    return out
+
+
+def _flat(text: object) -> str:
+    """`text` on one line: a stated reason cannot start a new line of a prompt."""
+    return " ".join(str(text).split())
+
+
+def _contract_deal(
+    record: Mapping[str, Any], me: str, other: str, them: str, ticks_per_day: int
+) -> str:
+    """ "you give 2 berries, Ada gives 1 wood, every 2 days for 10 days" """
+    gives = record["gives"]
+    mine = bundle(gives[me]) or "nothing"
+    theirs = bundle(gives[other]) or "nothing"
+    end = record["end_tick"]
+    length = (
+        ", with no end"
+        if end is None
+        else f" for {(int(end) - int(record['start_tick'])) // ticks_per_day} days"
+    )
+    return f"you give {mine}, {them} gives {theirs}, every {record['period_days']} days{length}"
 
 
 def report_text(report: Mapping[str, Any], names: Mapping[str, str]) -> str:

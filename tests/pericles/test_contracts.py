@@ -121,8 +121,10 @@ def carry(state: WorldState, who: str, **items: int) -> None:
 
 
 def judged(events: Sequence[Event]) -> list[tuple[str, dict[str, Any]]]:
+    """Payments and judgements, without the `parties` every judgement names (asserted by
+    `test_judgements_and_terminations_name_the_parties`)."""
     return [
-        (e.kind, dict(e.data))
+        (e.kind, {k: v for k, v in e.data.items() if k != "parties"})
         for e in events
         if e.kind in ("contract_fulfilled", "contract_breached", "contract_paid")
     ]
@@ -464,14 +466,26 @@ def test_terminate_at_will_and_with_notice(registry: Registry, make_world: MakeW
         ("c", "not_party"),
     ]
     assert of(events, "contract_terminated") == [
-        {"contract_id": at_will, "by": "b", "reason": "no more", "early": True}
+        {
+            "contract_id": at_will,
+            "by": "b",
+            "reason": "no more",
+            "early": True,
+            "parties": ["a", "b"],
+        }
     ]
     assert at_will not in state.contracts
     events = step(
         eng, state, TerminateContract("a", notice, "moving"), TerminateContract("b", short, "x")
     )
     assert of(events, "contract_terminated") == [
-        {"contract_id": notice, "by": "a", "reason": "moving", "early": True}
+        {
+            "contract_id": notice,
+            "by": "a",
+            "reason": "moving",
+            "early": True,
+            "parties": ["a", "b"],
+        }
     ]
     assert [(d["actor"], d["reason"]) for d in of(events, "intent_rejected")] == [
         ("b", "not_party")
@@ -479,7 +493,13 @@ def test_terminate_at_will_and_with_notice(registry: Registry, make_world: MakeW
     assert state.contracts[notice].end_tick == 1 + DAY
     events = step(eng, state, TerminateContract("a", short, "x"))  # tick 2: 2 + 16 > its end 8
     assert of(events, "contract_terminated") == [
-        {"contract_id": short, "by": "a", "reason": "x", "early": False}
+        {
+            "contract_id": short,
+            "by": "a",
+            "reason": "x",
+            "early": False,
+            "parties": ["a", VILLAGE],
+        }
     ]
     assert state.contracts[short].end_tick == DAY
     events = run_to(eng, state, DAY)
@@ -505,8 +525,20 @@ def test_party_death_ends_contract(registry: Registry, make_world: MakeWorld) ->
     sink = EventSink(state.tick)
     eng.kill(state, "a", "test", sink)
     assert of(sink.events, "contract_terminated") == [
-        {"contract_id": first, "by": "a", "reason": "died", "early": True},
-        {"contract_id": second, "by": "a", "reason": "died", "early": True},
+        {
+            "contract_id": first,
+            "by": "a",
+            "reason": "died",
+            "early": True,
+            "parties": ["a", "b"],
+        },
+        {
+            "contract_id": second,
+            "by": "a",
+            "reason": "died",
+            "early": True,
+            "parties": ["a", VILLAGE],
+        },
     ]
     assert list(state.contracts) == [other]
 
@@ -603,3 +635,21 @@ def test_auto_pay_never_draws_from_receivers_store(
     assert state.buildings["z2"].storage.items == {"berries": 5}
     assert state.villagers["a"].inventory.items == {}
     assert state.villagers["b"].inventory.items == {}
+
+
+@pytest.mark.req("REQ-SOC-019")
+def test_judgements_and_terminations_name_the_parties(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC3, AC4: each judgement names both parties, party a first, so both can be told of it
+    even once the contract has ended in the same tick."""
+    eng = engine(registry)
+    state = village(make_world)
+    cid = make(eng, state, "b", VILLAGE, terms({"berries": 1}, {}, duration_days=1))
+    events = run_to(eng, state, DAY)
+    assert [(e.kind, e.data["party"], e.data["parties"]) for e in events if "party" in e.data] == [
+        ("contract_breached", "b", ["b", VILLAGE]),
+        ("contract_fulfilled", VILLAGE, ["b", VILLAGE]),
+    ]
+    assert of(events, "contract_ended") == [{"contract_id": cid}]
+    assert cid not in state.contracts

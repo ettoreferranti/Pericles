@@ -11,7 +11,8 @@ with its shortfall, and the next period starts afresh. Only whole periods are ju
 A contract runs to its `end_tick` (`contract_ended`), or until a villager party terminates it:
 at will it ends at once; with notice it ends after the notice, or at its own end if sooner. A
 party's death ends it at once. Each termination is `contract_terminated`, `early` when the
-contract would otherwise have run longer.
+contract would otherwise have run longer. Judgements and terminations name both `parties`, so
+each party can be told of them after the contract is gone.
 """
 
 from __future__ import annotations
@@ -231,6 +232,7 @@ def terminate(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) 
         by=intent.actor,
         reason=intent.reason,
         early=early,
+        parties=list(contract.parties),
     )
     if contract.notice_days is None:
         del state.contracts[contract.id]
@@ -244,7 +246,12 @@ def end_for_dead(state: WorldState, villager: str, sink: EventSink) -> None:
     for contract in _in_order(state):
         if villager in contract.parties:
             sink.emit(
-                "contract_terminated", contract_id=contract.id, by=villager, reason=DIED, early=True
+                "contract_terminated",
+                contract_id=contract.id,
+                by=villager,
+                reason=DIED,
+                early=True,
+                parties=list(contract.parties),
             )
             del state.contracts[contract.id]
 
@@ -324,7 +331,11 @@ def _judge(contract: Contract, sink: EventSink) -> None:
         shortfall = contract.owed(party)
         if not shortfall:
             sink.emit(
-                "contract_fulfilled", contract_id=contract.id, party=party, period=contract.period
+                "contract_fulfilled",
+                contract_id=contract.id,
+                party=party,
+                period=contract.period,
+                parties=list(contract.parties),
             )
         else:
             sink.emit(
@@ -335,6 +346,7 @@ def _judge(contract: Contract, sink: EventSink) -> None:
                 owed=dict(sorted(contract.gives[party].items())),
                 delivered=dict(sorted(contract.delivered.get(party, {}).items())),
                 shortfall=shortfall,
+                parties=list(contract.parties),
             )
     contract.delivered = {party: {} for party in contract.parties}
     contract.period += 1
