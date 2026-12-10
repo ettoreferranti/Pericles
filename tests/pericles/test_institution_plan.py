@@ -380,6 +380,13 @@ def test_v6_rejects_new_topics(registry: Registry, make_world: MakeWorld) -> Non
     assert check(v7, Step(action="rest", topic="law")) == (
         "steps[0].topic: only call_meeting and propose_topic take topic"
     )
+    assert check(v6, Step(action="rest", office="office-1")) == (
+        "steps[0].office: no action you can use takes office"
+    )
+    v5 = full.for_template("plan.v5")
+    assert check(v5, Step(action="rest", topic="law")) == (
+        "steps[0].topic: no action you can use takes topic"
+    )
     assert check(v6, Step(action="rest", item="berries")) == (
         "steps[0].item: rest takes no item (only give does)"
     )
@@ -401,6 +408,45 @@ def test_v6_rejects_new_topics(registry: Registry, make_world: MakeWorld) -> Non
     assert not {"topic", "office", "hours"} & set(v5)
 
 
+# The v6 schema target enum for Ana in `world` with Bo out of sight and a site s2, rendered at
+# main 37557a7 (before M3d): only in-sight villagers, no site, no self
+V6_TARGETS = [
+    *("axe", "bake_bread", "bakery", "berries", "board", "bread", "c", "coin", "crop_rotation"),
+    *("farm", "fish", "fishing_hut", "fishing_rod", "flour", "gold_ore", "grain", "grind_flour"),
+    *("h0", "hide", "house", "iron", "iron_ore", "lumber_camp", "make_fishing_rod", "meat"),
+    *("metallurgy", "mill", "mine", "mint", "mint_coins", "palisade", "pickaxe", "plank"),
+    *("quarry", "s", "s0", "s2", "saw_planks", "school", "smelt_iron", "smithy", "stone"),
+    *("storehouse", "town_hall", "wood"),
+]
+
+
+def _target_enum(catalog: Catalog) -> list[str]:
+    target = plan_schema(catalog, 1000)["$defs"]["Step"]["properties"]["target"]
+    return list(target["anyOf"][0]["enum"])
+
+
+@pytest.mark.req("REQ-SOC-018")
+def test_schema_targets_gain_nothing_from_unusable_institution_actions(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """REQ-SOC-018 AC5: the schema's target enum takes an institution action's targets only
+    when the template offers it and the villager can use it: a v6 schema (even a holder's) and
+    a non-holder's v7 schema are as before M3d; a holder's v7 schema adds whom they may fine."""
+    state = world(make_world)
+    state.villagers["b"].pos = Coord(15, 7)
+    state.buildings["s2"] = Building("s2", "house", Coord(8, 5), Ownership("communal"))
+    state.next_building = 3
+    ana = state.villagers["a"]
+    plain = catalog_for(view_of(registry, state), ana)
+    assert _target_enum(plain.for_template("plan.v6")) == V6_TARGETS
+    assert _target_enum(plain.for_template("plan.v7")) == V6_TARGETS
+    oid = seat_guard(registry, state, "a")
+    state.detentions["b"] = Detention("b", "a", oid, "h0", 0, 10, "x")
+    holder = catalog_for(view_of(registry, state), ana)
+    assert _target_enum(holder.for_template("plan.v6")) == V6_TARGETS
+    assert _target_enum(holder.for_template("plan.v7")) == sorted({*V6_TARGETS, "a", "b"})
+
+
 @pytest.mark.req("REQ-SOC-018")
 def test_step_payload_unchanged_for_v6() -> None:
     """REQ-SOC-018 AC5: a step's event and snapshot data has the new fields only when they are
@@ -419,9 +465,9 @@ def test_step_payload_unchanged_for_v6() -> None:
 
 @pytest.mark.req("REQ-SOC-020")
 def test_scripted_never_uses_institutions(registry: Registry, make_world: MakeWorld) -> None:
-    """REQ-SOC-020 AC2: scripted minds never use the institution actions: their rules name none
-    of the intents, and a scripted holder of every permission, with the assembly on, decides
-    only other intents."""
+    """REQ-SOC-020 AC2: scripted minds never use the institution actions: a scripted holder of
+    every permission, with the assembly on, decides only other intents for 200 ticks (the
+    guard); as a quick tripwire, their rules also construct none of the intents."""
     names = (
         "ProposeTopic",
         "Resign",

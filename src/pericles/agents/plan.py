@@ -500,6 +500,8 @@ def _meeting_problem(step: Step, i: int, catalog: Catalog) -> str | None:
         if not given:
             return None
         takers = [a for a in HAS_TOPIC if catalog.offered(a)]
+        if not takers:
+            return f"steps[{i}].{given[0]}: no action you can use takes {given[0]}"
         verb = "takes" if len(takers) == 1 else "take"
         return f"steps[{i}].{given[0]}: only {' and '.join(takers)} {verb} {given[0]}"
     topics = catalog.topics()
@@ -525,6 +527,8 @@ def _institution_problem(step: Step, i: int, catalog: Catalog) -> str | None:
     for name in INSTITUTION_FIELDS:
         owner = FIELD_ACTION[name]
         if getattr(step, name) is not None and step.action != owner:
+            if not catalog.institutions:
+                return f"steps[{i}].{name}: no action you can use takes {name}"
             return f"steps[{i}].{name}: only {owner} takes {name}"
     if step.action == "resign" and step.office not in catalog.seats:
         return f"steps[{i}].office: resign needs office, one of {_listing(catalog.seats)}"
@@ -651,13 +655,30 @@ def nullable_enum(values: Sequence[str], limit: int, original: Mapping[str, Any]
     return {"anyOf": [{"enum": list(values)}, {"type": "null"}]}
 
 
+def _in_schema(catalog: Catalog, action: str) -> bool:
+    """Whether `action`'s targets go into the schema's target enum: an institution action's
+    only when its template offers it and the villager can use it now, so neither a plan.v6
+    schema nor a non-holder's gains any (REQ-SOC-018 AC5). Other actions' targets stay, as
+    before M3d."""
+    if action not in INSTITUTION_ACTIONS:
+        return True
+    return catalog.offered(action) and action not in catalog.unavailable
+
+
 def plan_schema(catalog: Catalog, limit: int) -> dict[str, Any]:
     """`Plan`'s JSON schema with each step's target and item limited to what `catalog` allows
     (ADR-0021 §2). Constrained decoding then cannot invent an id; `check_plan` stays the
     authority on which action takes which target."""
     schema = copy.deepcopy(Plan.model_json_schema())
     props = schema["$defs"]["Step"]["properties"]
-    targets = sorted({t for valid in catalog.targets.values() for t in valid})
+    targets = sorted(
+        {
+            t
+            for action, valid in catalog.targets.items()
+            if _in_schema(catalog, action)
+            for t in valid
+        }
+    )
     props["target"] = nullable_enum(targets, limit, props["target"])
     props["item"] = nullable_enum(sorted(catalog.items), limit, props["item"])
     props["about"] = nullable_enum(sorted(catalog.villagers), limit, props["about"])
