@@ -252,16 +252,25 @@ def _office_text(event: Event) -> tuple[str, tuple[str, ...]] | None:
     return text, (str(d["holder"]),)
 
 
-CONTRACT_KINDS = ("contract_made", "contract_fulfilled", "contract_breached", "contract_terminated")
+CONTRACT_KINDS = (
+    "contract_made",
+    "contract_fulfilled",
+    "contract_breached",
+    "contract_terminated",
+    "contract_ended",
+)
 VILLAGE_NAME = "the village"  # how a villager names the village as a contract party
 CONTRACT_DIED = "died"  # `contract_terminated.reason` when a party dies (core.contracts.DIED)
 
 
 def contract_memories(
-    event: Event, names: Mapping[str, str], ticks_per_day: int
+    event: Event, names: Mapping[str, str], calendar: Calendar
 ) -> list[tuple[str, str, tuple[str, ...]]]:
     """`(party, text, about)` for each villager party of a contract event, in party order, each
-    in their own words; the village remembers nothing. A party who died is not told."""
+    in their own words; the village remembers nothing. A party who died is not told. Notice
+    given is not an end: it is remembered with the day the contract ends, and the end itself
+    (`contract_ended`) is remembered too."""
+    ticks_per_day = calendar.ticks_per_day
     kind, d = event.kind, event.data
     if kind not in CONTRACT_KINDS:
         return []
@@ -291,18 +300,36 @@ def contract_memories(
                 else f"fell {bundle(d['shortfall'])} short"
             )
             text = f"{cid} with {them}: {who} {done} this period."
-        elif d["by"] == me:
-            if d["reason"] == CONTRACT_DIED:
-                continue
-            early = " early" if d["early"] else ""
-            text = f"You ended {cid} with {them}{early}: {_flat(d['reason'])}."
+        elif kind == "contract_ended":
+            text = f"{cid} with {them} has ended."
+        elif d["by"] == me and d["reason"] == CONTRACT_DIED:
+            continue
         elif d["reason"] == CONTRACT_DIED:
             text = f"{cid} with {them} ended: {them} died."
         else:
-            early = " early" if d["early"] else ""
-            text = f"{them} ended {cid}{early}: {_flat(d['reason'])}."
+            text = _termination_text(d, cid, them, d["by"] == me, event.tick, calendar)
         out.append((me, text, about))
     return out
+
+
+def _termination_text(
+    d: Mapping[str, Any], cid: str, them: str, mine: bool, tick: int, calendar: Calendar
+) -> str:
+    """At will, the contract ends now; with notice, it still binds until its `end_tick`."""
+    early = " early" if d["early"] else ""
+    reason = _flat(d["reason"])
+    end = int(d["end_tick"])
+    if end <= tick:
+        return (
+            f"You ended {cid} with {them}{early}: {reason}."
+            if mine
+            else (f"{them} ended {cid}{early}: {reason}.")
+        )
+    day, year = day_and_year(calendar, end)
+    who = (
+        f"You gave notice to end {cid} with {them}" if mine else f"{them} gave notice to end {cid}"
+    )
+    return f"{who}{early}: {reason}. It binds until day {day} of year {year}."
 
 
 def _flat(text: object) -> str:

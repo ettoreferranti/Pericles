@@ -154,6 +154,7 @@ def _memory_importance() -> dict[str, int]:
         "contract_fulfilled": 5,
         "contract_breached": 7,
         "contract_terminated": 6,
+        "contract_ended": 6,
     }
 
 

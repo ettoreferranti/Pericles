@@ -379,7 +379,7 @@ class Social:
             importance = config.memory_importance.get(event.kind)
             if importance is None:
                 continue
-            for vid, text, about in contract_memories(event, names, calendar.ticks_per_day):
+            for vid, text, about in contract_memories(event, names, calendar):
                 if vid in state.villagers:
                     added.append((vid, MemoryItem(event.tick, text, importance, about, WITNESSED)))
         return added

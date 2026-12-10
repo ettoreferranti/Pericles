@@ -175,7 +175,8 @@ agents:
     contract_made: 6                    # both villager parties remember a contract made
     contract_fulfilled: 5               # both villager parties remember each period kept
     contract_breached: 7                # both villager parties remember each period short
-    contract_terminated: 6              # both villager parties remember a contract ended
+    contract_terminated: 6              # both villager parties remember notice given or an end
+    contract_ended: 6                   # both villager parties remember a contract running out
   reflection_hour: 21                   # hour of the day, 0..23
   reflection_template: reflect.v1
   reflection_recent: 20                 # recent memories shown to the reflection

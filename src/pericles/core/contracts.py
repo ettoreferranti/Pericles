@@ -11,8 +11,9 @@ with its shortfall, and the next period starts afresh. Only whole periods are ju
 A contract runs to its `end_tick` (`contract_ended`), or until a villager party terminates it:
 at will it ends at once; with notice it ends after the notice, or at its own end if sooner. A
 party's death ends it at once. Each termination is `contract_terminated`, `early` when the
-contract would otherwise have run longer. Judgements and terminations name both `parties`, so
-each party can be told of them after the contract is gone.
+contract would otherwise have run longer. Judgements, terminations and ends name both `parties`,
+so each party can be told of them after the contract is gone; a termination names the tick the
+contract ends (`end_tick`: now, or when the notice runs out).
 """
 
 from __future__ import annotations
@@ -233,6 +234,7 @@ def terminate(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) 
         reason=intent.reason,
         early=early,
         parties=list(contract.parties),
+        end_tick=end,
     )
     if contract.notice_days is None:
         del state.contracts[contract.id]
@@ -252,6 +254,7 @@ def end_for_dead(state: WorldState, villager: str, sink: EventSink) -> None:
                 reason=DIED,
                 early=True,
                 parties=list(contract.parties),
+                end_tick=state.tick,
             )
             del state.contracts[contract.id]
 
@@ -368,5 +371,5 @@ def settle(ctx: Context, state: WorldState, sink: EventSink) -> None:
         _judge(contract, sink)
     for contract in _in_order(state):
         if contract.end_tick is not None and state.tick >= contract.end_tick:
-            sink.emit("contract_ended", contract_id=contract.id)
+            sink.emit("contract_ended", contract_id=contract.id, parties=list(contract.parties))
             del state.contracts[contract.id]

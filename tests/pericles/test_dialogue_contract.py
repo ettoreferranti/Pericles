@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from pericles.agents.config import STEERING, AgentConfig
+from pericles.agents.config import STEERING, AgentConfig, day_and_year
 from pericles.agents.dialogue import (
     Dialogues,
     Talk,
@@ -28,7 +28,7 @@ from pericles.core.content.registry import Registry
 from pericles.core.engine import Engine
 from pericles.core.events import Event
 from pericles.core.geometry import Coord
-from pericles.core.intents import ContractOutcome, ContractTerms
+from pericles.core.intents import ContractOutcome, ContractTerms, Converse, TerminateContract
 from pericles.core.offices import VILLAGE
 from pericles.core.state import Villager as V
 from pericles.core.state import WorldState
@@ -341,9 +341,10 @@ def test_contract_memories_both_parties(world: WorldState) -> None:
                 "reason": "moving\n\nfar  away",
                 "early": True,
                 "parties": parties,
+                "end_tick": 3,  # at will: it ends now
             },
         ),
-        Event(4, 5, "contract_ended", {"contract_id": "contract-1"}),
+        Event(3, 5, "contract_ended", {"contract_id": "contract-9", "parties": parties}),
     ]
     memories = _observe(world, events)
     assert [(m.text, m.importance, m.about) for m in memories["a"]] == [
@@ -355,12 +356,14 @@ def test_contract_memories_both_parties(world: WorldState) -> None:
         ("contract-1 with Bo: you kept it this period.", 5, ("a", "b")),
         ("contract-1 with Bo: Bo fell 1 wood short this period.", 7, ("a", "b")),
         ("You ended contract-1 with Bo early: moving far away.", 6, ("a", "b")),
+        ("contract-9 with Bo has ended.", 6, ("a", "b")),
     ]
     assert [m.text for m in memories["b"]] == [
         "You agreed with Ada: you give 1 wood, Ada gives 2 berries, every 2 days for 10 days.",
         "contract-1 with Ada: Ada kept it this period.",
         "contract-1 with Ada: you fell 1 wood short this period.",
         "Ada ended contract-1 early: moving far away.",
+        "contract-9 with Ada has ended.",
     ]
     assert memories["c"] == []
 
@@ -368,9 +371,12 @@ def test_contract_memories_both_parties(world: WorldState) -> None:
 @pytest.mark.req("REQ-SOC-019")
 def test_village_contract_memories(world: WorldState) -> None:
     """AC3, AC4: in a contract with the village (made by a meeting), only the villager party
-    remembers, naming the village; a notice that ends it on time is not early; a dead party's
-    contracts end with their death."""
+    remembers, naming the village; notice given is remembered with the day the contract ends,
+    not as an end; a dead party's contracts end with their death."""
     parties = ["a", VILLAGE]
+    calendar = default_config().calendar
+    days = calendar.ticks_per_day
+    until = "day {} of year {}".format(*day_and_year(calendar, 3 + 2 * days))
     made = _made("a", VILLAGE, None, "meeting-1")
     events = [
         made,
@@ -404,6 +410,7 @@ def test_village_contract_memories(world: WorldState) -> None:
                 "reason": "done",
                 "early": False,
                 "parties": parties,
+                "end_tick": 3 + 2 * days,
             },
         ),
         Event(
@@ -416,6 +423,7 @@ def test_village_contract_memories(world: WorldState) -> None:
                 "reason": "died",
                 "early": True,
                 "parties": ["b", "a"],
+                "end_tick": 4,
             },
         ),
     ]
@@ -428,9 +436,53 @@ def test_village_contract_memories(world: WorldState) -> None:
         ),
         ("contract-1 with the village: the village fell 1 wood short this period.", ("a",)),
         ("contract-1 with the village: you kept it this period.", ("a",)),
-        ("You ended contract-1 with the village: done.", ("a",)),
+        (
+            f"You gave notice to end contract-1 with the village: done. It binds until {until}.",
+            ("a",),
+        ),
         ("contract-2 with Bo ended: Bo died.", ("a", "b")),
     ]
     assert memories["b"] == []  # the dead party remembers nothing
     assert CONTRACT_DIED == contracts.DIED
     assert memories["c"] == []
+
+
+@pytest.mark.req("REQ-SOC-019")
+def test_notice_is_remembered_until_the_contract_ends(
+    world: WorldState, registry: Registry
+) -> None:
+    """AC4: a party who gives notice still owes until the contract ends: both parties remember
+    the notice and the day the contract ends, the periods in between are still judged, and
+    both remember the end when it comes."""
+    engine = Engine(registry, default_config())
+    calendar = engine.context.config.calendar
+    deal = ContractTerms((("berries", 1),), (), 1, None, 1, False)
+    world, _ = engine.step(world, [Converse("a", "b", "t", (ContractOutcome("a", deal),))])
+    world, events = engine.step(world, [TerminateContract("b", "contract-1", "moving")])
+    (notice,) = [e for e in events if e.kind == "contract_terminated"]
+    end = notice.tick + calendar.ticks_per_day
+    assert notice.data["end_tick"] == end
+    while not any(e.kind == "contract_ended" for e in events):
+        world, step_events = engine.step(world, [])
+        events += step_events
+    assert [e.kind for e in events if e.kind.startswith("contract_")] == [
+        "contract_terminated",
+        "contract_breached",
+        "contract_fulfilled",
+        "contract_ended",
+    ]
+    memories = _observe(world, events)
+    until = "day {} of year {}".format(*day_and_year(calendar, end))
+    assert sorted(m.text for m in memories["a"]) == sorted(
+        [
+            f"Bo gave notice to end contract-1 early: moving. It binds until {until}.",
+            "contract-1 with Bo: you fell 1 berries short this period.",
+            "contract-1 with Bo: Bo kept it this period.",
+            "contract-1 with Bo has ended.",
+        ]
+    )
+    assert memories["b"][0].text == (
+        f"You gave notice to end contract-1 with Ada early: moving. It binds until {until}."
+    )
+    assert memories["b"][-1].text == "contract-1 with Ada has ended."
+    assert memories["b"][-1].importance == 6

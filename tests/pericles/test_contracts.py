@@ -445,7 +445,8 @@ def test_village_breach_without_store(registry: Registry, make_world: MakeWorld)
 def test_terminate_at_will_and_with_notice(registry: Registry, make_world: MakeWorld) -> None:
     """AC4: a party ends an at-will contract at once; with notice, it ends after the notice or
     at its own end if sooner. Ending before the agreed end is `early`. Only a villager party may
-    terminate. A contract that runs its course ends with `contract_ended`."""
+    terminate; each termination names the tick it ends. A contract that runs its course ends with
+    `contract_ended`."""
     eng = engine(registry)
     state = village(make_world)
     deal = terms({"berries": 1}, {"wood": 1}, duration_days=3)
@@ -472,6 +473,7 @@ def test_terminate_at_will_and_with_notice(registry: Registry, make_world: MakeW
             "reason": "no more",
             "early": True,
             "parties": ["a", "b"],
+            "end_tick": 0,
         }
     ]
     assert at_will not in state.contracts
@@ -485,6 +487,7 @@ def test_terminate_at_will_and_with_notice(registry: Registry, make_world: MakeW
             "reason": "moving",
             "early": True,
             "parties": ["a", "b"],
+            "end_tick": 1 + DAY,
         }
     ]
     assert [(d["actor"], d["reason"]) for d in of(events, "intent_rejected")] == [
@@ -499,18 +502,19 @@ def test_terminate_at_will_and_with_notice(registry: Registry, make_world: MakeW
             "reason": "x",
             "early": False,
             "parties": ["a", VILLAGE],
+            "end_tick": DAY,
         }
     ]
     assert state.contracts[short].end_tick == DAY
     events = run_to(eng, state, DAY)
-    assert of(events, "contract_ended") == [{"contract_id": short}]
+    assert of(events, "contract_ended") == [{"contract_id": short, "parties": ["a", VILLAGE]}]
     assert [(d["contract_id"], d["party"]) for d in of(events, "contract_breached")] == [
         (notice, "a"),
         (short, "a"),
     ]
     assert short not in state.contracts and notice in state.contracts
     events = step(eng, state)  # tick 9: the notice runs out
-    assert of(events, "contract_ended") == [{"contract_id": notice}]
+    assert of(events, "contract_ended") == [{"contract_id": notice, "parties": ["a", "b"]}]
     assert not state.contracts
 
 
@@ -531,6 +535,7 @@ def test_party_death_ends_contract(registry: Registry, make_world: MakeWorld) ->
             "reason": "died",
             "early": True,
             "parties": ["a", "b"],
+            "end_tick": 0,
         },
         {
             "contract_id": second,
@@ -538,6 +543,7 @@ def test_party_death_ends_contract(registry: Registry, make_world: MakeWorld) ->
             "reason": "died",
             "early": True,
             "parties": ["a", VILLAGE],
+            "end_tick": 0,
         },
     ]
     assert list(state.contracts) == [other]
@@ -641,8 +647,8 @@ def test_auto_pay_never_draws_from_receivers_store(
 def test_judgements_and_terminations_name_the_parties(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """AC3, AC4: each judgement names both parties, party a first, so both can be told of it
-    even once the contract has ended in the same tick."""
+    """AC3, AC4: each judgement and the end name both parties, party a first, so both can be
+    told of them even once the contract has ended in the same tick."""
     eng = engine(registry)
     state = village(make_world)
     cid = make(eng, state, "b", VILLAGE, terms({"berries": 1}, {}, duration_days=1))
@@ -651,5 +657,5 @@ def test_judgements_and_terminations_name_the_parties(
         ("contract_breached", "b", ["b", VILLAGE]),
         ("contract_fulfilled", VILLAGE, ["b", VILLAGE]),
     ]
-    assert of(events, "contract_ended") == [{"contract_id": cid}]
+    assert of(events, "contract_ended") == [{"contract_id": cid, "parties": ["b", VILLAGE]}]
     assert cid not in state.contracts
