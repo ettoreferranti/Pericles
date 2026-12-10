@@ -38,6 +38,10 @@ class MemoryItem:
     chain: tuple[str, ...] = ()  # hearsay: who told whom, the teller first (REQ-SOC-012)
     claim: tuple[str, str | None] | None = None  # hearsay: (act, victim)
     law_id: str | None = None  # hearsay: the law a `broke_law` claim names
+    # The event kind a memory was made from, when its provenance matters: `assembly_report` for
+    # an attendee's memory of the report. Only the code turning that event into memories sets
+    # it, never text a villager wrote; a memory without it (and every older snapshot) is not one.
+    kind: str | None = None
 
     def sort_key(self) -> tuple[int, str, str, int, tuple[str, ...]]:
         """Chronological, ties by text, then the rest, so a list's order is fully determined."""
@@ -57,6 +61,8 @@ class MemoryItem:
             data["claim"] = list(self.claim)
         if self.law_id is not None:
             data["law_id"] = self.law_id
+        if self.kind is not None:
+            data["kind"] = self.kind
         return data
 
     @classmethod
@@ -70,6 +76,7 @@ class MemoryItem:
             chain=tuple(str(c) for c in data.get("chain", ())),
             claim=_claim(data.get("claim")),
             law_id=None if data.get("law_id") is None else str(data["law_id"]),
+            kind=None if data.get("kind") is None else str(data["kind"]),
         )
 
 

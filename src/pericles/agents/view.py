@@ -9,7 +9,7 @@ from typing import Any, TypeVar, cast
 
 from pericles.agents.config import RELIEFS, AgentConfig, witness_range
 from pericles.agents.memories import MemoryItem
-from pericles.agents.social import ASSEMBLY_REPORT_TEXT, Post, Social
+from pericles.agents.social import ASSEMBLY_REPORT, Post, Social
 from pericles.core import assembly
 from pericles.core.buildings import (
     COMMUNAL,
@@ -402,14 +402,11 @@ class View:
         return next((i for i in self.state.meetings.queue if i.proposer == villager.id), None)
 
     def last_report(self, villager: Villager) -> MemoryItem | None:
-        """The newest assembly report `villager` remembers hearing, if any."""
+        """The newest assembly report `villager` remembers hearing, if any: a memory made from an
+        `assembly_report` event (its `kind`), never one whose text merely reads like one."""
         if self.social is None:
             return None
-        heard = [
-            m
-            for m in self.social.memories.of(villager.id)
-            if m.text.startswith(ASSEMBLY_REPORT_TEXT)
-        ]
+        heard = [m for m in self.social.memories.of(villager.id) if m.kind == ASSEMBLY_REPORT]
         return max(heard, key=lambda m: m.tick, default=None)
 
     def town_halls(self) -> tuple[str, ...]:
