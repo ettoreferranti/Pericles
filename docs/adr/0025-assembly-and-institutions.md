@@ -29,3 +29,7 @@ Core stays deterministic and imports nothing from agents, llm, experiment, serve
 ## Consequences
 
 Filled in by Task 12 (live check).
+
+Golden replay re-pinned in Task 9 (2026-12-10): the default plan template changed from plan.v6 to plan.v7, which `plan_made` events record. Proof: the golden experiment run with `plan_template: plan.v6` still gives the previous digest (`293531bb…1e9f`), and run with plan.v7 gives the new one (`a47ee6bd…ff24`). The two event logs have the same 10,465 events, ticks and kinds, and differ in one field only: `plan_made.template` (2,626 events). The fake backend's replies, the steps and every other event are identical, so the v7 prompt changes nothing the golden run records.
+
+plan.v7 prompt size (Task 9): each payload shape is stated once, in the system text. The `call_meeting` action line no longer repeats the law and sanction payloads (798 characters in v6, 114 in v7), and the new actions' lines name only their fields. The v7 system text went from 4,951 to 4,442 characters (about 1,238 to 1,111 tokens at `chars_per_token: 4.0`; v6 is 1,395 characters, about 349 tokens). The default `prompt_budget_tokens` stays 2000: with v7 as the default, every suite test that uses the default budget passes. A crowded test village (30 villagers in sight) has about 1,610 never-trimmed tokens under v7 against 848 under v6, so far less room is left for the trimmable sections there.

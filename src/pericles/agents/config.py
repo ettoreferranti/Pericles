@@ -67,6 +67,14 @@ PLAN_ACTIONS = (
     "post",
     "call_meeting",
     "attend",
+    "propose_topic",
+    "fine",
+    "confiscate",
+    "detain",
+    "release",
+    "spend_communal",
+    "resign",
+    "terminate_contract",
 )
 MINUTES_PER_HOUR = 60  # a unit, not a parameter
 HOURS_PER_DAY = 24  # a unit, not a parameter
@@ -245,7 +253,7 @@ class AgentConfig:
     prompt_budget_tokens: int = 2000
     chars_per_token: float = 4.0
     triggers: tuple[str, ...] = DEFAULT_TRIGGERS
-    plan_template: str = "plan.v6"  # v6 names who accuses whom; v5 and v4 stay pinned
+    plan_template: str = "plan.v7"  # v7 adds the assembly and institutions; v4-v6 stay pinned
     steering_phrases: tuple[str, ...] = STEERING
     drawn_traits: int = 0
     # Memory and recall (ADR-0019)

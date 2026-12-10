@@ -61,6 +61,14 @@ def test_actions_are_the_twelve_village_jobs_then_talk_and_give() -> None:
         "post",
         "call_meeting",
         "attend",
+        "propose_topic",
+        "fine",
+        "confiscate",
+        "detain",
+        "release",
+        "spend_communal",
+        "resign",
+        "terminate_contract",
     )
 
 

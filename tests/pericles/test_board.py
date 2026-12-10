@@ -351,9 +351,11 @@ def test_an_unknown_board_building_is_an_error() -> None:
 
 
 @pytest.mark.req("REQ-SOC-004")
-def test_plan_v6_carries_the_text_field_and_v4_is_unchanged() -> None:
-    """AC1: plan.v6 is the default and, like plan.v5, shows `text`; plan.v4 keeps its text."""
-    assert AgentConfig().plan_template == "plan.v6"
+def test_plan_v7_carries_the_text_field_and_v4_is_unchanged() -> None:
+    """AC1: plan.v7 is the default and, like plan.v6 and plan.v5, shows `text`; plan.v4 keeps
+    its text."""
+    assert AgentConfig().plan_template == "plan.v7"
+    assert '"text"' in load_template("plan.v7").system.template
     assert '"text"' in load_template("plan.v6").system.template
     assert '"text"' in load_template("plan.v5").system.template
     assert '"text"' not in load_template("plan.v4").system.template

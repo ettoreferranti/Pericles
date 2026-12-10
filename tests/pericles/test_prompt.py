@@ -198,8 +198,9 @@ def test_crowded_village_is_trimmed_to_budget_farthest_first(
     ]
     state = make_world(ROWS, [Villager("ada", "Ada", Coord(5, 5), sex="female"), *crowd])
     full = prompt(registry, state, prompt_budget_tokens=100_000)
-    small = prompt(registry, state, prompt_budget_tokens=900)
-    assert estimate_tokens(small, 4.0) <= 900 < estimate_tokens(full, 4.0)
+    # plan.v7's never-trimmed part (system text and actions) is about 1610 tokens here
+    small = prompt(registry, state, prompt_budget_tokens=1700)
+    assert estimate_tokens(small, 4.0) <= 1700 < estimate_tokens(full, 4.0)
     assert "## Recipes and costs" in full and "## Recipes and costs" not in small
     assert "V00 (v00)" in small and "V29 (v29)" not in small  # v29 is the farthest
     for kept in ("## You", "## Needs", "## Your plan", "## Actions you can use"):

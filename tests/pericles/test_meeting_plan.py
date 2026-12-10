@@ -127,7 +127,10 @@ def test_call_meeting_and_attend_steps_valid(registry: Registry, make_world: Mak
     assert "topic" in (check(catalog, Step(action="rest", topic="law")) or "")
     assert "payload" in (check(catalog, Step(action="rest", payload={})) or "")
     with pytest.raises(ValidationError):
-        Step(action="call_meeting", target="h0", topic="election")
+        Step(action="call_meeting", target="h0", topic="feast")
+    # plan.v6 allows only law and sanction (plan.v7 adds the M3d topics)
+    v6 = catalog.for_template("plan.v6")
+    assert "law, sanction" in (check(v6, call_step(topic="election")) or "")
     # plan data is JSON, and empty fields are left out
     data = step_payload(call_step())
     assert json.loads(json.dumps(data))["payload"] == ENACT

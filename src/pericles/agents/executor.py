@@ -17,23 +17,32 @@ from pericles.core.geometry import Coord
 from pericles.core.intents import (
     AcceptCouple,
     CallMeeting,
+    Confiscate,
     Construct,
     Craft,
     Deliver,
     Deposit,
+    Detain,
     Eat,
+    Fine,
     Give,
     Inspect,
+    Intent,
     Intervene,
     MoveTo,
     PlaceBuilding,
     Post,
     ProposeCouple,
+    ProposeTopic,
+    Release,
     Research,
+    Resign,
     SetHome,
     Sleep,
+    SpendCommunal,
     StartWatch,
     Take,
+    TerminateContract,
     Wait,
 )
 from pericles.core.inventory import bundle_weight, capacity_for, fits
@@ -628,6 +637,75 @@ def _attend(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
     return act(Decision(Wait(villager.id)))
 
 
+def _at_once(intent: Callable[[Villager, Step], Intent]) -> Handler:
+    """A handler that sends one intent made from the step, from where the villager stands,
+    and is then done; whether the engine accepted it is the controller's to tell."""
+
+    def handler(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
+        if p.issued:
+            return DONE
+        p.issued = True
+        return act(Decision(intent(villager, step), target=step.target))
+
+    return handler
+
+
+def _reason(step: Step) -> str:
+    return step.text or ""
+
+
+def _bundle(step: Step) -> tuple[tuple[str, int], ...]:
+    return ((str(step.item), step.qty if step.qty is not None else 1),)
+
+
+def _propose_topic(villager: Villager, step: Step) -> Intent:
+    """Queue the step's topic for the next assembly (REQ-SOC-024)."""
+    payload = dict(step.payload or {})
+    return ProposeTopic(villager.id, str(step.topic), str(step.text), payload)
+
+
+def _fine(villager: Villager, step: Step) -> Intent:
+    return Fine(villager.id, str(step.target), _bundle(step), _reason(step))
+
+
+def _confiscate(villager: Villager, step: Step) -> Intent:
+    return Confiscate(villager.id, str(step.target), _bundle(step), _reason(step))
+
+
+def _release(villager: Villager, step: Step) -> Intent:
+    return Release(villager.id, str(step.target), _reason(step))
+
+
+def _spend_communal(villager: Villager, step: Step) -> Intent:
+    qty = step.qty if step.qty is not None else 1
+    return SpendCommunal(villager.id, str(step.item), qty, str(step.target), _reason(step))
+
+
+def _resign(villager: Villager, step: Step) -> Intent:
+    return Resign(villager.id, str(step.office))
+
+
+def _terminate_contract(villager: Villager, step: Step) -> Intent:
+    return TerminateContract(villager.id, str(step.contract), _reason(step))
+
+
+def _detain(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
+    """Walk up to the villager, then detain them once at the step's place (REQ-SOC-020)."""
+    if p.issued:
+        return DONE
+    target = str(step.target)
+    other = view.state.villagers.get(target)
+    if other is None:
+        return fail(f"{target} is not here")
+    walking = _approach(view, villager, other, view.ctx.config.intervene_reach)
+    if walking is not None:
+        return walking
+    p.issued = True
+    hours = float(step.hours or 0)
+    detain = Detain(villager.id, target, str(step.place), hours, _reason(step))
+    return act(Decision(detain, target=target))
+
+
 def _start_watch(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
     """Send the one StartWatch of a watch step; it lasts `watch_minutes`."""
     p.issued = True
@@ -737,4 +815,12 @@ HANDLERS: dict[str, Handler] = {
     "post": _post,
     "call_meeting": _call_meeting,
     "attend": _attend,
+    "propose_topic": _at_once(_propose_topic),
+    "fine": _at_once(_fine),
+    "confiscate": _at_once(_confiscate),
+    "detain": _detain,
+    "release": _at_once(_release),
+    "spend_communal": _at_once(_spend_communal),
+    "resign": _at_once(_resign),
+    "terminate_contract": _at_once(_terminate_contract),
 }
