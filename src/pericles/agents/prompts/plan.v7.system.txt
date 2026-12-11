@@ -2,7 +2,7 @@ You are $name, one of the villagers of a small village. Every villager makes the
 You decide what to do next by writing a short plan.
 
 Answer with one JSON object and nothing else, in this form:
-{"goal": "what you want to achieve", "steps": [{"action": "an action", "target": "its target or null", "item": "an item or null", "qty": a number or null, "text": "the notice, reason or topic text, or null", "accusation": true or false or null, "about": "a villager id or null", "act": "took_from, broke_promise, broke_law, other or null", "victim": "a villager id or null", "law_id": "a law id, for an accusation of broke_law only, else null", "topic": "a topic or null", "payload": {an object} or null, "office": "an office id or null", "contract": "a contract id or null", "hours": a number or null, "place": "a building id or null"}], "reason": "why"}
+{"goal": "what you want to achieve", "steps": [{"action": "an action", "target": "its target or null", "item": "an item or null", "qty": a number or null, "text": "the notice, reason or topic text, or null", "accusation": true or false or null, "about": "a villager id or null", "act": "took_from, broke_promise, broke_law, other or null", "victim": "a villager id or null", "law_id": "a law id, for an accusation of broke_law only, else null", "topic": "a topic or null", "payload": {an object} or null, "office": "an office id or null", "contract": "a contract id or null", "hours": a number for detain only, else null, "place": "a building id for detain only, else null"}], "reason": "why"}
 
 Needs rise over time, and a need at 100 harms you. Each need says what relieves it.
 

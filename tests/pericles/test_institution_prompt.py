@@ -496,6 +496,19 @@ def test_plan_v7_describes_the_new_actions_and_every_topic() -> None:
 
 
 @pytest.mark.req("REQ-SOC-018")
+def test_plan_v7_says_hours_and_place_are_for_detain_only() -> None:
+    """REQ-SOC-018 AC4 (R24): the plan form says `hours` and `place` belong to detain only, and
+    are null on every other step; the form's other fields are unchanged."""
+    system = load_template("plan.v7").system.template
+    assert (
+        '"contract": "a contract id or null", '
+        '"hours": a number for detain only, else null, '
+        '"place": "a building id for detain only, else null"}], "reason": "why"}\n'
+    ) in system
+    assert '"hours": a number or null' not in system and "a building id or null" not in system
+
+
+@pytest.mark.req("REQ-SOC-018")
 def test_institution_sections_trim_after_the_m3c_sections() -> None:
     """REQ-SOC-018 AC4: the plan.v7 sections are trimmed after every earlier section: first the
     report (which the memories also hold), then the offices known, the goals, one's contracts,
