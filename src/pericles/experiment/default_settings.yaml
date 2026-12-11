@@ -114,7 +114,7 @@ agents:
   rest_hours: 1.0
   max_retries: 2
   max_plan_steps: 6
-  prompt_budget_tokens: 2000
+  prompt_budget_tokens: 2800            # plan.v7 system text and sections need it; at 2000 memories and opinions were trimmed (ADR-0025)
   chars_per_token: 4.0
   triggers: [idle, step_failed, need, periodic, dialogue, saw_take, interrupted]  # add step_completed to re-ask after every step
   plan_template: plan.v7

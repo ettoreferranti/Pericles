@@ -255,7 +255,7 @@ class AgentConfig:
     rest_hours: float = 1.0  # how long a `rest` step without hours lasts
     max_retries: int = 2
     max_plan_steps: int = 6
-    prompt_budget_tokens: int = 2000
+    prompt_budget_tokens: int = 2800  # plan.v7 needs it: ADR-0025 (R22)
     chars_per_token: float = 4.0
     triggers: tuple[str, ...] = DEFAULT_TRIGGERS
     plan_template: str = "plan.v7"  # v7 adds the assembly and institutions; v4-v6 stay pinned
