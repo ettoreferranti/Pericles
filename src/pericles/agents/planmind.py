@@ -60,7 +60,9 @@ from pericles.llm.config import LLMConfig
 from pericles.llm.types import Message, Request, Result
 
 Complete = Callable[[Sequence[Request]], list[Result]]
-IDLE, STEP_COMPLETED, STEP_FAILED, NEED, PERIODIC, DIALOGUE, SAW_TAKE, INTERRUPTED = TRIGGERS
+IDLE, STEP_COMPLETED, STEP_FAILED, NEED, PERIODIC, DIALOGUE, SAW_TAKE, INTERRUPTED, MEETING_SOON = (
+    TRIGGERS
+)
 KIND = "plan"
 REFLECTION_NOTES = ("reflected", "reflection_invalid")  # the notes a reflection call makes
 STALLED = "the plan made no progress"
@@ -95,6 +97,7 @@ class Record:
     `dialogue_at` is when a dialogue that agreed or noted something fires `dialogue`.
     `last_llm_plan` is the plan the LLM last made (what a standing job repeats) and
     `routine_in_row` counts the routine plans since (REQ-AGT-012).
+    `meetings_soon` holds the pending meetings `meeting_soon` has fired for (ADR-0025).
     """
 
     plan: Plan | None = None
@@ -112,6 +115,7 @@ class Record:
     dialogue_at: int | None = None
     last_llm_plan: Plan | None = None
     routine_in_row: int = 0
+    meetings_soon: list[str] = field(default_factory=list)
     decision: Decision | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -131,6 +135,7 @@ class Record:
             "dialogue_at": self.dialogue_at,
             "last_llm_plan": None if self.last_llm_plan is None else _dump(self.last_llm_plan),
             "routine_in_row": self.routine_in_row,
+            "meetings_soon": list(self.meetings_soon),
         }
 
     @classmethod
@@ -152,6 +157,7 @@ class Record:
             dialogue_at=_optional_int(data.get("dialogue_at")),
             last_llm_plan=None if last is None else Plan.model_validate(last),
             routine_in_row=int(data.get("routine_in_row", 0)),  # absent before M3b
+            meetings_soon=[str(m) for m in data.get("meetings_soon", [])],  # absent before M3d
         )
 
 
@@ -475,7 +481,32 @@ class PlanMind:
         replan = ticks_for_hours(view.ctx.config.calendar.tick_minutes, self.config.replan_hours)
         if record.plan is not None and view.tick - record.planned_tick >= replan:
             fired.add(PERIODIC)
+        if MEETING_SOON in self.config.triggers and self._meeting_soon(view, villager, record):
+            fired.add(MEETING_SOON)
         return tuple(t for t in TRIGGERS if t in fired and t in self.config.triggers)
+
+    def _meeting_soon(self, view: View, villager: Villager, record: Record) -> bool:
+        """Whether a meeting inviting an awake `villager` starts within `meeting_soon_hours`
+        and has not fired yet. It goes to `pending`, so a stalled plan's fallback keeps it
+        for the next ask; meetings no longer pending are forgotten."""
+        pending = view.state.meetings.pending
+        record.meetings_soon = [m for m in record.meetings_soon if m in pending]
+        if sleeping(villager):
+            return False
+        soon = ticks_for_hours(
+            view.ctx.config.calendar.tick_minutes, self.config.meeting_soon_hours
+        )
+        due = [
+            m.id
+            for m in view.meetings_for(villager)
+            if 0 < m.at_tick - view.tick <= soon and m.id not in record.meetings_soon
+        ]
+        if not due:
+            return False
+        record.meetings_soon += due
+        if MEETING_SOON not in record.pending:
+            record.pending.append(MEETING_SOON)
+        return True
 
     # -- Planning ----------------------------------------------------------------------
 

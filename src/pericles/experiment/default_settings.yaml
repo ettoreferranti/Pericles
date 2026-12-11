@@ -112,11 +112,12 @@ agents:
   fallback_hours: 1.0
   stall_hours: 1.0
   rest_hours: 1.0
+  meeting_soon_hours: 2.0               # an invited adult replans once this long before a meeting starts (meeting_soon)
   max_retries: 2
   max_plan_steps: 6
   prompt_budget_tokens: 2800            # plan.v7 system text and sections need it; at 2000 memories and opinions were trimmed (ADR-0025)
   chars_per_token: 4.0
-  triggers: [idle, step_failed, need, periodic, dialogue, saw_take, interrupted]  # add step_completed to re-ask after every step
+  triggers: [idle, step_failed, need, periodic, dialogue, saw_take, interrupted, meeting_soon]  # add step_completed to re-ask after every step
   plan_template: plan.v7
   steering_phrases:
     - you must obey

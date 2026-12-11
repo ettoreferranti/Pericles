@@ -69,6 +69,7 @@ def test_plan_mind_defaults() -> None:
         "dialogue",
         "saw_take",
         "interrupted",
+        "meeting_soon",
     )
     assert c.triggers == (
         "idle",
@@ -78,6 +79,7 @@ def test_plan_mind_defaults() -> None:
         "dialogue",
         "saw_take",
         "interrupted",
+        "meeting_soon",
     )
     assert c.steering_phrases == STEERING
     assert (c.rest_hours, c.stall_hours) == (1.0, 1.0)

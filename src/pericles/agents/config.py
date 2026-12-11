@@ -12,7 +12,8 @@ from pericles.core.watch import AT_BUILDING
 RELIEFS = ("eat", "sleep", "shelter")
 MAX_LEVEL = 100.0
 HOUSE_OWNERSHIP = ("communal", "personal")
-# ADR-0018 §2; saw_take and interrupted arrive with intervention (REQ-SOC-022)
+# ADR-0018 §2; saw_take and interrupted arrive with intervention (REQ-SOC-022), meeting_soon
+# with the assembly (ADR-0025)
 TRIGGERS = (
     "idle",
     "step_completed",
@@ -22,6 +23,7 @@ TRIGGERS = (
     "dialogue",
     "saw_take",
     "interrupted",
+    "meeting_soon",
 )
 # step_completed is off by default: a finished step moves on to the next step (ADR-0018 §2).
 DEFAULT_TRIGGERS = (
@@ -32,6 +34,7 @@ DEFAULT_TRIGGERS = (
     "dialogue",
     "saw_take",
     "interrupted",
+    "meeting_soon",
 )
 STEERING = (
     "you must obey",
@@ -253,6 +256,7 @@ class AgentConfig:
     fallback_hours: float = 1.0
     stall_hours: float = 1.0  # a plan failing this soon with no step done falls back (§5)
     rest_hours: float = 1.0  # how long a `rest` step without hours lasts
+    meeting_soon_hours: float = 2.0  # an invitee replans once this long before a meeting starts
     max_retries: int = 2
     max_plan_steps: int = 6
     prompt_budget_tokens: int = 2800  # plan.v7 needs it: ADR-0025 (R22)
@@ -361,6 +365,7 @@ def _problems(c: AgentConfig) -> list[str]:
         c.fallback_hours,
         c.stall_hours,
         c.rest_hours,
+        c.meeting_soon_hours,
         c.chars_per_token,
         c.memory_recency_decay_per_hour,
         c.opinion_max_delta,
@@ -413,6 +418,7 @@ def _problems(c: AgentConfig) -> list[str]:
                     c.fallback_hours,
                     c.stall_hours,
                     c.rest_hours,
+                    c.meeting_soon_hours,
                     c.chars_per_token,
                 )
             ),
