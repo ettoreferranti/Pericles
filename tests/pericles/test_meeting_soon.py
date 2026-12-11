@@ -242,3 +242,75 @@ def test_meeting_soon_record_survives_a_snapshot(registry: Registry, make_world:
     assert fired(controller, state, "a", back) == ()
     old = {k: v for k, v in data.items() if k != "meetings_soon"}
     assert Record.from_dict(old).meetings_soon == []
+
+
+def plan_calls(backend: FakeBackend, vid: str) -> list[str]:
+    """The user message of each plan call made for `vid`."""
+    return [c.messages[1].content for c in backend.calls if c.kind == "plan" and c.villager == vid]
+
+
+@pytest.mark.req("REQ-SOC-016", "REQ-SOC-024")
+def test_a_working_invitee_is_made_due_once_in_the_window(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """REQ-SOC-016 AC2 (R23a): a villager in the middle of long work is not asked before the
+    window; once the meeting is `meeting_soon_hours` away they are made due and asked once,
+    and the same meeting does not make them due again."""
+    controller, _, state, backend = llm_world(registry, make_world)
+    state.tick = 1000
+    ana, mind = state.villagers["a"], mind_of(controller)
+    ana.activity = Activity("action", "berries", None, 600.0, 0.0, 1.0)  # hours of work
+    mind.records = {"a": planned(state)}
+    invite(state, state.tick + SOON + 1)
+    view = controller.view(state)
+    assert not mind.meeting_soon_due(view, ana)
+    controller.intents(state)
+    assert plan_calls(backend, "a") == []  # busy and outside the window: not due
+    state.tick += 1
+    assert mind.meeting_soon_due(controller.view(state), ana)
+    controller.intents(state)
+    calls = plan_calls(backend, "a")
+    assert len(calls) == 1
+    because = next(line for line in calls[0].splitlines() if line.startswith("Deciding now"))
+    assert "meeting_soon" in because.split(": ")[1].split(", ")
+    assert not mind.meeting_soon_due(controller.view(state), ana)
+    for _ in range(3):
+        state.tick += 1
+        ana.activity = Activity("action", "berries", None, 600.0, 0.0, 1.0)
+        controller.intents(state)
+    assert len(plan_calls(backend, "a")) == 1
+
+
+@pytest.mark.req("REQ-SOC-016", "REQ-SOC-024")
+def test_a_sleeping_invitee_is_not_made_due(registry: Registry, make_world: MakeWorld) -> None:
+    """REQ-SOC-016 AC2 (R23a): a sleeper inside the window is not woken for the meeting."""
+    controller, _, state, backend = llm_world(registry, make_world)
+    state.tick = 1000
+    ana, mind = state.villagers["a"], mind_of(controller)
+    ana.activity = Activity(SLEEP, SLEEP, None, 0.0, 0.0, 0.0)
+    mind.records = {"a": planned(state)}
+    invite(state, state.tick + 30)
+    for _ in range(3):
+        assert not mind.meeting_soon_due(controller.view(state), ana)
+        controller.intents(state)
+        state.tick += 1
+    assert plan_calls(backend, "a") == []
+    assert mind.records["a"].meetings_soon == []
+
+
+@pytest.mark.req("REQ-SOC-016", "REQ-SOC-024")
+def test_no_meeting_soon_due_during_a_fallback_window(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """REQ-SOC-016 AC2 (R23a): while the scripted mind drives a villager (`fallback_until`)
+    `prepare` asks nothing, so a busy villager is not made due every tick for it."""
+    controller, _, state, _ = llm_world(registry, make_world)
+    state.tick = 1000
+    ana, mind = state.villagers["a"], mind_of(controller)
+    record = planned(state)
+    record.fallback_until = state.tick + 1
+    mind.records = {"a": record}
+    invite(state, state.tick + 30)
+    assert not mind.meeting_soon_due(controller.view(state), ana)
+    state.tick += 1
+    assert mind.meeting_soon_due(controller.view(state), ana)

@@ -81,6 +81,13 @@ class Reflector(Protocol):
 
 
 @runtime_checkable
+class Invitee(Protocol):
+    """A planner whose villagers replan shortly before a meeting they are invited to (R23a)."""
+
+    def meeting_soon_due(self, view: View, villager: Villager) -> bool: ...
+
+
+@runtime_checkable
 class Talker(Protocol):
     """A planner whose villagers can ask to talk (REQ-SOC-001)."""
 
@@ -179,10 +186,12 @@ class Controller:
             memory = self.memory.get(vid)
             if memory is None:
                 memory = self.memory[vid] = Memory()
-            # Due: idle time over, and either free (no path, no activity) or urgent.
+            # Due: idle time over, and either free (no path, no activity), urgent, or with a
+            # meeting soon that has not yet made them replan (ADR-0025 decision 13).
             if state.tick < memory.idle_until:
                 continue
-            if (villager.path or villager.activity is not None) and not view.urgent(villager):
+            busy = villager.path or villager.activity is not None
+            if busy and not view.urgent(villager) and not self._meeting_soon(view, villager):
                 continue
             due.append(villager)
         if self._reflecting(state.tick):
@@ -278,6 +287,11 @@ class Controller:
         cannot say (the scripted ones) never are."""
         report = getattr(self._decider, "on_watch_step", None)
         return bool(report(villager.id)) if report is not None else False
+
+    def _meeting_soon(self, view: View, villager: Villager) -> bool:
+        """Whether `villager`'s planner would fire `meeting_soon` for them now."""
+        planner = self.minds.get(villager.model or "") if villager.adult else None
+        return isinstance(planner, Invitee) and planner.meeting_soon_due(view, villager)
 
     def _idle_until(self, tick: int, villager: Villager) -> int:
         """When a villager with nothing to do is asked again: after `idle_ticks`, but next tick

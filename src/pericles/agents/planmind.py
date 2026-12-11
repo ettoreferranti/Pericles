@@ -481,32 +481,44 @@ class PlanMind:
         replan = ticks_for_hours(view.ctx.config.calendar.tick_minutes, self.config.replan_hours)
         if record.plan is not None and view.tick - record.planned_tick >= replan:
             fired.add(PERIODIC)
-        if MEETING_SOON in self.config.triggers and self._meeting_soon(view, villager, record):
+        if self._meeting_soon(view, villager, record):
             fired.add(MEETING_SOON)
         return tuple(t for t in TRIGGERS if t in fired and t in self.config.triggers)
 
     def _meeting_soon(self, view: View, villager: Villager, record: Record) -> bool:
-        """Whether a meeting inviting an awake `villager` starts within `meeting_soon_hours`
-        and has not fired yet. It goes to `pending`, so a stalled plan's fallback keeps it
-        for the next ask; meetings no longer pending are forgotten."""
+        """Fire `meeting_soon` for the meetings `_soon` finds, once each: their ids are kept,
+        and the trigger goes to `pending`, so a stalled plan's fallback keeps it for the next
+        ask. Meetings no longer pending are forgotten."""
         pending = view.state.meetings.pending
         record.meetings_soon = [m for m in record.meetings_soon if m in pending]
-        if sleeping(villager):
-            return False
-        soon = ticks_for_hours(
-            view.ctx.config.calendar.tick_minutes, self.config.meeting_soon_hours
-        )
-        due = [
-            m.id
-            for m in view.meetings_for(villager)
-            if 0 < m.at_tick - view.tick <= soon and m.id not in record.meetings_soon
-        ]
+        due = self._soon(view, villager, record)
         if not due:
             return False
         record.meetings_soon += due
         if MEETING_SOON not in record.pending:
             record.pending.append(MEETING_SOON)
         return True
+
+    def _soon(self, view: View, villager: Villager, record: Record) -> list[str]:
+        """The meetings inviting an awake `villager` that start within `meeting_soon_hours`
+        and have not fired `meeting_soon` for them yet (ADR-0025 decision 13)."""
+        if MEETING_SOON not in self.config.triggers or sleeping(villager):
+            return []
+        soon = ticks_for_hours(
+            view.ctx.config.calendar.tick_minutes, self.config.meeting_soon_hours
+        )
+        return [
+            m.id
+            for m in view.meetings_for(villager)
+            if 0 < m.at_tick - view.tick <= soon and m.id not in record.meetings_soon
+        ]
+
+    def meeting_soon_due(self, view: View, villager: Villager) -> bool:
+        """Whether `prepare` would fire `meeting_soon` for `villager` now: the controller makes
+        a walking or working villager due for it (R23a). Not during a fallback window, when
+        `prepare` asks nothing."""
+        record = self.records.get(villager.id, Record())
+        return view.tick >= record.fallback_until and bool(self._soon(view, villager, record))
 
     # -- Planning ----------------------------------------------------------------------
 
