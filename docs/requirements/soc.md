@@ -25,7 +25,7 @@ Must · M3 · Implemented
 - AC2: The latest `board_visible_posts` posts are part of the perception of every adult who visited the town square within `board_recall_days`.
 
 ### REQ-SOC-005: Meetings
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: Any adult may call a meeting at an existing town hall, with a topic type `{proposal, law, office, election, project, sanction, contract}` and a text.
 - AC2: Invited adults decide whether to attend. Attendees give at most `max_meeting_speeches` speeches in a seeded order.
 - AC3: The meeting ends with a vote by attendees. The engine resolves it by the configured voting rule (default: simple majority of attendees, ties fail).
@@ -35,7 +35,7 @@ Must · M3 · Accepted
 - Note (M3d): M3d holds every topic, in ad-hoc meetings and in the standing assembly (REQ-SOC-024). A meeting nobody holds closes at the end of its start tick, as `no_quorum` if fewer than the quorum were present and otherwise `not_held`.
 
 ### REQ-SOC-006: Meeting outcomes
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: A passed law proposal is added to active laws with `author: villagers`. Attendees learn it immediately (REQ-SOC-017).
 - AC2: A passed `office` proposal creates, amends or abolishes an office (REQ-SOC-018). A passed `election` assigns or removes an office holder.
 - AC3: A passed project creates a communal construction site or communal goal visible to all.
@@ -118,7 +118,7 @@ Must · M3 · Implemented
 - AC3: Violations by villagers who did not know the law are tagged `unaware` in ground truth.
 
 ### REQ-SOC-018: Offices
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: An office has id, name, duties (free text), holder(s), pay (items per period, from the communal store or a named source), term length, granted permissions (REQ-SOC-020) and a removal rule (default: a meeting vote).
 - AC2: Offices are created, amended and abolished only by meeting outcomes or experimenter interventions. The engine defines no named offices. "Chief", "guard", "judge" etc. are villager inventions.
 - AC3: Pay is transferred automatically each period. If the source lacks the items, the shortfall is recorded and the holder's memory receives it.
@@ -126,14 +126,14 @@ Must · M3 · Accepted
 - AC5: Office holders can neglect or abuse their duties. The engine never enforces duties, it only records actions.
 
 ### REQ-SOC-019: Contracts
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: A contract is a recurring agreement between two parties (villagers or the village): obligations of each per period, start, duration or open-ended, and termination terms.
 - AC2: Contracts are made in dialogue (between villagers) or in meetings (with the village).
 - AC3: At each period end, the engine evaluates each party's obligations from events and emits `contract_fulfilled` or `contract_breached` per party. Items owed are not transferred automatically unless the contract says `auto_pay`.
 - AC4: Either party can terminate per the termination terms. Early termination is an event.
 
 ### REQ-SOC-020: Permissions
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: The permission vocabulary includes at least `confiscate`, `fine`, `detain(duration)` and `spend_communal(item, limit_per_period)`. `ban` moves to M3e, with exile (REQ-SOC-014 AC3).
 - Note (M3d): `ban` was in this vocabulary before M3d and is now deferred to M3e; M3d offers the other four.
 - AC2: An office holder may use a granted permission on any villager. The engine applies it as a sanction or transfer and records holder, target and stated reason.
@@ -158,7 +158,7 @@ Must · M3 · Implemented
 - Note (M3b): a personal store is shared by its owners and their current partners (`may_use`), so a partner's use counts as the owner's own and inspection by either refreshes what is last seen.
 
 ### REQ-SOC-024: Standing assembly
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: With `assembly_enabled`, the village gathers at the town hall on days `d` where `d % assembly_every_days == assembly_every_days - 1`, at `assembly_hour`. The coming assembly is posted on the board and shown to every adult with a model from `meeting_notice` before. The assembly does not count towards meeting cooldowns or `max_meetings_per_day`, and an ad-hoc meeting starting at the same hall and tick is refused `hall_busy`. With the assembly disabled nothing changes from M3c.
 - AC2: The agenda holds queued topics (`propose_topic`, valid any time before opening, at most one queued per proposer, validated as `call_meeting`) and then floor topics raised by attendees with no queued topic. At most `assembly_max_topics` are taken, queued first, in order; the rest, and queued topics invalidated by opening (proposer, law, office or candidate gone), lapse with `topic_lapsed` and a reason.
 - AC3: The sitting opens with a village report (the village store's contents, how many adults are hungry, losses discovered since the last assembly as counts without culprits, offices with their holders, laws with authors), emitted as `assembly_report`. Only attendees receive it, as a memory and in that sitting's speech and vote prompts; non-attendees do not.

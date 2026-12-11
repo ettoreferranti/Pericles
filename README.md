@@ -38,6 +38,8 @@ The lean demo (M3b, ADR-0023) is the village to run when you want to see theft, 
 
 The lean law demo (M3c, ADR-0024) adds a town hall from tick 0, so villagers can call meetings, vote on laws and hold trials: `uv run pericles run experiments/lean-village-law.yaml --days 3 --out runs/law` (llama3.1:8b) or `lean-village-law-mistral.yaml`. `lean-village-imposed.yaml` (and `-mistral`) also has the experimenter enact a law from day 2, "no taking from a store you may not use", fined on detection. The law configs allow a three-day mean of 40 LLM calls per adult per day, since meetings add speeches and votes. In the three-day live check no villager-made law passed: llama meetings failed for want of quorum and mistral meetings were trials, two of which found the accused guilty.
 
+The lean assembly demo (M3d, ADR-0025) adds a standing daily assembly at the town hall and a communal storehouse stocked with about one village-day of food (a deliberate departure from the M3c baseline): `uv run pericles run experiments/lean-village-assembly.yaml --days 3 --out runs/assembly` (llama3.1:8b) or `lean-village-assembly-mistral.yaml`. At each sitting the village hears a report, raises topics and votes; passed topics can create offices, elections, projects, contracts, permissions and laws. The engine never proposes or enforces any of them, and a run where nothing arises is a valid result. The assembly configs keep the 40-call budget.
+
 All calls go through the gateway (ADR-0017), which checks the models when a run starts (it fails fast if a model is missing) and keeps a response cache and call log. Configure backends and models in the experiment's `llm:` section:
 
 ```yaml
