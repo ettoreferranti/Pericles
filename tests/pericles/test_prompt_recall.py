@@ -304,6 +304,7 @@ def test_v7_prompt_of_eight_villagers_keeps_every_memory_and_opinion_at_the_defa
     session = start(
         dataclasses.replace(experiment, population=population, llm=LLMConfig()), tmp_path / "run"
     )
+    session.run_dir.close()  # only the world in memory is used
     state = session.state
     others = [v for vid, v in sorted(state.villagers.items()) if vid != "ada"]
     assert len(others) == 7
@@ -335,5 +336,4 @@ def test_v7_prompt_of_eight_villagers_keeps_every_memory_and_opinion_at_the_defa
     for oid, name, op in opinions:
         assert f"- {name} ({oid}): trust +{op.trust:.1f}; {op.note}\n" in full
     starved = text(2000)
-    session.run_dir.close()
     assert sum(f": {m.text}\n" in starved for m in memories) < len(memories)

@@ -1,5 +1,5 @@
 """The `meeting_soon` plan trigger: an invited, awake adult replans once per meeting shortly
-before it starts, and the LLM answers, never a routine plan (M3d R23; REQ-SOC-016, REQ-SOC-024)."""
+before it starts, and the LLM answers, never a routine plan (M3d R23; REQ-SOC-005, REQ-SOC-024)."""
 
 import json
 from collections.abc import Callable
@@ -90,9 +90,9 @@ def fired(controller: Controller, state: WorldState, vid: str, record: Record) -
     return mind_of(controller)._fired(controller.view(state), state.villagers[vid], record)
 
 
-@pytest.mark.req("REQ-SOC-016", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
 def test_meeting_soon_is_a_default_trigger_with_a_two_hour_window() -> None:
-    """REQ-SOC-016 AC2 (invited adults decide whether to attend): `meeting_soon` is a trigger,
+    """REQ-SOC-005 AC2 (invited adults decide whether to attend): `meeting_soon` is a trigger,
     on by default, `meeting_soon_hours` (2.0) before the start; the hours must be positive."""
     assert "meeting_soon" in TRIGGERS and "meeting_soon" in DEFAULT_TRIGGERS
     assert AgentConfig().meeting_soon_hours == 2.0
@@ -104,11 +104,11 @@ def test_meeting_soon_is_a_default_trigger_with_a_two_hour_window() -> None:
         AgentConfig(meeting_soon_hours=float("nan"))
 
 
-@pytest.mark.req("REQ-SOC-016", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
 def test_meeting_soon_fires_once_inside_the_window(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """REQ-SOC-016 AC2 / REQ-SOC-024 AC1: an invited adult gets `meeting_soon` once when the
+    """REQ-SOC-005 AC2 / REQ-SOC-024 AC1: an invited adult gets `meeting_soon` once when the
     start is at most `meeting_soon_hours` away: not before the window, not twice for the same
     meeting, and again for another meeting."""
     controller, _, state, _ = llm_world(registry, make_world)
@@ -130,11 +130,11 @@ def test_meeting_soon_fires_once_inside_the_window(
     assert record.meetings_soon == ["meeting-1", "meeting-2"]
 
 
-@pytest.mark.req("REQ-SOC-016", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
 def test_meeting_soon_not_at_or_after_the_start_nor_uninvited(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """REQ-SOC-016 AC2: no `meeting_soon` once the meeting's start tick has come, and none for
+    """REQ-SOC-005 AC2: no `meeting_soon` once the meeting's start tick has come, and none for
     a villager the meeting does not invite."""
     controller, _, state, _ = llm_world(registry, make_world)
     state.tick = 1000
@@ -149,11 +149,11 @@ def test_meeting_soon_not_at_or_after_the_start_nor_uninvited(
     assert uninvited.meetings_soon == []
 
 
-@pytest.mark.req("REQ-SOC-016", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
 def test_meeting_soon_waits_for_a_sleeper_to_wake(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """REQ-SOC-016 AC2: a sleeper is not woken by it: the trigger fires once they are awake,
+    """REQ-SOC-005 AC2: a sleeper is not woken by it: the trigger fires once they are awake,
     if the meeting has not started."""
     controller, _, state, _ = llm_world(registry, make_world)
     state.tick = 1000
@@ -166,11 +166,11 @@ def test_meeting_soon_waits_for_a_sleeper_to_wake(
     assert fired(controller, state, "a", record) == ("meeting_soon",)
 
 
-@pytest.mark.req("REQ-SOC-016", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
 def test_meeting_soon_forgets_meetings_no_longer_pending(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """REQ-SOC-016 AC2: the record keeps only meetings still pending, so it stays bounded."""
+    """REQ-SOC-005 AC2: the record keeps only meetings still pending, so it stays bounded."""
     controller, _, state, _ = llm_world(registry, make_world)
     state.tick = 1000
     invite(state, state.tick + 30)
@@ -183,11 +183,11 @@ def test_meeting_soon_forgets_meetings_no_longer_pending(
     assert record.meetings_soon == []
 
 
-@pytest.mark.req("REQ-SOC-016", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
 def test_meeting_soon_off_when_not_among_the_triggers(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """REQ-SOC-016 AC2: with `meeting_soon` left out of `agents.triggers` nothing fires or is
+    """REQ-SOC-005 AC2: with `meeting_soon` left out of `agents.triggers` nothing fires or is
     remembered."""
     triggers = tuple(t for t in DEFAULT_TRIGGERS if t != "meeting_soon")
     controller, _, state, _ = llm_world(registry, make_world, AgentConfig(triggers=triggers))
@@ -198,11 +198,11 @@ def test_meeting_soon_off_when_not_among_the_triggers(
     assert record.meetings_soon == [] and record.pending == []
 
 
-@pytest.mark.req("REQ-SOC-016", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
 def test_meeting_soon_goes_to_the_llm_not_the_routine(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """REQ-SOC-016 AC2: a hungry adult with food would get a routine `eat` plan, but with a
+    """REQ-SOC-005 AC2: a hungry adult with food would get a routine `eat` plan, but with a
     meeting soon the LLM is asked, and the prompt says why."""
     controller, engine, state, backend = llm_world(registry, make_world)
     ana = state.villagers["a"]
@@ -225,9 +225,9 @@ def test_meeting_soon_goes_to_the_llm_not_the_routine(
     assert "Deciding now because: need, meeting_soon\n" in asked[0].messages[1].content
 
 
-@pytest.mark.req("REQ-SOC-016", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
 def test_meeting_soon_record_survives_a_snapshot(registry: Registry, make_world: MakeWorld) -> None:
-    """REQ-SOC-016 AC2: the meetings already fired for are saved and restored, so a resumed
+    """REQ-SOC-005 AC2: the meetings already fired for are saved and restored, so a resumed
     run does not fire again; a snapshot from before M3d loads with none."""
     controller, _, state, _ = llm_world(registry, make_world)
     state.tick = 1000
@@ -249,11 +249,11 @@ def plan_calls(backend: FakeBackend, vid: str) -> list[str]:
     return [c.messages[1].content for c in backend.calls if c.kind == "plan" and c.villager == vid]
 
 
-@pytest.mark.req("REQ-SOC-016", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
 def test_a_working_invitee_is_made_due_once_in_the_window(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """REQ-SOC-016 AC2 (R23a): a villager in the middle of long work is not asked before the
+    """REQ-SOC-005 AC2 (R23a): a villager in the middle of long work is not asked before the
     window; once the meeting is `meeting_soon_hours` away they are made due and asked once,
     and the same meeting does not make them due again."""
     controller, _, state, backend = llm_world(registry, make_world)
@@ -281,9 +281,9 @@ def test_a_working_invitee_is_made_due_once_in_the_window(
     assert len(plan_calls(backend, "a")) == 1
 
 
-@pytest.mark.req("REQ-SOC-016", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
 def test_a_sleeping_invitee_is_not_made_due(registry: Registry, make_world: MakeWorld) -> None:
-    """REQ-SOC-016 AC2 (R23a): a sleeper inside the window is not woken for the meeting."""
+    """REQ-SOC-005 AC2 (R23a): a sleeper inside the window is not woken for the meeting."""
     controller, _, state, backend = llm_world(registry, make_world)
     state.tick = 1000
     ana, mind = state.villagers["a"], mind_of(controller)
@@ -298,11 +298,11 @@ def test_a_sleeping_invitee_is_not_made_due(registry: Registry, make_world: Make
     assert mind.records["a"].meetings_soon == []
 
 
-@pytest.mark.req("REQ-SOC-016", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
 def test_no_meeting_soon_due_during_a_fallback_window(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """REQ-SOC-016 AC2 (R23a): while the scripted mind drives a villager (`fallback_until`)
+    """REQ-SOC-005 AC2 (R23a): while the scripted mind drives a villager (`fallback_until`)
     `prepare` asks nothing, so a busy villager is not made due every tick for it."""
     controller, _, state, _ = llm_world(registry, make_world)
     state.tick = 1000
