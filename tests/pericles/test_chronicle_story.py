@@ -118,6 +118,9 @@ def test_constants_name_the_kinds() -> None:
         "board",
         "meeting",
         "law",
+        "assembly",
+        "office",
+        "contract",
     )
     assert "moved" in ROUTINE_KINDS and "ate" in ROUTINE_KINDS
     assert "intent_rejected" in TROUBLE_KINDS and "plan_invalid" in TROUBLE_KINDS
@@ -1613,7 +1616,7 @@ def hold_meeting(
 @pytest.mark.req("REQ-EXP-009")
 def test_meeting_and_law_are_kinds() -> None:
     """AC2: meeting and law lines have their own kinds, after the M3b ones."""
-    assert KINDS[-2:] == ("meeting", "law")
+    assert KINDS[-5:-3] == ("meeting", "law")
 
 
 @pytest.mark.req("REQ-SOC-005")
@@ -1850,9 +1853,9 @@ def test_penalty_on_a_dead_target_is_not_told_as_a_fine() -> None:
 
 @pytest.mark.req("REQ-SOC-012")
 def test_violations_appear_only_as_analyst_details_of_the_crime_line() -> None:
-    """AC3: Ground truth stays out of the story: a law violation is an 'analyst:' detail on the
-    crime line of the take that broke it (its tags with it), and is not a line of its own;
-    a violation with no crime line to carry it, and an attempt, tell nothing."""
+    """AC3: Ground truth stays out of the villagers' story: a law violation is an 'analyst:'
+    detail on the crime line of the take that broke it (its tags with it); a violation with no
+    crime line to carry it, and an attempt, are 'analyst:' crime lines of their own."""
     log = Log()
     log.add(5, "take_started", actor="dov", store="b1", item="berries", qty=3, owners=["ada"])
     log.add(7, "take_unowned", actor="dov", store="b1", item="berries", qty=3, owners=["ada"])
@@ -1873,12 +1876,21 @@ def test_violations_appear_only_as_analyst_details_of_the_crime_line() -> None:
         act="take",
         reason="blocked",
     )
+    log.add(
+        12, "attempted_violation", actor="dov", law_id="law-2", version=1, act="take",
+        reason="interrupted",
+    )  # fmt: skip
     days = log.days()
-    (crime,) = of_kind(days, "crime")
-    assert crime.details == ("analyst: 01:10: broke law-1 (under duress)",)
+    crime = of_kind(days, "crime")
+    assert crime[0].details == ("analyst: 01:10: broke law-1 (under duress)",)
+    assert [(line.text, line.who, line.tags) for line in crime[1:]] == [
+        ("analyst: Bram broke law-1 (gather, unaware).", ("bram",), ("crime", "law")),
+        ("analyst: Cora's take was blocked by law-1.", ("cora",), ("crime", "law")),
+        ("analyst: Dov's take was interrupted before it broke law-2.", ("dov",),
+         ("crime", "law")),
+    ]  # fmt: skip
     assert not of_kind(days, "law") and not of_kind(days, "meeting")
     assert not days[0].routine
-    assert not [line for line in all_lines(days) if "law-1" in line.text]
 
 
 @pytest.mark.req("REQ-SOC-012")
@@ -1936,3 +1948,391 @@ def test_a_repeal_reads_by_who_made_it() -> None:
         "The villagers repealed law-1",
         "The authority repealed law-2",
     ]
+
+
+# --- M3d: the assembly, offices, permissions and contracts ------------------------------------
+
+STORE_REPORT = {"building": "s1", "items": {"berries": 40}}
+GUARD = {
+    "id": "office-1",
+    "name": "Guard",
+    "duties": "Watch the storehouse.",
+    "seats": 1,
+    "holders": [],
+    "pay": {"item": "berries", "qty": 2, "every_days": 1, "source": "village"},
+    "term_days": None,
+    "permissions": [{"kind": "fine"}, {"kind": "detain", "max_hours": 8.0}],
+    "removal": "vote",
+    "stores": [],
+    "created_tick": 20,
+}
+
+
+def call_assembly(log: Log, tick: int, ident: str) -> None:
+    log.add(
+        tick, "meeting_called", meeting=ident, caller="village", topic=None,
+        text="The village assembly meets.", payload={}, at_tick=tick + 12, town_hall="h0",
+        invited=sorted(NAMES), assembly=True,
+    )  # fmt: skip
+
+
+def sit(
+    log: Log, tick: int, ident: str, item: str, proposer: str, topic: str, text: str,
+    votes: dict[str, str], raised: bool = False, speeches: tuple[str, ...] = (),
+) -> None:  # fmt: skip
+    log.add(
+        tick, "meeting_topic", meeting=ident, item=item, proposer=proposer, topic=topic,
+        text=text, payload={}, raised=raised,
+    )  # fmt: skip
+    for order, said in enumerate(speeches):
+        log.add(tick, "meeting_speech", meeting=ident, item=item, speaker=list(votes)[order],
+                text=said, order=order)  # fmt: skip
+    for voter, vote in votes.items():
+        log.add(tick, "meeting_vote", meeting=ident, item=item, voter=voter, vote=vote)
+    yes, no = list(votes.values()).count("yes"), list(votes.values()).count("no")
+    log.add(
+        tick, "meeting_result", meeting=ident, item=item, passed=yes > len(votes) - yes, yes=yes,
+        no=no, abstain=len(votes) - yes - no, attendees=len(votes),
+    )  # fmt: skip
+
+
+def assembly_log() -> Log:
+    log = Log()
+    log.add(3, "topic_proposed", actor="ada", item="topic-1", topic="law", text="No taking.",
+            payload={})  # fmt: skip
+    log.add(4, "topic_proposed", actor="hugo", item="topic-2", topic="office", text="A chief.",
+            payload={})  # fmt: skip
+    call_assembly(log, 10, "meeting-1")
+    log.add(22, "topic_lapsed", item="topic-2", meeting="meeting-1", reason="proposer_dead")
+    came = ["ada", "bram", "cora", "dov", "elin", "fenn"]
+    log.add(
+        22, "assembly_report", meeting="meeting-1", attendees=came, store=STORE_REPORT, hungry=3,
+        adults=8, losses={"count": 2, "items": {"berries": 5}}, offices=[], laws=[],
+    )  # fmt: skip
+    votes = {"ada": "yes", "bram": "yes", "cora": "yes", "dov": "no", "elin": "yes",
+             "fenn": "abstain"}  # fmt: skip
+    sit(log, 22, "meeting-1", "topic-1", "ada", "law", "No taking.", votes, speeches=("Yes.",))
+    sit(log, 22, "meeting-1", "topic-3", "bram", "office", "A guard.", votes)
+    sit(log, 22, "meeting-1", "meeting-1/1", "cora", "project", "A store.",
+        {v: "no" for v in came}, raised=True)  # fmt: skip
+    return log
+
+
+@pytest.mark.req("REQ-EXP-009", "REQ-SOC-024")
+def test_assembly_line_folds_report_and_topics() -> None:
+    """REQ-EXP-009 AC2, REQ-SOC-024 AC3: one assembly line, 'Assembly at the town hall: 6 came;
+    3 topics (1 raised from the floor).', with the report, every topic heard (speeches, votes,
+    outcome) and every lapse as details; no meeting call or meeting result line of its own."""
+    days = assembly_log().days()
+    (line,) = of_kind(days, "assembly")
+    assert line.text == "Assembly at the town hall: 6 came; 3 topics (1 raised from the floor)."
+    assert line.who == ("ada", "bram", "cora", "dov", "elin", "fenn") and line.tick == 22
+    assert line.details == (
+        "Report: store 40 berries; 3 of 8 adults hungry; 2 losses (5 berries).",
+        "1. Ada's law: 'No taking.'; passed 4\u20131 (1 abstained).",
+        "Ada said: Yes.",
+        "Votes: Ada yes, Bram yes, Cora yes, Dov no, Elin yes, Fenn abstain",
+        "2. Bram's office: 'A guard.'; passed 4\u20131 (1 abstained).",
+        "Votes: Ada yes, Bram yes, Cora yes, Dov no, Elin yes, Fenn abstain",
+        "3. Cora's project (from the floor): 'A store.'; did not pass 0\u20136.",
+        "Votes: Ada no, Bram no, Cora no, Dov no, Elin no, Fenn no",
+        "Lapsed: Hugo's office: 'A chief.' (proposer dead).",
+    )
+    assert not of_kind(days, "meeting")
+
+
+@pytest.mark.req("REQ-EXP-009", "REQ-SOC-024")
+def test_failed_and_skipped_assemblies() -> None:
+    """REQ-SOC-024 AC4: 'Assembly at the town hall: 2 came; no quorum.'; a hall gone reads as
+    not held; a skipped assembly names its day and reason; an empty store and no losses read so."""
+    log = Log()
+    call_assembly(log, 10, "meeting-1")
+    log.add(22, "meeting_failed", meeting="meeting-1", reason="no_quorum",
+            attendees=["ada", "bram"])  # fmt: skip
+    call_assembly(log, 30, "meeting-2")
+    log.add(42, "meeting_failed", meeting="meeting-2", reason="town_hall_gone", attendees=[])
+    log.add(50, "assembly_skipped", day=1, reason="no_town_hall")
+    call_assembly(log, 60, "meeting-3")
+    log.add(
+        72, "assembly_report", meeting="meeting-3", attendees=["ada", "bram", "cora"],
+        store=None, hungry=0, adults=8, losses={"count": 0, "items": {}}, offices=[], laws=[],
+    )  # fmt: skip
+    lines = of_kind(log.days(), "assembly")
+    assert [line.text for line in lines] == [
+        "Assembly at the town hall: 2 came; no quorum.",
+        "Assembly at the town hall: not held, the town hall was gone.",
+        "No assembly on day 2: no town hall.",
+        "Assembly at the town hall: 3 came; no topics.",
+    ]
+    assert lines[0].who == ("ada", "bram")
+    assert lines[3].details == ("Report: no village store; 0 of 8 adults hungry; no losses.",)
+
+
+@pytest.mark.req("REQ-EXP-009", "REQ-SOC-018")
+def test_office_lines() -> None:
+    """REQ-SOC-018: 'The assembly created office-1 Guard (1 seat; pay 2 berries a day).', its
+    duties and permissions as details; an election, a departure and the abolition read by name."""
+    log = Log()
+    call_assembly(log, 10, "meeting-1")
+    log.add(22, "office_created", office=GUARD, meeting="meeting-1")
+    log.add(22, "office_seated", office_id="office-1", villager="bram", term_end_tick=None,
+            replaces=None, meeting="meeting-1", office_name="Guard")  # fmt: skip
+    log.add(30, "office_seated", office_id="office-1", villager="cora", term_end_tick=None,
+            replaces="bram", meeting="meeting-1", office_name="Guard")  # fmt: skip
+    log.add(30, "office_vacated", office_id="office-1", villager="bram", reason="term_end",
+            office_name="Guard")  # fmt: skip
+    log.add(40, "office_pay_short", office_id="office-1", holder="cora", owed={"berries": 2},
+            paid={}, shortfall={"berries": 2}, source=None, office_name="Guard")  # fmt: skip
+    log.add(50, "office_abolished", office_id="office-1", holders=["cora"], meeting="meeting-1")
+    log.add(50, "office_vacated", office_id="office-1", villager="cora", reason="abolished",
+            office_name="Guard")  # fmt: skip
+    lines = of_kind(log.days(), "office")
+    assert [line.text for line in lines] == [
+        "The assembly created office-1 Guard (1 seat; pay 2 berries a day).",
+        "Bram was elected Guard (office-1), replacing nobody.",
+        "Cora was elected Guard (office-1), replacing Bram.",
+        "Bram left office-1 Guard (term ended).",
+        "Cora's pay as Guard fell short: got nothing, owed 2 berries.",
+        "The assembly abolished office-1 Guard.",
+        "Cora left office-1 Guard (office abolished).",
+    ]
+    assert lines[0].details == (
+        "Duties: 'Watch the storehouse.'",
+        "Permissions: fine, detain up to 8 h",
+    )
+    assert lines[4].details == ("No store to pay from",)
+    assert lines[1].who == ("bram",) and lines[5].who == ("cora",)
+
+
+@pytest.mark.req("REQ-EXP-009", "REQ-SOC-020")
+def test_permission_uses_are_story_lines_with_the_truth_for_analysts() -> None:
+    """REQ-SOC-020 AC2: 'Bram, as Guard, fined Dov 3 berries: 'took from the storehouse'.' with
+    'analyst: Dov had no violation in the window'; a detention names the building and hours;
+    the fine's own penalty event is not told twice; other uses read in words."""
+    log = Log()
+    log.add(1, "office_created", office=GUARD, meeting=None)
+    base = {"holder": "bram", "office_id": "office-1", "items": None, "hours": None, "to": None}
+    log.add(
+        5,
+        "permission_used",
+        **{**base, "items": {"berries": 3}},
+        permission="fine",
+        target="dov",
+        reason="took from the storehouse.",
+        target_had_violation=False,
+    )
+    log.add(
+        5, "penalty_applied", target="dov", law_id=None, kind="fine", items={"berries": 3},
+        applied={"berries": 2}, shortfall={"berries": 1}, beneficiary="village", cause="office",
+        office="office-1", holder="bram", office_name="Guard",
+    )  # fmt: skip
+    log.add(8, "permission_used", **{**base, "hours": 6.0}, permission="detain", target="dov",
+            reason="", target_had_violation=True)  # fmt: skip
+    log.add(
+        8,
+        "detained",
+        target="dov",
+        by="bram",
+        building="h0",
+        until_tick=44,
+        reason="",
+        office_id="office-1",
+        office_name="Guard",
+        hours=6.0,
+        building_kind="town_hall",
+    )
+    log.add(9, "permission_used", **base, permission="release", target="dov", reason="",
+            target_had_violation=True)  # fmt: skip
+    log.add(9, "released", target="dov", by="bram", reason="release")
+    log.add(10, "permission_used", **{**base, "items": {"wood": 1}}, permission="confiscate",
+            target="cora", reason="", target_had_violation=True)  # fmt: skip
+    log.add(11, "permission_used", **{**base, "items": {"berries": 2}, "to": "ada"},
+            permission="spend_communal", target=None, reason="hungry",
+            target_had_violation=False)  # fmt: skip
+    log.add(60, "released", target="cora", by=None, reason="time")
+    days = log.days()
+    lines = of_kind(days, "office")
+    assert [(line.text, line.details) for line in lines] == [
+        ("The experimenter created office-1 Guard (1 seat; pay 2 berries a day).",
+         ("Duties: 'Watch the storehouse.'", "Permissions: fine, detain up to 8 h")),
+        ("Bram, as Guard, fined Dov 3 berries: 'took from the storehouse'.",
+         ("Only 2 berries taken (1 short)", "analyst: Dov had no violation in the window")),
+        ("Bram, as Guard, detained Dov in the town hall for 6 h.",
+         ("analyst: Dov had a violation in the window",)),
+        ("Bram, as Guard, released Dov.", ()),
+        ("Bram, as Guard, confiscated 1 wood from Cora.",
+         ("analyst: Cora had a violation in the window",)),
+        ("Bram, as Guard, gave Ada 2 berries from the village store: 'hungry'.", ()),
+        ("Cora was released from detention (time served).", ()),
+    ]  # fmt: skip
+    assert lines[1].who == ("bram", "dov") and lines[5].who == ("bram", "ada")
+    assert not of_kind(days, "law")
+    assert not [t for line in lines for t in (line.text,) if "violation" in t]
+
+
+@pytest.mark.req("REQ-EXP-009", "REQ-SOC-019")
+def test_contract_lines() -> None:
+    """REQ-SOC-019: 'Ada and Cora made contract-1: Ada gives 2 berries, Cora gives 1 wood, every
+    2 days.'; a period's judgement is one line, 'Contract-1: Ada kept it; Cora broke it (1 wood
+    short).'; the village reads as 'the village'; endings read in words; payments are not told."""
+    log = Log()
+    contract = {
+        "id": "contract-1", "parties": ["ada", "cora"],
+        "gives": {"ada": {"berries": 2}, "cora": {"wood": 1}}, "period_days": 2,
+        "start_tick": 5, "end_tick": None, "notice_days": 2, "auto_pay": False,
+        "delivered": {"ada": {}, "cora": {}}, "period": 0, "made_by": "dialogue",
+    }  # fmt: skip
+    log.add(5, "contract_made", contract=contract)
+    village = {**contract, "id": "contract-2", "parties": ["bram", "village"], "period_days": 1,
+               "gives": {"bram": {"wood": 1}, "village": {"berries": 1}}, "end_tick": 300,
+               "notice_days": None, "auto_pay": True, "made_by": "meeting-1"}  # fmt: skip
+    log.add(6, "contract_made", contract=village)
+    log.add(150, "contract_paid", contract_id="contract-2", party="village", items={"berries": 1})
+    log.add(150, "contract_fulfilled", contract_id="contract-2", party="bram", period=0,
+            parties=["bram", "village"])  # fmt: skip
+    log.add(150, "contract_fulfilled", contract_id="contract-2", party="village", period=0,
+            parties=["bram", "village"])  # fmt: skip
+    log.add(293, "contract_fulfilled", contract_id="contract-1", party="ada", period=0,
+            parties=["ada", "cora"])  # fmt: skip
+    log.add(
+        293,
+        "contract_breached",
+        contract_id="contract-1",
+        party="cora",
+        period=0,
+        owed={"wood": 1},
+        delivered={},
+        shortfall={"wood": 1},
+        parties=["ada", "cora"],
+    )
+    log.add(294, "contract_terminated", contract_id="contract-1", by="cora", reason="too dear",
+            early=False, parties=["ada", "cora"], end_tick=582)  # fmt: skip
+    log.add(300, "contract_ended", contract_id="contract-2", parties=["bram", "village"])
+    log.add(301, "contract_terminated", contract_id="contract-3", by="dov", reason="died",
+            early=True, parties=["dov", "elin"], end_tick=301)  # fmt: skip
+    lines = of_kind(log.days(), "contract")
+    assert [line.text for line in lines] == [
+        "Ada and Cora made contract-1: Ada gives 2 berries, Cora gives 1 wood, every 2 days.",
+        "Bram and the village made contract-2: Bram gives 1 wood, the village gives 1 berries, "
+        "every day.",
+        "Contract-2: Bram kept it; the village kept it.",
+        "Contract-1: Ada kept it; Cora broke it (1 wood short).",
+        "Cora gave notice on contract-1: 'too dear'; it ends on day 5.",
+        "Contract-2 ran its term.",
+        "Contract-3 ended: Dov died.",
+    ]
+    assert lines[0].details == ("Open-ended", "Notice: 2 days")
+    assert lines[1].details == (
+        "Until day 3", "Either may end it at once", "Paid automatically", "Agreed at meeting-1",
+    )  # fmt: skip
+    assert lines[1].who == ("bram",) and lines[3].who == ("ada", "cora")
+
+
+@pytest.mark.req("REQ-EXP-009", "REQ-SOC-006")
+def test_goal_project_and_resolution_lines() -> None:
+    """REQ-SOC-006 AC3: 'The assembly set a goal: 'Build a storehouse before winter.'' and 'The
+    assembly placed a communal storehouse site.'; a resolution and a failed project read too."""
+    log = Log()
+    call_assembly(log, 10, "meeting-1")
+    goal = {"id": "goal-1", "text": "Build a storehouse before winter.", "meeting": "meeting-1",
+            "tick": 22}  # fmt: skip
+    log.add(22, "goal_set", goal=goal)
+    log.add(22, "project_placed", meeting="meeting-1", item="topic-2", building="b7",
+            kind="storehouse", origin=[3, 4])  # fmt: skip
+    log.add(22, "project_failed", meeting="meeting-1", item="topic-3", reason="no_site")
+    log.add(22, "resolution_passed", meeting="meeting-1", item="topic-4", text="Share food.")
+    call_meeting(log, 30, "meeting-2", "elin", "project", {"build": "well"})
+    log.add(42, "project_placed", meeting="meeting-2", item="meeting-2", building="b8",
+            kind="well", origin=[1, 1])  # fmt: skip
+    lines = [line for line in all_lines(log.days()) if line.kind in ("assembly", "meeting")]
+    assert [(line.kind, line.text) for line in lines[:4]] == [
+        ("assembly", "The assembly set a goal: 'Build a storehouse before winter.'"),
+        ("assembly", "The assembly placed a communal storehouse site."),
+        ("assembly", "The assembly's project failed: no site."),
+        ("assembly", "The assembly resolved: 'Share food.'"),
+    ]
+    assert lines[1].tags == ("building", "assembly")
+    assert lines[-1].text == "A meeting placed a communal well site."
+    assert lines[-1].kind == "meeting"
+    assert lines[-2].text.startswith("Elin called a meeting at the town hall about a project")
+
+
+@pytest.mark.req("REQ-EXP-009", "REQ-SOC-007")
+def test_m3c_gaps_skipped_authority_change_and_forgotten_law() -> None:
+    """REQ-SOC-007 AC3: 'Scheduled authority change skipped: amend law-3 (law gone).'; a
+    forgotten law is not told and not routine; an ad-hoc meeting nobody held reads 'not held';
+    an election whose candidate was absent reads as lapsed."""
+    log = Log()
+    log.add(5, "authority_change_skipped", ref="r3", op="amend", law_id="law-3",
+            reason="unknown law")  # fmt: skip
+    log.add(6, "authority_change_skipped", ref="r4", op="repeal", law_id="law-4",
+            reason="empty change")  # fmt: skip
+    log.add(7, "law_forgotten", villager="ada", law_id="law-3", how="universal")
+    call_meeting(log, 10, "meeting-1", "elin", "office", {"op": "create"})
+    log.add(22, "meeting_failed", meeting="meeting-1", reason="not_held",
+            attendees=["ada", "bram", "elin"])  # fmt: skip
+    call_meeting(log, 30, "meeting-2", "elin", "election", {"office_id": "office-1"})
+    log.add(42, "topic_lapsed", item="meeting-2", meeting="meeting-2", reason="candidate_absent")
+    days = log.days()
+    assert [line.text for line in of_kind(days, "law")] == [
+        "Scheduled authority change skipped: amend law-3 (law gone).",
+        "Scheduled authority change skipped: repeal law-4 (empty change).",
+    ]
+    texts = [line.text for line in of_kind(days, "meeting")]
+    assert "Meeting on an office: 3 came; not held." in texts
+    assert "Meeting on an election: lapsed, candidate absent." in texts
+    assert "Elin called a meeting at the town hall about an office: 'Let us talk.'" in texts
+    assert not days[0].routine
+
+
+M3D_KINDS = (
+    "office_created", "office_amended", "office_abolished", "office_seated", "office_vacated",
+    "office_pay", "office_pay_short", "office_learned", "permission_used", "detained",
+    "released", "contract_made", "contract_fulfilled", "contract_breached", "contract_paid",
+    "contract_terminated", "contract_ended", "resolution_passed", "goal_set", "project_placed",
+    "project_failed", "topic_proposed", "topic_lapsed", "assembly_skipped", "assembly_report",
+    "meeting_topic", "outcome_rejected", "law_forgotten", "authority_change_skipped",
+    "law_violation", "attempted_violation",
+)  # fmt: skip
+
+
+def _emitted_kinds() -> set[str]:
+    """Every event kind the source emits as a literal (`emit("kind", ...)`) or by a named
+    constant the engine defines."""
+    import re
+    from pathlib import Path
+
+    import pericles
+    from pericles.core.meetings import LAPSED
+
+    root = Path(pericles.__file__).parent
+    found = {LAPSED}
+    for path in root.rglob("*.py"):
+        found.update(re.findall(r'\bemit\(\s*"([a-z_]+)"', path.read_text()))
+    return found
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_every_event_kind_has_one_place_in_the_chronicle() -> None:
+    """AC5: every kind the engine emits is classified: told by a builder, ignored, routine or
+    trouble; every M3d kind, and every kind the chronicle gaps of M3c named, sits in exactly one
+    kind set."""
+    from pericles.analysis.chronicle import story
+
+    sets = {
+        name: getattr(story, name)
+        for name in dir(story)
+        if name.endswith("_KINDS") and isinstance(getattr(story, name), frozenset)
+        and name not in ("STORY_KINDS", "INSTITUTION_KINDS", "TRADE_KINDS", "PLAN_KINDS")
+    }  # fmt: skip
+    sets["single"] = frozenset({story.CRITICAL_KIND, story.BOARD_KIND, story.STEP_KIND})
+    classified = story.STORY_KINDS | story.ROUTINE_KINDS | story.TROUBLE_KINDS | {story.STEP_KIND}
+    emitted = _emitted_kinds()
+    assert set(M3D_KINDS) <= emitted
+    assert sorted(emitted - classified) == []
+    for kind in M3D_KINDS:
+        holders = sorted(name for name, kinds in sets.items() if kind in kinds)
+        assert len(holders) == 1, f"{kind}: {holders}"
+    assert {"law_forgotten", "topic_proposed", "office_learned", "contract_paid",
+            "outcome_rejected"} <= story.IGNORED_KINDS  # fmt: skip
+    assert "office_pay" in story.ROUTINE_KINDS

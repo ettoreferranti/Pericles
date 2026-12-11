@@ -507,7 +507,7 @@ def test_villager_page_shows_theft_and_accusation_counts() -> None:
 def test_meeting_and_law_kinds_filterable() -> None:
     """AC2: meeting and law lines have their own toggles and carry their kinds for the filter
     script; a trial line carries both."""
-    assert KINDS[-2:] == ("meeting", "law")
+    assert KINDS[-5:-3] == ("meeting", "law")
     lines = (
         StoryLine(0, 5, "meeting", ("elin",), "Elin called a meeting at the town hall.", ()),
         StoryLine(0, 6, "law", (), "The villagers enacted law-1: 'No taking.'", ()),
@@ -546,3 +546,61 @@ def test_m3b_run_still_renders() -> None:
     assert kinds >= {"crime", "board"} and not kinds & {"meeting", "law"}
     toggles = [n.attrs["value"] for n in tagged(nodes, "input") if "value" in n.attrs]
     assert toggles == list(KINDS)
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_new_kinds_filterable() -> None:
+    """AC2: assembly, office and contract lines have their own toggles, after the M3c ones, and
+    carry their kinds for the filter script; a project line carries the building kind too."""
+    assert KINDS[-3:] == ("assembly", "office", "contract")
+    lines = (
+        StoryLine(0, 5, "assembly", ("ada", "bram"), "Assembly at the town hall: 2 came.", ()),
+        StoryLine(0, 6, "office", ("bram", "dov"), "Bram, as Guard, fined Dov 3 berries.", ()),
+        StoryLine(0, 7, "contract", ("ada",), "Ada and the village made contract-1.", ()),
+        StoryLine(0, 8, "assembly", (), "The assembly placed a communal storehouse site.", (),
+                  tags=("building",)),
+    )  # fmt: skip
+    nodes = parse(render(chronicle((Day(0, lines, {}),))))
+    toggles = [n.attrs["value"] for n in tagged(nodes, "input") if "value" in n.attrs]
+    assert toggles == list(KINDS)
+    shown = with_class(nodes, "line")
+    assert [n.attrs["data-kind"] for n in shown] == [
+        "assembly",
+        "office",
+        "contract",
+        "building assembly",
+    ]
+    assert "k-assembly .tag" in CSS and "k-office .tag" in CSS and "k-contract .tag" in CSS
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_m3c_run_still_renders() -> None:
+    """AC5: the events of an M3c run (a meeting with votes but no `item`, a law, a penalty, a
+    `meeting_called` without `assembly`) narrate to a page with no assembly, office or contract
+    line, byte for byte the same each time."""
+    log = [
+        Event(5, 0, "meeting_called", {"meeting": "meeting-1", "caller": "ada", "topic": "law",
+                                       "text": "Rule.", "payload": {"op": "enact", "law": {
+                                           "text": "No taking."}}, "at_tick": 17,
+                                       "town_hall": "h0", "invited": ["ada", "bram"]}),
+        Event(17, 1, "meeting_vote", {"meeting": "meeting-1", "voter": "ada", "vote": "yes"}),
+        Event(17, 2, "meeting_vote", {"meeting": "meeting-1", "voter": "bram", "vote": "yes"}),
+        Event(17, 3, "meeting_result", {"meeting": "meeting-1", "passed": True, "yes": 2,
+                                        "no": 0, "abstain": 0, "attendees": 2}),
+        Event(17, 4, "law_enacted", {"law": {"id": "law-1", "version": 1, "text": "No taking.",
+                                             "author": "villagers", "mode": "on_detection"},
+                                     "by": "villagers", "meeting": "meeting-1"}),
+        Event(30, 5, "penalty_applied", {"target": "bram", "law_id": "law-1", "kind": "fine",
+                                         "items": {"berries": 1}, "applied": {"berries": 1},
+                                         "shortfall": {}, "beneficiary": "victim",
+                                         "cause": "seen"}),
+    ]  # fmt: skip
+    names = {"ada": "Ada", "bram": "Bram"}
+    days = tuple(narrate(log, Calendar(10, 144), lambda v: names.get(v, v)))
+    page_text = render(chronicle(days))
+    assert page_text == render(chronicle(days))
+    nodes = parse(page_text)
+    kinds = {k for n in with_class(nodes, "line") for k in n.attrs["data-kind"].split()}
+    assert kinds == {"meeting", "law"}
+    texts = [n.text() for n in with_class(nodes, "text")]
+    assert "Meeting on a law: 2 came; passed 2\u20130 (0 abstained)." in texts

@@ -166,7 +166,9 @@ def log() -> list[Event]:
 
 
 def metrics(events: list[Event]) -> dict[str, float]:
-    rows = m3c_metrics(events, GROUPS, per_day=PER_DAY, tick_minutes=TICK_MINUTES)
+    rows = m3c_metrics(
+        events, GROUPS, per_day=PER_DAY, tick_minutes=TICK_MINUTES, report_window_hours=24.0
+    )
     assert len({r.metric for r in rows}) == len(rows)
     assert {r.day for r in rows} == {max(e.tick for e in events) // PER_DAY}
     return {r.metric: r.value for r in rows}
