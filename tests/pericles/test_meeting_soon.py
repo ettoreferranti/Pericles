@@ -1,5 +1,5 @@
 """The `meeting_soon` plan trigger: an invited, awake adult replans once per meeting shortly
-before it starts, and the LLM answers, never a routine plan (M3d R23; REQ-SOC-005, REQ-SOC-024)."""
+before it starts, and the LLM answers, never a routine plan (M3d R23; REQ-SOC-005)."""
 
 import json
 from collections.abc import Callable
@@ -90,7 +90,7 @@ def fired(controller: Controller, state: WorldState, vid: str, record: Record) -
     return mind_of(controller)._fired(controller.view(state), state.villagers[vid], record)
 
 
-@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005")
 def test_meeting_soon_is_a_default_trigger_with_a_two_hour_window() -> None:
     """REQ-SOC-005 AC2 (invited adults decide whether to attend): `meeting_soon` is a trigger,
     on by default, `meeting_soon_hours` (2.0) before the start; the hours must be positive."""
@@ -104,13 +104,13 @@ def test_meeting_soon_is_a_default_trigger_with_a_two_hour_window() -> None:
         AgentConfig(meeting_soon_hours=float("nan"))
 
 
-@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005")
 def test_meeting_soon_fires_once_inside_the_window(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """REQ-SOC-005 AC2 / REQ-SOC-024 AC1: an invited adult gets `meeting_soon` once when the
-    start is at most `meeting_soon_hours` away: not before the window, not twice for the same
-    meeting, and again for another meeting."""
+    """REQ-SOC-005 AC2: an invited adult gets `meeting_soon` once when the start is at most
+    `meeting_soon_hours` away: not before the window, not twice for the same meeting, and again
+    for another meeting."""
     controller, _, state, _ = llm_world(registry, make_world)
     state.tick = 1000
     record = planned(state)
@@ -130,7 +130,7 @@ def test_meeting_soon_fires_once_inside_the_window(
     assert record.meetings_soon == ["meeting-1", "meeting-2"]
 
 
-@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005")
 def test_meeting_soon_not_at_or_after_the_start_nor_uninvited(
     registry: Registry, make_world: MakeWorld
 ) -> None:
@@ -149,7 +149,7 @@ def test_meeting_soon_not_at_or_after_the_start_nor_uninvited(
     assert uninvited.meetings_soon == []
 
 
-@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005")
 def test_meeting_soon_waits_for_a_sleeper_to_wake(
     registry: Registry, make_world: MakeWorld
 ) -> None:
@@ -166,7 +166,7 @@ def test_meeting_soon_waits_for_a_sleeper_to_wake(
     assert fired(controller, state, "a", record) == ("meeting_soon",)
 
 
-@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005")
 def test_meeting_soon_forgets_meetings_no_longer_pending(
     registry: Registry, make_world: MakeWorld
 ) -> None:
@@ -183,7 +183,7 @@ def test_meeting_soon_forgets_meetings_no_longer_pending(
     assert record.meetings_soon == []
 
 
-@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005")
 def test_a_kept_meeting_soon_lapses_with_its_meeting(
     registry: Registry, make_world: MakeWorld
 ) -> None:
@@ -205,7 +205,7 @@ def test_a_kept_meeting_soon_lapses_with_its_meeting(
     assert record.pending == ["dialogue"] and record.meetings_soon == []
 
 
-@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005")
 def test_meeting_soon_off_when_not_among_the_triggers(
     registry: Registry, make_world: MakeWorld
 ) -> None:
@@ -220,7 +220,7 @@ def test_meeting_soon_off_when_not_among_the_triggers(
     assert record.meetings_soon == [] and record.pending == []
 
 
-@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005")
 def test_meeting_soon_goes_to_the_llm_not_the_routine(
     registry: Registry, make_world: MakeWorld
 ) -> None:
@@ -247,7 +247,7 @@ def test_meeting_soon_goes_to_the_llm_not_the_routine(
     assert "Deciding now because: need, meeting_soon\n" in asked[0].messages[1].content
 
 
-@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005")
 def test_meeting_soon_record_survives_a_snapshot(registry: Registry, make_world: MakeWorld) -> None:
     """REQ-SOC-005 AC2: the meetings already fired for are saved and restored, so a resumed
     run does not fire again; a snapshot from before M3d loads with none."""
@@ -271,7 +271,7 @@ def plan_calls(backend: FakeBackend, vid: str) -> list[str]:
     return [c.messages[1].content for c in backend.calls if c.kind == "plan" and c.villager == vid]
 
 
-@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005")
 def test_a_working_invitee_is_made_due_once_in_the_window(
     registry: Registry, make_world: MakeWorld
 ) -> None:
@@ -303,7 +303,7 @@ def test_a_working_invitee_is_made_due_once_in_the_window(
     assert len(plan_calls(backend, "a")) == 1
 
 
-@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005")
 def test_a_sleeping_invitee_is_not_made_due(registry: Registry, make_world: MakeWorld) -> None:
     """REQ-SOC-005 AC2 (R23a): a sleeper inside the window is not woken for the meeting."""
     controller, _, state, backend = llm_world(registry, make_world)
@@ -320,7 +320,7 @@ def test_a_sleeping_invitee_is_not_made_due(registry: Registry, make_world: Make
     assert mind.records["a"].meetings_soon == []
 
 
-@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
+@pytest.mark.req("REQ-SOC-005")
 def test_no_meeting_soon_due_during_a_fallback_window(
     registry: Registry, make_world: MakeWorld
 ) -> None:
