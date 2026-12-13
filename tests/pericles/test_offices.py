@@ -584,6 +584,32 @@ def test_store_no_longer_communal_is_neither_kept_nor_paid_from(
     assert not of(events, "loss_discovered")
 
 
+@pytest.mark.req("REQ-SOC-023")
+def test_estate_stored_in_a_kept_store_shifts_the_keepers_view(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: an heirless estate stored into a communal store a holder keeps shifts the holder's
+    view by what went in, so a later theft of that much is still found."""
+    eng = engine(registry)
+    ctx = eng.context
+    state = village(make_world)
+    for vid in "abc":
+        state.villagers[vid].pos = Coord(3, 0)
+    oid = created(ctx, state, replace(GUARD, stores=("s0",), term_days=None, pay=None))
+    assert offices.seat(ctx, state, oid, "a", None, None, EventSink(0)) is None
+    assert state.store_seen["a"]["s0"] == {"berries": 20}
+    state.villagers["c"].inventory = Inventory({"berries": 3})
+    sink = EventSink(0)
+    eng.kill(state, "c", "accident", sink)
+    assert [(d["building"], d["qty"]) for d in of(sink.events, "estate_stored")] == [("s0", 3)]
+    assert state.store_seen["a"]["s0"] == {"berries": 23}
+    state.tick = 1
+    eng.step(state, [Take("b", "s0", "berries", 3)])
+    events = eng.step(state, [Inspect("a", "s0")])[1]
+    (loss,) = of(events, "loss_discovered")
+    assert loss["items"] == {"berries": 3}
+
+
 @pytest.mark.req("REQ-SOC-018")
 def test_old_snapshot_without_offices_loads(registry: Registry, make_world: MakeWorld) -> None:
     """AC1: offices, what villagers know of them and the id counter round-trip through a

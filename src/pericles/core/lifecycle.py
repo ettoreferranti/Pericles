@@ -6,7 +6,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 
-from pericles.core import contracts, offices, permissions, work
+from pericles.core import contracts, inspection, offices, permissions, work
 from pericles.core.buildings import (
     COMMUNAL,
     Building,
@@ -75,6 +75,7 @@ def _distribute(ctx: Context, state: WorldState, dead: Villager, sink: EventSink
             qty = max(0, min(left, space))
             if qty:
                 transfer(registry, estate, building.storage, item, qty)
+                inspection.shifted(state, building, item, qty)  # keepers see it go in
                 sink.emit(
                     "estate_stored", **{"from": dead.id}, building=building.id, item=item, qty=qty
                 )
