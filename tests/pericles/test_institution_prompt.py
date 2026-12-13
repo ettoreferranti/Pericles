@@ -423,7 +423,7 @@ def fixture_world() -> ModuleType:
 @pytest.mark.req("REQ-SOC-018")
 def test_v6_prompt_unchanged(registry: Registry) -> None:
     """REQ-SOC-018 AC4: plan.v6 renders byte for byte as on main before M3d (the fixture was
-    rendered there), even when the world has offices, contracts, goals and a report."""
+    rendered there), even when the world has offices, contracts and goals."""
     module = fixture_world()
     state = module.build(registry)
     pinned = (FIXTURES / "plan_v6_prompt.txt").read_text(encoding="utf-8")

@@ -240,7 +240,7 @@ def test_attend_walks_to_the_hall_and_waits_for_the_start(
     assert advance(
         view_of(registry, state), near, Step(action="attend", target="meeting-9"), Progress()
     ).failed
-    # nobody held it by the tick after its start
+    # still pending after its start tick (the engine closes it within that tick): stop waiting
     state.meetings.pending["meeting-1"].invited.append("a")
     state.tick = 122
     assert advance(view_of(registry, state), near, step, progress).done
