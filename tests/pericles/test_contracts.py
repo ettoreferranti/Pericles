@@ -615,6 +615,8 @@ def test_contract_problem_catches_bad_terms(registry: Registry, make_world: Make
     assert problem(duration_days=0) == "bad_duration"
     assert problem(duration_days=5) is None
     assert problem(duration_days=6) == "bad_duration"
+    assert problem(period_days=2, duration_days=1) == "bad_duration"  # never judged
+    assert problem(period_days=2, duration_days=2) is None
     assert problem(notice_days=-1) == "bad_notice"
     assert problem(notice_days=0) is None
 

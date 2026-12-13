@@ -139,7 +139,11 @@ def contract_problem(
     if not 1 <= terms.period_days <= config.max_contract_period_days:
         return "bad_period"
     duration = terms.duration_days
-    if duration is not None and not 1 <= duration <= config.max_contract_duration_days:
+    # at least one period: only whole periods are judged, so a shorter one never would be
+    if (
+        duration is not None
+        and not terms.period_days <= duration <= config.max_contract_duration_days
+    ):
         return "bad_duration"
     if terms.notice_days is not None and terms.notice_days < 0:
         return "bad_notice"
