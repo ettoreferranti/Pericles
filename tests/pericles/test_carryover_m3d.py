@@ -169,9 +169,7 @@ def test_fined_villager_remembers(make_world: MakeWorld) -> None:
     """AC2: the penalised villager, and only they, remember it, with what, under which law,
     verdict or office, and how much was short; ground truth is not in the memory."""
     got = observed(make_world, fine("seen"))
-    assert [m.text for m in got["a"]] == [
-        "You were fined 3 berries under law-2 (1 berries short)."
-    ]
+    assert [m.text for m in got["a"]] == ["You were fined 3 berries under law-2 (1 berries short)."]
     assert got["a"][0].importance == 7 and got["a"][0].about == ("a",)
     assert not got["b"] and not got["z"]
     assert "law_violation" not in repr(got["a"][0].to_dict())

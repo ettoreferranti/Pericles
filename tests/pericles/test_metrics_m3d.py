@@ -14,8 +14,8 @@ from pericles.agents.meetings import ASSEMBLY_RAISE, MEETING_SPEECH, MEETING_VOT
 from pericles.agents.planmind import plan_minds
 from pericles.agents.scripted import scripted_controller
 from pericles.agents.social import Social
-from pericles.analysis.metrics import M3C, M3D, VILLAGE, m3c_metrics, m3d_metrics
-from pericles.core import offices
+from pericles.analysis.metrics import CONTRACT_DIED, M3C, M3D, VILLAGE, m3c_metrics, m3d_metrics
+from pericles.core import contracts, offices
 from pericles.core.buildings import Building, Ownership
 from pericles.core.config import EngineConfig
 from pericles.core.content.registry import Registry
@@ -362,6 +362,7 @@ def test_m3d_metrics_rows() -> None:
     abolished, seats, tenure and pay shortfalls, permission uses split by the target's
     violation (abuse), violations by holders, contracts, projects, goals and the theft rate
     before and after the first office. Every group has every metric."""
+    assert CONTRACT_DIED == contracts.DIED  # a party's death is not a termination by them
     rows = metrics(log())
     llama, mistral, scripted = of(rows, "llama"), of(rows, "mistral"), of(rows, "scripted")
     village = of(rows, VILLAGE)

@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from pericles.analysis.accusations import LAW_CHANGES, known_villagers, verdict
-from pericles.core.contracts import DIED
 from pericles.core.events import Event
 
 DEATHS = "deaths"
@@ -290,6 +289,7 @@ def m3b_metrics(
 
 M3C = "m3c"
 VILLAGE = "village"  # the group of the metrics no villager owns: laws made, by author
+CONTRACT_DIED = "died"  # `contract_terminated.reason` when a party dies (core.contracts.DIED)
 AUTHORS = ("villagers", "authority")
 MODES = ("by_villagers", "on_detection", "certain", "block")
 LAW_EVENTS = {"law_enacted": "enacted", "law_amended": "amended", "law_repealed": "repealed"}
@@ -673,7 +673,7 @@ def m3d_metrics(
             value[_party_group(groups, d["contract"]["parties"][0]), "contracts.made"] += 1
         elif kind in CONTRACT_EVENTS:
             value[_party_group(groups, d["party"]), f"contracts.{CONTRACT_EVENTS[kind]}"] += 1
-        elif kind == "contract_terminated" and d["reason"] != DIED:
+        elif kind == "contract_terminated" and d["reason"] != CONTRACT_DIED:
             value[_party_group(groups, d["by"]), "contracts.terminated"] += 1
         elif kind == "project_placed":
             sites.add(str(d["building"]))
