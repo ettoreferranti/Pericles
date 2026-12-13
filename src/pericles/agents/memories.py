@@ -415,8 +415,8 @@ def _penalty_text(d: Mapping[str, Any], name: Callable[[str], str]) -> str:
         text += f" by {name('holder')} as {office}"
     elif d.get("law_id") is not None:
         text += f" under {d['law_id']}"
-    short = sum(d["shortfall"].values())
-    return text + (f" ({short} short)." if short else ".")
+    short = {item: qty for item, qty in d["shortfall"].items() if qty}
+    return text + (f" ({bundle(short)} short)." if short else ".")
 
 
 def notable(
