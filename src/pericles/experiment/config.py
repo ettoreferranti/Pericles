@@ -316,6 +316,9 @@ def _check_engine(engine: EngineConfig, registry: Registry) -> None:
         kind = getattr(engine, name)  # "" means none; anything else must be a building
         if kind and kind not in registry.buildings:
             raise ExperimentError(f"engine.{name}: unknown building {kind!r}")
+    store = engine.village_store_building
+    if store and not registry.buildings[store].storage:
+        raise ExperimentError(f"engine.village_store_building: {store!r} has no storage")
 
 
 def _check_witness_radii(engine: EngineConfig, agents: AgentConfig) -> None:

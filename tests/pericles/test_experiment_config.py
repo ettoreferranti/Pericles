@@ -162,6 +162,10 @@ def test_the_resolved_config_rebuilds_the_same_experiment(tmp_path: Path) -> Non
             {**MINIMAL, "agents": {"house_building": "storehouse"}},
             "agents.house_building: 'storehouse' has no housing",
         ),
+        (
+            {**MINIMAL, "engine": {"village_store_building": "farm"}},
+            "engine.village_store_building: 'farm' has no storage",
+        ),
         ([1, 2], "experiment: expected a mapping"),
         (with_key(1), "experiment: setting names must be strings, got 1"),
         (with_key(None), "experiment: setting names must be strings, got None"),
