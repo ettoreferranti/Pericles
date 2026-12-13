@@ -153,7 +153,7 @@ Must · M3 · Implemented
 
 ### REQ-SOC-023: Loss discovery
 Must · M3 · Implemented
-- AC1: When the owner inspects a store, they receive a memory of any unexplained decrease since their last inspection: items, amount and time window, without the culprit's identity. Loss discovery for an office holder responsible for a communal store (an office's `stores`, or a `spend_communal` permission on it) is closed in M3d (Task 2).
+- AC1: When the owner inspects a store, they receive a memory of any unexplained decrease since their last inspection: items, amount and time window, without the culprit's identity. The holders of an office whose `stores` lists a communal store discover its losses as its owners do (M3d). A `spend_communal` permission alone does not make its holder a keeper (carried to M3e).
 - AC2: Inspection happens automatically whenever the owner uses the store, and can be an explicit action.
 - Note (M3b): a personal store is shared by its owners and their current partners (`may_use`), so a partner's use counts as the owner's own and inspection by either refreshes what is last seen.
 
