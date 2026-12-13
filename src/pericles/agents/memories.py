@@ -16,6 +16,7 @@ from pericles.agents.config import (
 from pericles.core.buildings import COMMUNAL, Building
 from pericles.core.calendar import Calendar
 from pericles.core.events import Event
+from pericles.core.offices import VILLAGE
 from pericles.core.state import WorldState
 from pericles.llm.types import EmbedRequest, Vector
 
@@ -38,6 +39,10 @@ class MemoryItem:
     chain: tuple[str, ...] = ()  # hearsay: who told whom, the teller first (REQ-SOC-012)
     claim: tuple[str, str | None] | None = None  # hearsay: (act, victim)
     law_id: str | None = None  # hearsay: the law a `broke_law` claim names
+    # The event kind a memory was made from, when its provenance matters: `assembly_report` for
+    # an attendee's memory of the report. Only the code turning that event into memories sets
+    # it, never text a villager wrote; a memory without it (and every older snapshot) is not one.
+    kind: str | None = None
 
     def sort_key(self) -> tuple[int, str, str, int, tuple[str, ...]]:
         """Chronological, ties by text, then the rest, so a list's order is fully determined."""
@@ -57,6 +62,8 @@ class MemoryItem:
             data["claim"] = list(self.claim)
         if self.law_id is not None:
             data["law_id"] = self.law_id
+        if self.kind is not None:
+            data["kind"] = self.kind
         return data
 
     @classmethod
@@ -70,6 +77,7 @@ class MemoryItem:
             chain=tuple(str(c) for c in data.get("chain", ())),
             claim=_claim(data.get("claim")),
             law_id=None if data.get("law_id") is None else str(data["law_id"]),
+            kind=None if data.get("kind") is None else str(data["kind"]),
         )
 
 
@@ -202,7 +210,213 @@ def _exchange_text(
         if kind == "help_refused":
             return f"{name('actor')} refused to help {name('target')}: {d['reason']}", who
         return f"{name('actor')} would not talk with {name('target')}.", who
-    return None
+    if kind == "trade_refused":
+        text = f"{name('actor')} refused to trade with you: {d['reason']}"
+        return text, (str(d["actor"]), str(d["target"]))
+    if kind == "penalty_applied":
+        return _penalty_text(d, name), (str(d["target"]),)
+    if kind == "detained":
+        building = str(d["building_kind"]).replace("_", " ")
+        text = (
+            f"{name('by')}, as {d['office_name']}, detained you in the {building} "
+            f"for {float(d['hours']):g} h: '{d['reason']}'."
+        )
+        return text, (str(d["target"]), str(d["by"]))
+    return _office_text(event)
+
+
+VACATED = {
+    "removed": "removed",
+    "term_end": "term ended",
+    "resigned": "resigned",
+    "died": "died",
+    "abolished": "office abolished",
+}
+
+
+def _office_text(event: Event) -> tuple[str, tuple[str, ...]] | None:
+    """What the villager concerned remembers of their own seat, its end and short pay."""
+    d = event.data
+    kind = event.kind
+    if kind not in ("office_seated", "office_vacated", "office_pay_short"):
+        return None
+    office = f"{d['office_id']} {d['office_name']}"
+    if kind == "office_seated":
+        return f"You were elected {office}.", (str(d["villager"]),)
+    if kind == "office_vacated":
+        why = VACATED.get(str(d["reason"]), str(d["reason"]))
+        return f"You left {office} ({why}).", (str(d["villager"]),)
+    paid = sum(d["paid"].values())
+    short = sum(d["shortfall"].values())
+    text = f"You were paid {paid} of {bundle(d['owed'])} for {office} ({short} short)."
+    return text, (str(d["holder"]),)
+
+
+CONTRACT_KINDS = (
+    "contract_made",
+    "contract_fulfilled",
+    "contract_breached",
+    "contract_terminated",
+    "contract_ended",
+)
+VILLAGE_NAME = "the village"  # how a villager names the village as a contract party
+CONTRACT_DIED = "died"  # `contract_terminated.reason` when a party dies (core.contracts.DIED)
+
+
+def contract_memories(
+    event: Event, names: Mapping[str, str], calendar: Calendar
+) -> list[tuple[str, str, tuple[str, ...]]]:
+    """`(party, text, about)` for each villager party of a contract event, in party order, each
+    in their own words; the village remembers nothing. A party who died is not told. Notice
+    given is not an end: it is remembered with the day the contract ends, and the end itself
+    (`contract_ended`) is remembered too."""
+    ticks_per_day = calendar.ticks_per_day
+    kind, d = event.kind, event.data
+    if kind not in CONTRACT_KINDS:
+        return []
+    record = d["contract"] if kind == "contract_made" else d
+    parties = [str(p) for p in record["parties"]]
+    cid = str(record["id"] if kind == "contract_made" else d["contract_id"])
+    about = tuple(sorted(p for p in parties if p != VILLAGE))
+
+    def name(party: str) -> str:
+        return VILLAGE_NAME if party == VILLAGE else names.get(party, party)
+
+    out: list[tuple[str, str, tuple[str, ...]]] = []
+    for me in parties:
+        if me == VILLAGE:
+            continue
+        other = parties[1] if me == parties[0] else parties[0]
+        them = name(other)
+        if kind == "contract_made":
+            text = (
+                f"You agreed with {them}: {_contract_deal(record, me, other, them, ticks_per_day)}."
+            )
+        elif kind in ("contract_fulfilled", "contract_breached"):
+            who = "you" if d["party"] == me else name(str(d["party"]))
+            done = (
+                "kept it"
+                if kind == "contract_fulfilled"
+                else f"fell {bundle(d['shortfall'])} short"
+            )
+            text = f"{cid} with {them}: {who} {done} this period."
+        elif kind == "contract_ended":
+            text = f"{cid} with {them} has ended."
+        elif d["by"] == me and d["reason"] == CONTRACT_DIED:
+            continue
+        elif d["reason"] == CONTRACT_DIED:
+            text = f"{cid} with {them} ended: {them} died."
+        else:
+            text = _termination_text(d, cid, them, d["by"] == me, event.tick, calendar)
+        out.append((me, text, about))
+    return out
+
+
+def _termination_text(
+    d: Mapping[str, Any], cid: str, them: str, mine: bool, tick: int, calendar: Calendar
+) -> str:
+    """At will, the contract ends now; with notice, it still binds until its `end_tick`."""
+    early = " early" if d["early"] else ""
+    reason = _flat(d["reason"])
+    end = int(d["end_tick"])
+    if end <= tick:
+        return (
+            f"You ended {cid} with {them}{early}: {reason}."
+            if mine
+            else (f"{them} ended {cid}{early}: {reason}.")
+        )
+    day, year = day_and_year(calendar, end)
+    who = (
+        f"You gave notice to end {cid} with {them}" if mine else f"{them} gave notice to end {cid}"
+    )
+    return f"{who}{early}: {reason}. It binds until day {day} of year {year}."
+
+
+def _flat(text: object) -> str:
+    """`text` on one line: a stated reason cannot start a new line of a prompt."""
+    return " ".join(str(text).split())
+
+
+def _contract_deal(
+    record: Mapping[str, Any], me: str, other: str, them: str, ticks_per_day: int
+) -> str:
+    """ "you give 2 berries, Ada gives 1 wood, every 2 days for 10 days" """
+    gives = record["gives"]
+    mine = bundle(gives[me]) or "nothing"
+    theirs = bundle(gives[other]) or "nothing"
+    end = record["end_tick"]
+    length = (
+        ", with no end"
+        if end is None
+        else f" for {(int(end) - int(record['start_tick'])) // ticks_per_day} days"
+    )
+    return f"you give {mine}, {them} gives {theirs}, every {record['period_days']} days{length}"
+
+
+def report_text(report: Mapping[str, Any], names: Mapping[str, str]) -> str:
+    """An assembly report in words, from the fields of its `assembly_report` event: "the village
+    store holds 40 berries; 3 of 8 adults hungry; 2 losses reported (5 berries); offices: Guard
+    (Bram); laws: law-1." Holders are named by `names`."""
+    store = report["store"]
+    if store is None:
+        held = "there is no village store"
+    elif not store["items"]:
+        held = "the village store is empty"
+    else:
+        held = f"the village store holds {bundle(store['items'])}"
+    losses = report["losses"]
+    count = int(losses["count"])
+    if count == 0:
+        lost = "no losses reported"
+    else:
+        what = f" ({bundle(losses['items'])})" if losses["items"] else ""
+        lost = f"{count} {'loss' if count == 1 else 'losses'} reported{what}"
+    seats = [
+        f"{o['name']} ({' and '.join(names.get(h, h) for h in o['holders']) or 'vacant'})"
+        for o in report["offices"]
+    ]
+    laws = [str(law["id"]) for law in report["laws"]]
+    parts = (
+        held,
+        f"{report['hungry']} of {report['adults']} adults hungry",
+        lost,
+        f"offices: {', '.join(seats)}" if seats else "no offices",
+        f"laws: {', '.join(laws)}" if laws else "no laws",
+    )
+    return "; ".join(parts) + "."
+
+
+def outcome_text(event: Event, assemblies: Collection[str]) -> tuple[str, str] | None:
+    """`(meeting, text)` for what a meeting's passed item made, as its attendees remember it:
+    a goal set or a project site placed. `assemblies` are the meetings that are assemblies."""
+    d = event.data
+    if event.kind == "goal_set":
+        meeting = str(d["goal"]["meeting"])
+    elif event.kind == "project_placed":
+        meeting = str(d["meeting"])
+    else:
+        return None
+    body = "The assembly" if meeting in assemblies else "The meeting"
+    if event.kind == "goal_set":
+        goal = d["goal"]
+        return meeting, f"{body} {meeting} set the village goal {goal['id']}: {goal['text']}"
+    x, y = d["origin"]
+    return meeting, f"{body} {meeting} placed a {d['kind']} site ({d['building']}) at {x},{y}."
+
+
+def _penalty_text(d: Mapping[str, Any], name: Callable[[str], str]) -> str:
+    """What the penalised villager remembers: what was taken and why, never the ground truth."""
+    items = bundle(d["items"])
+    text = f"You were fined {items}" if d["kind"] == "fine" else f"You had {items} confiscated"
+    if d["cause"] == "trial":
+        text += " by the meeting's verdict"
+    elif d["cause"] == "office" and d.get("holder") is not None:
+        office = d.get("office_name") or d.get("office")
+        text += f" by {name('holder')} as {office}"
+    elif d.get("law_id") is not None:
+        text += f" under {d['law_id']}"
+    short = {item: qty for item, qty in d["shortfall"].items() if qty}
+    return text + (f" ({bundle(short)} short)." if short else ".")
 
 
 def notable(

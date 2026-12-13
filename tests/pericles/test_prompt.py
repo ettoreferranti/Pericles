@@ -187,8 +187,9 @@ def test_fit_trims_lowest_rank_last_lines_first() -> None:
 
 
 @pytest.mark.req("REQ-AGT-002")
+@pytest.mark.parametrize(("template", "budget"), [("plan.v6", 900), ("plan.v7", 1700)])
 def test_crowded_village_is_trimmed_to_budget_farthest_first(
-    registry: Registry, make_world: MakeWorld
+    registry: Registry, make_world: MakeWorld, template: str, budget: int
 ) -> None:
     """AC3 (Review Focus 4): over the budget, recipes go first, then the farthest nearby lines;
     identity, needs, plan and actions stay."""
@@ -197,9 +198,11 @@ def test_crowded_village_is_trimmed_to_budget_farthest_first(
         for i in range(30)
     ]
     state = make_world(ROWS, [Villager("ada", "Ada", Coord(5, 5), sex="female"), *crowd])
-    full = prompt(registry, state, prompt_budget_tokens=100_000)
-    small = prompt(registry, state, prompt_budget_tokens=900)
-    assert estimate_tokens(small, 4.0) <= 900 < estimate_tokens(full, 4.0)
+    # the never-trimmed part (system text and actions) is about 850 tokens here under plan.v6
+    # and 1610 under plan.v7
+    full = prompt(registry, state, prompt_budget_tokens=100_000, plan_template=template)
+    small = prompt(registry, state, prompt_budget_tokens=budget, plan_template=template)
+    assert estimate_tokens(small, 4.0) <= budget < estimate_tokens(full, 4.0)
     assert "## Recipes and costs" in full and "## Recipes and costs" not in small
     assert "V00 (v00)" in small and "V29 (v29)" not in small  # v29 is the farthest
     for kept in ("## You", "## Needs", "## Your plan", "## Actions you can use"):

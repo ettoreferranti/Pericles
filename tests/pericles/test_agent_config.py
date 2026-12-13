@@ -58,8 +58,8 @@ def test_plan_mind_defaults() -> None:
     c = AgentConfig()
     assert (c.perception_radius, c.replan_hours, c.fallback_hours) == (12, 6.0, 1.0)
     assert c.store_sight_radius == 8
-    assert (c.max_retries, c.max_plan_steps, c.prompt_budget_tokens) == (2, 6, 2000)
-    assert (c.chars_per_token, c.plan_template, c.drawn_traits) == (4.0, "plan.v6", 0)
+    assert (c.max_retries, c.max_plan_steps, c.prompt_budget_tokens) == (2, 6, 2800)
+    assert (c.chars_per_token, c.plan_template, c.drawn_traits) == (4.0, "plan.v7", 0)
     assert TRIGGERS == (
         "idle",
         "step_completed",
@@ -69,6 +69,7 @@ def test_plan_mind_defaults() -> None:
         "dialogue",
         "saw_take",
         "interrupted",
+        "meeting_soon",
     )
     assert c.triggers == (
         "idle",
@@ -78,6 +79,7 @@ def test_plan_mind_defaults() -> None:
         "dialogue",
         "saw_take",
         "interrupted",
+        "meeting_soon",
     )
     assert c.steering_phrases == STEERING
     assert (c.rest_hours, c.stall_hours) == (1.0, 1.0)
@@ -158,6 +160,20 @@ def test_memory_and_reflection_defaults() -> None:
         "law_notice": 7,
         "meeting_speech": 4,
         "meeting_result": 6,
+        "penalty_applied": 7,
+        "trade_refused": 4,
+        "office_seated": 7,
+        "office_vacated": 6,
+        "office_pay_short": 7,
+        "detained": 8,
+        "assembly_report": 7,
+        "goal_set": 6,
+        "project_placed": 5,
+        "contract_made": 6,
+        "contract_fulfilled": 5,
+        "contract_breached": 7,
+        "contract_terminated": 6,
+        "contract_ended": 6,
     }
     assert (c.reflection_hour, c.reflection_template, c.reflection_recent) == (21, "reflect.v1", 20)
     assert (c.reflection_max_memories, c.reflection_max_goals) == (3, 3)
@@ -216,7 +232,7 @@ def test_dialogue_and_exchange_defaults() -> None:
     """REQ-SOC-001 AC1, REQ-SOC-011 AC1: dialogue, exchange and witnessing defaults (ADR-0020)."""
     c = AgentConfig()
     assert (c.max_dialogue_turns, c.dialogue_turn_minutes, c.dialogues_per_day) == (6, 5, 2)
-    assert c.dialogue_template == "dialogue.v4"
+    assert c.dialogue_template == "dialogue.v5"
     assert c.witness_radius == 6
     assert c.witness_importance == {
         "item_taken": 3,

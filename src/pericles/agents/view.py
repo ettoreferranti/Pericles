@@ -8,7 +8,9 @@ from dataclasses import dataclass, field
 from typing import Any, TypeVar, cast
 
 from pericles.agents.config import RELIEFS, AgentConfig, witness_range
-from pericles.agents.social import Post, Social
+from pericles.agents.memories import MemoryItem
+from pericles.agents.social import ASSEMBLY_REPORT, Post, Social
+from pericles.core import assembly
 from pericles.core.buildings import (
     COMMUNAL,
     Building,
@@ -20,14 +22,16 @@ from pericles.core.buildings import (
 )
 from pericles.core.construction import blocked_tiles
 from pericles.core.context import Context
+from pericles.core.contracts import Contract, contract_order
 from pericles.core.geometry import Coord
 from pericles.core.intents import Intent, MoveTo
 from pericles.core.laws import Law
 from pericles.core.life import at_home, sleeping
 from pericles.core.lifecycle import food_stock
-from pericles.core.meetings import Meeting
+from pericles.core.meetings import AgendaItem, Meeting
 from pericles.core.nodes import Node
-from pericles.core.state import Villager, WorldState
+from pericles.core.offices import Office, Seat, office_order
+from pericles.core.state import Goal, Villager, WorldState
 
 PLACE = "place:"
 T = TypeVar("T")
@@ -358,6 +362,52 @@ class View:
         return sorted(
             (m for m in pending if villager.id in m.invited), key=lambda m: (m.at_tick, m.id)
         )
+
+    def known_offices(self, villager: Villager) -> list[Office]:
+        """The offices in force that `villager` knows, by id."""
+        offices = self.state.offices
+        known = self.state.office_knowledge.get(villager.id, ())
+        return [offices[o] for o in sorted(known, key=office_order) if o in offices]
+
+    def own_seats(self, villager: Villager) -> list[tuple[Office, Seat]]:
+        """The seats `villager` holds, with their offices, by office id."""
+        offices = self.state.offices
+        return [
+            (offices[o], seat)
+            for o in sorted(offices, key=office_order)
+            for seat in offices[o].holders
+            if seat.villager == villager.id
+        ]
+
+    def contracts_of(self, villager: Villager) -> list[Contract]:
+        """The contracts `villager` is a party to, by id."""
+        contracts = self.state.contracts
+        return [
+            contracts[c]
+            for c in sorted(contracts, key=contract_order)
+            if villager.id in contracts[c].parties
+        ]
+
+    def goals(self) -> list[Goal]:
+        """The village goals, visible to all, by id."""
+        goals = self.state.goals
+        return [goals[g] for g in sorted(goals, key=lambda g: (len(g), g))]
+
+    def next_assembly(self) -> int | None:
+        """The start tick of the next assembly, or None when none is coming."""
+        return assembly.next_tick(self.ctx, self.state)
+
+    def queued_topic(self, villager: Villager) -> AgendaItem | None:
+        """The topic `villager` queued for the next assembly, if any."""
+        return next((i for i in self.state.meetings.queue if i.proposer == villager.id), None)
+
+    def last_report(self, villager: Villager) -> MemoryItem | None:
+        """The newest assembly report `villager` remembers hearing, if any: a memory made from an
+        `assembly_report` event (its `kind`), never one whose text merely reads like one."""
+        if self.social is None:
+            return None
+        heard = [m for m in self.social.memories.of(villager.id) if m.kind == ASSEMBLY_REPORT]
+        return max(heard, key=lambda m: m.tick, default=None)
 
     def town_halls(self) -> tuple[str, ...]:
         """The ids of the complete town halls."""

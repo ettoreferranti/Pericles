@@ -41,9 +41,12 @@ from pericles.agents.rules import compatible
 from pericles.agents.social import Social
 from pericles.agents.view import View
 from pericles.core.context import knows
+from pericles.core.contracts import contract_problem
 from pericles.core.intents import (
     Bundle,
     ClaimOutcome,
+    ContractOutcome,
+    ContractTerms,
     Converse,
     CoupleOutcome,
     GiftOutcome,
@@ -71,12 +74,13 @@ Intent = Literal[
     "refuse_help",
     "leave",
     "inform_law",  # dialogue.v4 on: tell the other a law you know
+    "contract",  # dialogue.v5 on: propose a recurring agreement
 ]
-NEEDS_TERMS = frozenset({"offer", "promise"})
+NEEDS_TERMS = frozenset({"offer", "promise", "contract"})
 NEEDS_ABOUT = frozenset({"teach", "report", "accuse"})
 CLAIMS = frozenset({"report", "accuse"})  # turns that say who did what to whom (REQ-SOC-012)
 __all__ = ["CLAIM_ACTS"]
-PROPOSALS = frozenset({"offer", "promise", "teach"})
+PROPOSALS = frozenset({"offer", "promise", "teach", "contract"})
 MAX_SAY = 400
 
 ENDED_LEAVE = "leave"
@@ -92,6 +96,7 @@ OUTCOME_KINDS: dict[type, str] = {
     PromiseOutcome: "promise",
     TeachOutcome: "teach",
     CoupleOutcome: "couple",
+    ContractOutcome: "contract",
 }
 
 
@@ -102,6 +107,15 @@ class Terms(BaseModel):
     get: dict[str, int] = Field(default_factory=dict)
     partner: bool = False
     due_days: int | None = None
+    # dialogue.v5 on, a contract only: give and get each period of every_days, for for_days
+    # (None: no end); ending it takes notice_days (None: at will); auto_pay settles what is owed
+    every_days: int | None = None
+    for_days: int | None = None
+    notice_days: int | None = None
+    auto_pay: bool = False
+
+
+CONTRACT_TERMS = ("every_days", "for_days", "notice_days", "auto_pay")
 
 
 class Turn(BaseModel):
@@ -117,12 +131,22 @@ class Turn(BaseModel):
 
 
 LAWS_FROM = 4  # the first dialogue template version with laws
+CONTRACTS_FROM = 5  # the first dialogue template version with contracts
+
+
+def _dialogue_from(version: str, first: int) -> bool:
+    head, _, number = version.rpartition(".v")
+    return head == "dialogue" and number.isdigit() and int(number) >= first
 
 
 def uses_law_vocabulary(version: str) -> bool:
     """Whether the dialogue template `version` (dialogue.vN) has laws: from dialogue.v4."""
-    head, _, number = version.rpartition(".v")
-    return head == "dialogue" and number.isdigit() and int(number) >= LAWS_FROM
+    return _dialogue_from(version, LAWS_FROM)
+
+
+def uses_contracts(version: str) -> bool:
+    """Whether the dialogue template `version` offers contracts: from dialogue.v5."""
+    return _dialogue_from(version, CONTRACTS_FROM)
 
 
 def turn_schema(
@@ -131,13 +155,20 @@ def turn_schema(
     limit: int,
     victims: Sequence[str] | None = None,
     laws: Sequence[str] | None = None,
+    contracts: bool = False,
 ) -> dict[str, Any]:
     """`Turn`'s JSON schema with the trade items, `about` and `victim` limited to the given ids
     (ADR-0021 §2; `victims` defaults to `about`); `check_turn` stays the authority on
     ownership and knowledge. `laws` are the law ids the speaker knows: given (dialogue.v4 on),
-    the schema offers broke_law, `law_id` and inform_law; None keeps dialogue.v3's schema."""
+    the schema offers broke_law, `law_id` and inform_law; None keeps dialogue.v3's schema.
+    `contracts` (dialogue.v5 on) offers the contract intent and its terms; without it the
+    schema is dialogue.v4's."""
     schema = copy.deepcopy(Turn.model_json_schema())
     terms = schema["$defs"]["Terms"]["properties"]
+    if not contracts:
+        for name in CONTRACT_TERMS:
+            del terms[name]
+        schema["properties"]["intent"]["enum"].remove("contract")
     for side in ("give", "get"):
         if len(items) <= limit:
             terms[side] = {
@@ -174,6 +205,7 @@ class Talk:
     ended: str | None = None
     reason: str = ""  # the initiator's plan goal: why they started this talk
     law: bool = False  # dialogue.v4 on: law claims and telling laws are part of the dialogue
+    contracts: bool = False  # dialogue.v5 on: contracts may be proposed
     # what each speaker says that is not agreed: claims and laws told (speaker, outcome)
     said: list[tuple[str, ClaimOutcome | InformLawOutcome]] = field(default_factory=list)
 
@@ -202,6 +234,14 @@ def _terms_problem(view: View, terms: Terms, intent: str) -> str | None:
     both = sorted(terms.give.keys() & terms.get.keys())
     if both:
         return f"terms: {both[0]} is on both sides"
+    if intent != "contract":
+        for name in CONTRACT_TERMS:
+            if getattr(terms, name) not in (None, False):
+                return f"terms.{name}: only a contract has it"
+    elif terms.partner:
+        return "terms: a contract cannot also make partners"
+    elif terms.due_days is not None:
+        return "terms.due_days: only a promise has it"
     if terms.partner and (terms.give or terms.get):
         return "terms: a partner offer cannot also trade or give"
     if intent == "promise" and not terms.give:
@@ -213,6 +253,38 @@ def _terms_problem(view: View, terms: Terms, intent: str) -> str | None:
         if terms.due_days is None or not 1 <= terms.due_days <= limit:
             return f"terms.due_days: must be 1..{limit}"
     return None
+
+
+def _contract_terms(terms: Terms) -> ContractTerms:
+    """The engine's terms of a contract proposed with `terms`: `give` is the proposer's part."""
+    assert terms.every_days is not None
+    return ContractTerms(
+        _pairs(terms.give),
+        _pairs(terms.get),
+        terms.every_days,
+        terms.for_days,
+        terms.notice_days,
+        terms.auto_pay,
+    )
+
+
+def _contract_problem(talk: Talk, speaker: str, terms: Terms, view: View) -> str | None:
+    """Why the engine would not make this contract (`contract_problem`), in the speaker's terms."""
+    config = view.ctx.config
+    period = f"terms.every_days: must be 1..{config.max_contract_period_days}"
+    if terms.every_days is None:
+        return period
+    listener = _listener(talk, speaker)
+    reason = contract_problem(view.ctx, view.state, speaker, listener, _contract_terms(terms))
+    return {
+        None: None,
+        "bad_party": "contract: the two of you cannot make a contract",
+        "same_party": "contract: the two of you cannot make a contract",
+        "bad_items": "terms: a contract needs give or get",
+        "bad_period": period,
+        "bad_duration": f"terms.for_days: must be null or 1..{config.max_contract_duration_days}",
+        "bad_notice": "terms.notice_days: must be null or at least 0",
+    }.get(reason, f"contract: {reason}")
 
 
 def _couple_problem(talk: Talk, speaker: str, view: View) -> str | None:
@@ -259,6 +331,8 @@ def check_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> str | None:
         return "law_id: laws are not part of this dialogue"
     if intent == "inform_law":
         return _law_problem(view, speaker, turn.law_id, intent)
+    if intent == "contract" and not talk.contracts:
+        return "intent: contracts are not part of this dialogue"
     if intent == "accept":
         if talk.open is None or talk.open[0] == speaker:
             return "accept: nothing to accept"
@@ -274,6 +348,10 @@ def check_turn(talk: Talk, speaker: str, turn: Turn, view: View) -> str | None:
         return f"about: {intent} needs about"
     if terms is not None:
         problem = _terms_problem(view, terms, intent)
+        if problem is not None:
+            return problem
+    if intent == "contract" and terms is not None:
+        problem = _contract_problem(talk, speaker, terms, view)
         if problem is not None:
             return problem
     if intent == "offer" and terms is not None:
@@ -314,6 +392,8 @@ def _agree(talk: Talk, proposer: str, turn: Turn, view: View) -> Outcome | None:
         assert turn.about is not None
         return TeachOutcome(proposer, turn.about)
     assert terms is not None
+    if turn.intent == "contract":
+        return ContractOutcome(proposer, _contract_terms(terms))
     if turn.intent == "promise":
         assert terms.due_days is not None
         ticks_per_day = view.ctx.config.calendar.ticks_per_day
@@ -412,6 +492,14 @@ def _converses(talk: Talk) -> list[Converse]:
     return [Converse(talk.initiator, talk.partner, talk.id, outcomes)] if outcomes else []
 
 
+def _terms_logged(turn: Turn) -> dict[str, Any] | None:
+    """A turn's terms as logged; the contract fields only for a contract (dialogue.v4's log)."""
+    if turn.terms is None:
+        return None
+    hidden = set() if turn.intent == "contract" else set(CONTRACT_TERMS)
+    return turn.terms.model_dump(mode="json", exclude=hidden)
+
+
 def _is_trade(offer: Turn) -> bool:
     """An offer that asks for something in return (a gift or promise is not a trade)."""
     return offer.intent == "offer" and offer.terms is not None and bool(offer.terms.get)
@@ -458,6 +546,8 @@ def _on_the_table(view: View, talk: Talk) -> Section:
         words = f"{who} offers to teach {turn.about}"
     elif turn.intent == "promise" and terms is not None:
         words = f"{who} promises {_bundle(terms.give)} within {terms.due_days} days"
+    elif turn.intent == "contract" and terms is not None:
+        words = f"{who} offers a contract: {_contract_words(terms)}"
     else:
         parts = []
         if terms is not None:
@@ -469,6 +559,22 @@ def _on_the_table(view: View, talk: Talk) -> Section:
                 parts.append("to become partners")
         words = f"{who} offers: {'; '.join(parts)}"
     return Section("On the table", (words,), ALWAYS)
+
+
+def _contract_words(terms: Terms) -> str:
+    """ "gives 2 berries; wants 1 wood; every 2 days for 10 days; ended at will" """
+    parts = [f"gives {_bundle(terms.give)}"] if terms.give else []
+    if terms.get:
+        parts.append(f"wants {_bundle(terms.get)}")
+    length = ", with no end" if terms.for_days is None else f" for {terms.for_days} days"
+    parts.append(f"every {terms.every_days} days{length}")
+    if terms.notice_days is None:
+        parts.append("ended at will")
+    else:
+        parts.append(f"{terms.notice_days} days' notice to end it")
+    if terms.auto_pay:
+        parts.append("paid automatically")
+    return "; ".join(parts)
 
 
 def _reason(talk: Talk, speaker: Villager) -> list[Section]:
@@ -484,7 +590,14 @@ def dialogue_messages(
     """The system and user messages for `speaker`'s next turn, within the prompt budget."""
     config = view.config
     other = _name(view, _listener(talk, speaker.id))
-    system = template.system.substitute(name=speaker.name, partner=other, max_say=MAX_SAY)
+    engine = view.ctx.config
+    system = template.system.substitute(
+        name=speaker.name,
+        partner=other,
+        max_say=MAX_SAY,
+        max_period=engine.max_contract_period_days,
+        max_duration=engine.max_contract_duration_days,
+    )
     turn = len(talk.turns) + 1
     numbers = {"turn": turn, "max_turns": config.max_dialogue_turns, "partner": other}
     frame = template.user.substitute(sections="", **numbers)
@@ -544,6 +657,7 @@ class Dialogues:
         self.embed = embed
         self.template = load_template(config.dialogue_template)
         self.law = uses_law_vocabulary(self.template.version)
+        self.contracts = uses_contracts(self.template.version)
         self.finished: list[Talk] = []  # the dialogues of the last `run`, in request order
         self._events: list[Note] = []
 
@@ -555,7 +669,8 @@ class Dialogues:
         """Run a dialogue for each `(initiator, partner, goal)`, the goal being why the
         initiator came to talk; the `Converse` of each that agreed something, in request order."""
         runs = [
-            _Run(Talk(f"{view.tick}-{i}", i, p, reason=g, law=self.law)) for i, p, g in requests
+            _Run(Talk(f"{view.tick}-{i}", i, p, reason=g, law=self.law, contracts=self.contracts))
+            for i, p, g in requests
         ]
         recalls = self._recalls(view, [r.talk for r in runs])
         live = list(runs)
@@ -622,6 +737,7 @@ class Dialogues:
             self.max_enum_values,
             sorted(known),
             laws,
+            talk.contracts,
         )
 
     def _settle(self, view: View, run: _Run, result: Result) -> None:
@@ -644,7 +760,7 @@ class Dialogues:
                 "speaker": speaker,
                 "say": _one_line(turn.say),
                 "intent": turn.intent,
-                "terms": None if turn.terms is None else turn.terms.model_dump(mode="json"),
+                "terms": _terms_logged(turn),
                 "about": turn.about,
             }
             run.log.append(("dialogue_turn", data))

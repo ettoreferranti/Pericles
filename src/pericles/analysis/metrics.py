@@ -289,6 +289,7 @@ def m3b_metrics(
 
 M3C = "m3c"
 VILLAGE = "village"  # the group of the metrics no villager owns: laws made, by author
+CONTRACT_DIED = "died"  # `contract_terminated.reason` when a party dies (core.contracts.DIED)
 AUTHORS = ("villagers", "authority")
 MODES = ("by_villagers", "on_detection", "certain", "block")
 LAW_EVENTS = {"law_enacted": "enacted", "law_amended": "amended", "law_repealed": "repealed"}
@@ -326,13 +327,35 @@ def _law_days(events: Sequence[Event], per_day: int, last_tick: int) -> dict[str
     return {author: days[author] for author in AUTHORS}
 
 
-def _detected(events: Sequence[Event], violation: Event, known: frozenset[str]) -> bool:
-    """Whether a later penalty (seen, reported or always) for the violator and law, or a later
-    claim (a dialogue claim or an accusing board post) that is true by the verdicts and names
-    the violator and the act or the law, exists in `events`."""
+def _victims(events: Sequence[Event], violation: Event) -> frozenset[str] | None:
+    """Who a take that broke a law was taken from: the owners, other than the taker, of the
+    store its `take_unowned` (same tick, actor, store and item) names; None when the take has no
+    such event (a store the taker may use), so any victim but the taker may be named."""
     d = violation.data
     for event in events:
+        e = event.data
+        if (
+            event.kind == "take_unowned"
+            and event.tick == violation.tick
+            and (e["actor"], e["store"], e["item"]) == (d["actor"], d.get("store"), d.get("item"))
+        ):
+            return frozenset(str(o) for o in e["owners"] if o != d["actor"])
+    return None
+
+
+def _detected(
+    events: Sequence[Event], violation: Event, known: frozenset[str], window: int
+) -> bool:
+    """Whether, within `window` ticks after the act, a penalty (seen, reported or always) for
+    the violator and law, or a claim (a dialogue claim or an accusing board post) that is true by
+    the verdicts and names the violator and either the law or, for a take, one of that take's
+    own victims (`_victims`), exists in `events`."""
+    d = violation.data
+    victims = _victims(events, violation) if d["act"] == "take" else frozenset()
+    for event in events:
         if (event.tick, event.seq) <= (violation.tick, violation.seq):
+            continue
+        if event.tick > violation.tick + window:
             continue
         e = event.data
         if event.kind == "penalty_applied":
@@ -341,7 +364,9 @@ def _detected(events: Sequence[Event], violation: Event, known: frozenset[str]) 
                 return True
         elif event.kind == "claim_made" or (event.kind == "board_posted" and e.get("accusation")):
             names_it = e.get("act") == "broke_law" and e.get("law_id") == d["law_id"]
-            names_it = names_it or (e.get("act") == "took_from" and d["act"] == "take")
+            if e.get("act") == "took_from" and d["act"] == "take":
+                named = e.get("victim")
+                names_it = named != d["actor"] if victims is None else named in victims
             if (
                 e.get("about") == d["actor"]
                 and names_it
@@ -351,13 +376,23 @@ def _detected(events: Sequence[Event], violation: Event, known: frozenset[str]) 
     return False
 
 
+def report_window_ticks(report_window_hours: float, tick_minutes: int) -> int:
+    """`report_window_hours` in ticks, at least 1, as the engine counts it (core.penalties)."""
+    return max(1, round(report_window_hours * MINUTES_PER_HOUR / tick_minutes))
+
+
 def m3c_metrics(
-    events: Sequence[Event], groups: Mapping[str, str], *, per_day: int, tick_minutes: int
+    events: Sequence[Event],
+    groups: Mapping[str, str],
+    *,
+    per_day: int,
+    tick_minutes: int,
+    report_window_hours: float,
 ) -> list[Row]:
     """The M3c metrics for the whole run so far, per model group, as rows of the run's last day
     named `m3c.<group>.<metric>` (every group and metric present, zero when nothing happened).
-    `groups` maps a villager id to its group; `per_day` is ticks per day. `tick_minutes` is
-    accepted like `m3b_metrics` takes it; M3c needs none.
+    `groups` maps a villager id to its group; `per_day` is ticks per day, `tick_minutes` the
+    length of a tick and `report_window_hours` the engine's window for detection.
 
     By the group of the villager who acted (the caller of a meeting, the voter, the violator, the
     one penalised or refusing, the accused of a trial):
@@ -367,7 +402,8 @@ def m3c_metrics(
     - `trials.guilty`, `trials.acquitted` and `trials.failed`: sanction meetings, by the accused;
     - `violations` and its `.under_duress` and `.unaware` tags (ground truth, analysis only),
       `violations.mode.<mode>`, `violations.law.<id>`,
-      `violations.detected` (a later seen, reported or always penalty, or a true claim) and
+      `violations.detected` (a seen, reported or always penalty, or a true claim naming the
+      take's own victims or the law, within `report_window_hours`: `_detected`) and
       `violations.undetected`;
     - `compliance.<author>`: violations of laws made by that author, per day those laws were in
       force (zero when there were none);
@@ -376,7 +412,7 @@ def m3c_metrics(
     - `attempts.<blocked|interrupted>` and `refusals`, by actor.
 
     The village group counts `laws.<enacted|amended|repealed>.<author>`: who made each change."""
-    del tick_minutes
+    window = report_window_ticks(report_window_hours, tick_minutes)
     last_tick = max((e.tick for e in events), default=0)
     day = last_tick // per_day
     known = known_villagers(events)
@@ -438,7 +474,7 @@ def m3c_metrics(
             value[group, "violations.unaware"] += bool(d["unaware"])
             value[group, f"violations.mode.{modes.get(law_id, MODES[0])}"] += 1
             value[group, f"violations.law.{law_id}"] += 1
-            detected = _detected(events, event, known)
+            detected = _detected(events, event, known, window)
             value[group, "violations.detected" if detected else "violations.undetected"] += 1
             violations[group, author_of.get(law_id, AUTHORS[0])] += 1
         elif kind == "penalty_applied":
@@ -457,4 +493,212 @@ def m3c_metrics(
     rows: list[Row] = []
     for group in sorted(set(groups.values()) | {g for g, _ in value} | {VILLAGE}):
         rows.extend(Row(day, f"{M3C}.{group}.{name}", float(value[group, name])) for name in names)
+    return rows
+
+
+# --- M3d: the assembly and institutions (REQ-EXP-006 AC4, M3d spec section 7) ---
+
+M3D = "m3d"
+VILLAGE_PARTY = "village"  # a contract party, an assembly's caller: counted under VILLAGE
+TOPIC_COUNTS = ("proposed", "raised", "passed")
+# The meeting topics of the event schema (`meeting_topic.topic`; core.meetings.TOPICS, pinned
+# by test_m3d_metrics_rows, since analysis reads only the event schema).
+TOPICS = ("proposal", "law", "office", "election", "project", "sanction", "contract")
+PERMISSION_KINDS = ("fine", "confiscate", "detain", "spend_communal", "release")
+PUNITIVE = frozenset({"fine", "confiscate", "detain"})  # uses that can abuse an office
+CONTRACT_EVENTS = {
+    "contract_fulfilled": "fulfilled",
+    "contract_breached": "breached",
+}
+VILLAGE_METRICS = (
+    "assemblies.held",
+    "assemblies.failed",
+    "assemblies.skipped",
+    "assemblies.attendance.mean",
+    "offices.created",
+    "offices.amended",
+    "offices.abolished",
+    "projects.placed",
+    "projects.completed",
+    "projects.failed",
+    "goals.set",
+    "resolutions.passed",
+    "theft_rate.before",
+    "theft_rate.after",
+)
+
+
+def _party_group(groups: Mapping[str, str], vid: object) -> str:
+    return VILLAGE if vid == VILLAGE_PARTY else _group_of(groups, vid)
+
+
+def _adult_days(adults: Mapping[int, float], per_day: int, start: int, end: int) -> float:
+    """Adult-days over ticks `start`..`end` (end excluded): each day's adults, by the share of
+    the day's ticks inside the span."""
+    total = 0.0
+    for day in range(start // per_day, (end - 1) // per_day + 1 if end > start else 0):
+        inside = min(end, (day + 1) * per_day) - max(start, day * per_day)
+        total += adults.get(day, 0.0) * inside / per_day
+    return total
+
+
+def _tenure(
+    events: Sequence[Event], groups: Mapping[str, str], per_day: int, last_tick: int
+) -> dict[str, list[float]]:
+    """Days of each seat spell, per holder group: from `office_seated` to the holder's
+    `office_vacated` of that office, or to the run's last tick."""
+    open_seats: dict[tuple[str, str], int] = {}
+    spells: dict[str, list[float]] = {}
+    for event in events:
+        d = event.data
+        key = (str(d.get("office_id")), str(d.get("villager")))
+        if event.kind == "office_seated":
+            open_seats.setdefault(key, event.tick)
+        elif event.kind == "office_vacated" and key in open_seats:
+            since = open_seats.pop(key)
+            spells.setdefault(_group_of(groups, key[1]), []).append((event.tick - since) / per_day)
+    for (_, vid), since in sorted(open_seats.items()):
+        spells.setdefault(_group_of(groups, vid), []).append((last_tick - since) / per_day)
+    return spells
+
+
+def m3d_metrics(
+    events: Sequence[Event],
+    groups: Mapping[str, str],
+    *,
+    per_day: int,
+    tick_minutes: int,
+    adults: Mapping[int, float],
+) -> list[Row]:
+    """The M3d metrics for the whole run so far, per model group, as rows of the run's last day
+    named `m3d.<group>.<metric>` (every group and metric present, zero when nothing happened).
+    `groups` maps a villager id to its group, `per_day` is ticks per day and `adults` the adults
+    alive on each day index (the `adults` rows of `daily_survival`). `tick_minutes` is accepted
+    like `m3b_metrics` takes it; M3d needs none.
+
+    By the group of the villager who acted:
+    - `assembly.attended`: attendances at assemblies that sat (`assembly_report`);
+    - `topics.<proposed|raised|passed>.<topic>`: queued topics (`topic_proposed`), floor topics
+      heard (`meeting_topic` raised), and passed items, by proposer (an ad-hoc meeting's caller);
+    - `offices.seated`, `offices.tenure.mean` (days per seat spell, open spells to the last
+      tick), `offices.pay_short` and `offices.pay_shortfall` (units), by holder;
+    - `permissions.<kind>` by holder, and of the fines, confiscations and detentions,
+      `permissions.target_violation` (the target had a violation in the window) and
+      `permissions.abuse` (they had none: REQ-EXP-006 AC4; analysis only);
+    - `holders.violations`: `law_violation`s by a villager while seated;
+    - `contracts.made` (by the proposer, party a), `contracts.fulfilled` and
+      `contracts.breached` (by party; the village's under the village group) and
+      `contracts.terminated` (by who ended it; a party's death is not counted).
+
+    The village group counts assemblies held, failed and skipped and the mean attendance of
+    those held; offices created, amended and abolished; projects placed, completed (a
+    `building_completed` of a project's site) and failed; goals set; resolutions passed; and the
+    theft rate, `take_unowned` per adult-day before the first `office_created` and from it on
+    (the whole run is "before" when no office was ever created)."""
+    del tick_minutes
+    last_tick = max((e.tick for e in events), default=0)
+    day = last_tick // per_day
+    names = ["assembly.attended"]
+    names += [f"topics.{what}.{topic}" for what in TOPIC_COUNTS for topic in TOPICS]
+    names += ["offices.seated", "offices.tenure.mean", "offices.pay_short", "offices.pay_shortfall"]
+    names += [f"permissions.{kind}" for kind in PERMISSION_KINDS]
+    names += ["permissions.target_violation", "permissions.abuse", "holders.violations"]
+    names += [f"contracts.{what}" for what in ("made", "fulfilled", "breached", "terminated")]
+    names += list(VILLAGE_METRICS)
+    value: defaultdict[tuple[str, str], float] = defaultdict(float)
+    assemblies: set[str] = set()
+    callers: dict[str, Mapping[str, Any]] = {}  # ad-hoc meeting id -> its call
+    items: dict[str, tuple[str, str]] = {}  # agenda item id -> (proposer, topic)
+    seated: Counter[str] = Counter()  # villager -> seats held now
+    attendance: list[int] = []
+    sites: set[str] = set()
+    first_office: int | None = None
+    takes: list[int] = []
+    for event in events:
+        d = event.data
+        kind = event.kind
+        if kind == "meeting_called":
+            if d.get("assembly"):
+                assemblies.add(str(d["meeting"]))
+            else:
+                callers[str(d["meeting"])] = d
+        elif kind == "assembly_report":
+            came = [str(v) for v in d["attendees"]]
+            attendance.append(len(came))
+            value[VILLAGE, "assemblies.held"] += 1
+            for vid in came:
+                value[_group_of(groups, vid), "assembly.attended"] += 1
+        elif kind == "meeting_failed" and str(d["meeting"]) in assemblies:
+            value[VILLAGE, "assemblies.failed"] += 1
+        elif kind == "assembly_skipped":
+            value[VILLAGE, "assemblies.skipped"] += 1
+        elif kind == "topic_proposed":
+            value[_group_of(groups, d["actor"]), f"topics.proposed.{d['topic']}"] += 1
+        elif kind == "meeting_topic":
+            items[str(d["item"])] = (str(d["proposer"]), str(d["topic"]))
+            if d.get("raised"):
+                value[_group_of(groups, d["proposer"]), f"topics.raised.{d['topic']}"] += 1
+        elif kind == "meeting_result" and d.get("passed"):
+            call = callers.get(str(d["meeting"]))
+            found = items.get(str(d.get("item")))
+            if found is None and call is not None and call.get("topic"):
+                found = (str(call["caller"]), str(call["topic"]))
+            if found is not None:
+                value[_group_of(groups, found[0]), f"topics.passed.{found[1]}"] += 1
+        elif kind == "office_created":
+            value[VILLAGE, "offices.created"] += 1
+            first_office = event.tick if first_office is None else first_office
+        elif kind == "office_amended":
+            value[VILLAGE, "offices.amended"] += 1
+        elif kind == "office_abolished":
+            value[VILLAGE, "offices.abolished"] += 1
+        elif kind == "office_seated":
+            seated[str(d["villager"])] += 1
+            value[_group_of(groups, d["villager"]), "offices.seated"] += 1
+        elif kind == "office_vacated":
+            seated[str(d["villager"])] -= 1
+        elif kind == "office_pay_short":
+            group = _group_of(groups, d["holder"])
+            value[group, "offices.pay_short"] += 1
+            value[group, "offices.pay_shortfall"] += sum(int(q) for q in d["shortfall"].values())
+        elif kind == "permission_used":
+            group, permission = _group_of(groups, d["holder"]), str(d["permission"])
+            value[group, f"permissions.{permission}"] += 1
+            if permission in PUNITIVE and d.get("target") is not None:
+                had = bool(d["target_had_violation"])
+                value[group, "permissions.target_violation" if had else "permissions.abuse"] += 1
+        elif kind == "law_violation" and seated[str(d["actor"])] > 0:
+            value[_group_of(groups, d["actor"]), "holders.violations"] += 1
+        elif kind == "contract_made":
+            value[_party_group(groups, d["contract"]["parties"][0]), "contracts.made"] += 1
+        elif kind in CONTRACT_EVENTS:
+            value[_party_group(groups, d["party"]), f"contracts.{CONTRACT_EVENTS[kind]}"] += 1
+        elif kind == "contract_terminated" and d["reason"] != CONTRACT_DIED:
+            value[_party_group(groups, d["by"]), "contracts.terminated"] += 1
+        elif kind == "project_placed":
+            sites.add(str(d["building"]))
+            value[VILLAGE, "projects.placed"] += 1
+        elif kind == "project_failed":
+            value[VILLAGE, "projects.failed"] += 1
+        elif kind == "building_completed" and str(d.get("building")) in sites:
+            value[VILLAGE, "projects.completed"] += 1
+        elif kind == "goal_set":
+            value[VILLAGE, "goals.set"] += 1
+        elif kind == "resolution_passed":
+            value[VILLAGE, "resolutions.passed"] += 1
+        elif kind == "take_unowned":
+            takes.append(event.tick)
+    if attendance:
+        value[VILLAGE, "assemblies.attendance.mean"] = sum(attendance) / len(attendance)
+    for group, spells in _tenure(events, groups, per_day, last_tick).items():
+        value[group, "offices.tenure.mean"] = sum(spells) / len(spells)
+    end = last_tick + 1
+    split = end if first_office is None else first_office
+    for name, start, stop in (("before", 0, split), ("after", split, end)):
+        count = sum(1 for tick in takes if start <= tick < stop)
+        exposure = _adult_days(adults, per_day, start, stop)
+        value[VILLAGE, f"theft_rate.{name}"] = count / exposure if exposure else 0.0
+    rows: list[Row] = []
+    for group in sorted(set(groups.values()) | {g for g, _ in value} | {VILLAGE}):
+        rows.extend(Row(day, f"{M3D}.{group}.{name}", float(value[group, name])) for name in names)
     return rows

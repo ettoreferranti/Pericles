@@ -14,8 +14,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from pericles.analysis.accusations import FALSE, TRUE, UNVERIFIABLE, known_villagers
+from pericles.analysis.chronicle.common import Day, StoryLine
 from pericles.analysis.chronicle.load import RunRecord
-from pericles.analysis.chronicle.story import Day, StoryLine, claim_verdict
+from pericles.analysis.chronicle.story import claim_verdict
 
 DIED_KIND = "died"
 UNKNOWN_CAUSE = "unknown cause"

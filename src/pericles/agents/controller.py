@@ -38,7 +38,12 @@ FAILURES = ("intent_rejected", "move_failed")
 INTERRUPTED, ENGINE_CAUSE = "work_interrupted", "engine"
 WATCHED = frozenset((*FAILURES, INTERRUPTED))  # the only kinds `failed_event` can accept
 ACTION, CONSTRUCTION, TAKE = "action", "construction", "take"
-HEARD = ("help_refused", "dialogue_declined", "reported")  # dialogue notes the parties remember
+HEARD = (
+    "help_refused",
+    "dialogue_declined",
+    "trade_refused",
+    "reported",
+)  # dialogue notes the parties remember
 
 
 class MindFailure(Exception):
@@ -73,6 +78,13 @@ class Reflector(Protocol):
     """A planner whose adults reflect once a day (REQ-AGT-007)."""
 
     def reflect(self, view: View, villagers: Sequence[Villager]) -> None: ...
+
+
+@runtime_checkable
+class Invitee(Protocol):
+    """A planner whose villagers replan shortly before a meeting they are invited to (R23a)."""
+
+    def meeting_soon_due(self, view: View, villager: Villager) -> bool: ...
 
 
 @runtime_checkable
@@ -174,10 +186,12 @@ class Controller:
             memory = self.memory.get(vid)
             if memory is None:
                 memory = self.memory[vid] = Memory()
-            # Due: idle time over, and either free (no path, no activity) or urgent.
+            # Due: idle time over, and either free (no path, no activity), urgent, or with a
+            # meeting soon that has not yet made them replan (ADR-0025 decision 13).
             if state.tick < memory.idle_until:
                 continue
-            if (villager.path or villager.activity is not None) and not view.urgent(villager):
+            busy = villager.path or villager.activity is not None
+            if busy and not view.urgent(villager) and not self._meeting_soon(view, villager):
                 continue
             due.append(villager)
         if self._reflecting(state.tick):
@@ -224,22 +238,27 @@ class Controller:
 
     def _hold_meetings(self, view: View) -> list[Intent]:
         """A `HoldMeeting` for each meeting that starts this tick, with the speeches and votes
-        of the attendees present at the start of it (REQ-SOC-005). One is sent even when too few
-        are present, so the engine closes the meeting for want of a quorum; nothing is asked of
-        the LLM then, or when the meeting cannot be held at all (its hall is gone, its caller is
-        dead: the engine closes it itself)."""
+        of the attendees present at the start of it (REQ-SOC-005, REQ-SOC-024). An ad-hoc
+        meeting's is sent by its caller even when too few are present, so the engine closes the
+        meeting for want of a quorum; an assembly's comes from its first attendee by id, and
+        none is sent when nobody came (the engine closes it at the end of the tick). Nothing is
+        asked of the LLM below the quorum, or when the meeting cannot be held at all (its hall
+        is gone, its caller is dead: the engine closes it itself)."""
         state, runner = view.state, self.meetings
         if runner is None:
             return []
         out: list[Intent] = []
         for meeting in sorted(state.meetings.pending.values(), key=lambda m: m.id):
-            if meeting.at_tick != state.tick or meeting.caller not in state.villagers:
+            if meeting.at_tick != state.tick or meeting.town_hall not in state.buildings:
                 continue
-            if meeting.town_hall not in state.buildings:
+            if not meeting.assembly and meeting.caller not in state.villagers:
                 continue
-            present = present_at(self.ctx, state, meeting)
+            present = sorted(present_at(self.ctx, state, meeting))
+            if meeting.assembly and not present:
+                continue
+            sender = present[0] if meeting.assembly else meeting.caller
             if len(present) < self.ctx.config.meeting_quorum:
-                out.append(HoldMeeting(meeting.caller, meeting.id))
+                out.append(HoldMeeting(sender, meeting.id))
             else:
                 out.append(runner.run(view, meeting, present))
         return out
@@ -268,6 +287,11 @@ class Controller:
         cannot say (the scripted ones) never are."""
         report = getattr(self._decider, "on_watch_step", None)
         return bool(report(villager.id)) if report is not None else False
+
+    def _meeting_soon(self, view: View, villager: Villager) -> bool:
+        """Whether `villager`'s planner would fire `meeting_soon` for them now."""
+        planner = self.minds.get(villager.model or "") if villager.adult else None
+        return isinstance(planner, Invitee) and planner.meeting_soon_due(view, villager)
 
     def _idle_until(self, tick: int, villager: Villager) -> int:
         """When a villager with nothing to do is asked again: after `idle_ticks`, but next tick

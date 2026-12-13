@@ -12,7 +12,8 @@ from pericles.core.watch import AT_BUILDING
 RELIEFS = ("eat", "sleep", "shelter")
 MAX_LEVEL = 100.0
 HOUSE_OWNERSHIP = ("communal", "personal")
-# ADR-0018 §2; saw_take and interrupted arrive with intervention (REQ-SOC-022)
+# ADR-0018 §2; saw_take and interrupted arrive with intervention (REQ-SOC-022), meeting_soon
+# with the assembly (ADR-0025)
 TRIGGERS = (
     "idle",
     "step_completed",
@@ -22,6 +23,7 @@ TRIGGERS = (
     "dialogue",
     "saw_take",
     "interrupted",
+    "meeting_soon",
 )
 # step_completed is off by default: a finished step moves on to the next step (ADR-0018 §2).
 DEFAULT_TRIGGERS = (
@@ -32,6 +34,7 @@ DEFAULT_TRIGGERS = (
     "dialogue",
     "saw_take",
     "interrupted",
+    "meeting_soon",
 )
 STEERING = (
     "you must obey",
@@ -67,6 +70,14 @@ PLAN_ACTIONS = (
     "post",
     "call_meeting",
     "attend",
+    "propose_topic",
+    "fine",
+    "confiscate",
+    "detain",
+    "release",
+    "spend_communal",
+    "resign",
+    "terminate_contract",
 )
 MINUTES_PER_HOUR = 60  # a unit, not a parameter
 HOURS_PER_DAY = 24  # a unit, not a parameter
@@ -133,6 +144,20 @@ def _memory_importance() -> dict[str, int]:
         "law_notice": 7,
         "meeting_speech": 4,
         "meeting_result": 6,
+        "penalty_applied": 7,
+        "trade_refused": 4,
+        "office_seated": 7,
+        "office_vacated": 6,
+        "office_pay_short": 7,
+        "detained": 8,
+        "assembly_report": 7,
+        "goal_set": 6,
+        "project_placed": 5,
+        "contract_made": 6,
+        "contract_fulfilled": 5,
+        "contract_breached": 7,
+        "contract_terminated": 6,
+        "contract_ended": 6,
     }
 
 
@@ -231,12 +256,13 @@ class AgentConfig:
     fallback_hours: float = 1.0
     stall_hours: float = 1.0  # a plan failing this soon with no step done falls back (§5)
     rest_hours: float = 1.0  # how long a `rest` step without hours lasts
+    meeting_soon_hours: float = 2.0  # an invitee replans once this long before a meeting starts
     max_retries: int = 2
     max_plan_steps: int = 6
-    prompt_budget_tokens: int = 2000
+    prompt_budget_tokens: int = 2800  # plan.v7 needs it: ADR-0025 (R22)
     chars_per_token: float = 4.0
     triggers: tuple[str, ...] = DEFAULT_TRIGGERS
-    plan_template: str = "plan.v6"  # v6 names who accuses whom; v5 and v4 stay pinned
+    plan_template: str = "plan.v7"  # v7 adds the assembly and institutions; v4-v6 stay pinned
     steering_phrases: tuple[str, ...] = STEERING
     drawn_traits: int = 0
     # Memory and recall (ADR-0019)
@@ -262,9 +288,13 @@ class AgentConfig:
     max_dialogue_turns: int = 6
     dialogue_turn_minutes: int = 5
     dialogues_per_day: int = 2
-    dialogue_template: str = "dialogue.v4"
+    dialogue_template: str = "dialogue.v5"  # v5 adds the contract offer; v1-v4 stay pinned
     # Meetings (M3c): a speech is cut to this many characters before it is sent
     meeting_speech_max_chars: int = 300
+    # Meeting and assembly templates (M3d): v2 adds the village report and the item heard
+    meeting_speech_template: str = "meeting_speech.v2"
+    meeting_vote_template: str = "meeting_vote.v2"
+    assembly_raise_template: str = "assembly_raise.v1"
     witness_radius: int = 6
     witness_importance: dict[str, int] = field(default_factory=_witness_importance)
     # Watching (M3b): guards and patrollers witness from `watch_radius`; each watch lasts
@@ -335,6 +365,7 @@ def _problems(c: AgentConfig) -> list[str]:
         c.fallback_hours,
         c.stall_hours,
         c.rest_hours,
+        c.meeting_soon_hours,
         c.chars_per_token,
         c.memory_recency_decay_per_hour,
         c.opinion_max_delta,
@@ -387,6 +418,7 @@ def _problems(c: AgentConfig) -> list[str]:
                     c.fallback_hours,
                     c.stall_hours,
                     c.rest_hours,
+                    c.meeting_soon_hours,
                     c.chars_per_token,
                 )
             ),
@@ -407,6 +439,9 @@ def _problems(c: AgentConfig) -> list[str]:
             "plan_template and steering phrases must be non-empty",
         ),
         (bool(c.dialogue_template), "dialogue_template must be non-empty"),
+        (bool(c.meeting_speech_template), "meeting_speech_template must be non-empty"),
+        (bool(c.meeting_vote_template), "meeting_vote_template must be non-empty"),
+        (bool(c.assembly_raise_template), "assembly_raise_template must be non-empty"),
         (c.meeting_speech_max_chars >= 1, "meeting_speech_max_chars must be at least 1"),
         (c.memory_top_k >= 1, "memory_top_k must be at least 1"),
         (c.memory_max >= 1, "memory_max must be at least 1"),

@@ -13,8 +13,11 @@ from pericles.agents.memories import (
     MemoryStore,
     bundle,
     claim_text,
+    contract_memories,
     discovered,
     notable,
+    outcome_text,
+    report_text,
     store_name,
     witnessed,
 )
@@ -32,9 +35,21 @@ from pericles.llm.types import EmbedRequest, Vector
 WITNESSED = "witnessed"
 NOTICE = "notice"  # a public notice the engine published (REQ-SOC-015 AC3)
 LAW_NOTICE, MEETING_RESULT = "law_notice", "meeting_result"
+MEETING_TOPIC, ASSEMBLY_REPORT = "meeting_topic", "assembly_report"
+ASSEMBLY_REPORT_TEXT = "Assembly report: "  # how an attendee's memory of a report reads
 SPEECH, VOTE = "meeting_speech", "meeting_vote"  # event kinds; SPEECH also names an importance
 HEARSAY = "hearsay"
 REPORTED = "reported"
+# Remembered only by the villager named by the key: the penalised or refused party, the one
+# seated or unseated, the holder paid short, the detainee
+ONLY_BY = {
+    "penalty_applied": "target",
+    "trade_refused": "target",
+    "office_seated": "villager",
+    "office_vacated": "villager",
+    "office_pay_short": "holder",
+    "detained": "target",
+}
 ACCUSED = "accused"
 TRUST_CHANGED = "trust_changed"  # log-only: why trust moved (witnessed or hearsay), for analysis
 BUILDING_COMPLETED = "building_completed"
@@ -285,6 +300,7 @@ class Social:
                     added.append((str(event.data["listener"]), heard))
         added.extend(self._notices(state, events, names, config))
         added.extend(self._meetings(events, names, config))
+        added.extend(self._contracts(state, events, names, config, calendar))
         self.ensure_vectors((item.text for _, item in added), state.tick, embed)
         for vid, item in added:
             self.memories.add(vid, item, config.memory_max)
@@ -350,16 +366,44 @@ class Social:
         return added
 
     @staticmethod
+    def _contracts(
+        state: WorldState,
+        events: Sequence[Event],
+        names: Mapping[str, str],
+        config: AgentConfig,
+        calendar: Calendar,
+    ) -> list[tuple[str, MemoryItem]]:
+        """What each living villager party remembers of their contracts (REQ-SOC-019)."""
+        added: list[tuple[str, MemoryItem]] = []
+        for event in events:
+            importance = config.memory_importance.get(event.kind)
+            if importance is None:
+                continue
+            for vid, text, about in contract_memories(event, names, calendar):
+                if vid in state.villagers:
+                    added.append((vid, MemoryItem(event.tick, text, importance, about, WITNESSED)))
+        return added
+
+    @staticmethod
     def _meetings(
         events: Sequence[Event], names: Mapping[str, str], config: AgentConfig
     ) -> list[tuple[str, MemoryItem]]:
-        """What each attendee of a held meeting heard: every speech, who said it, and the result
-        with the votes. The attendees are the ones whose votes were counted."""
+        """What each attendee of a held meeting heard: every speech of each item, who said it,
+        and the item's result with the votes (naming the item at an assembly); an assembly's
+        report; and the goals set and sites placed. The attendees are the ones whose votes
+        were counted, and at an assembly those its report names."""
         added: list[tuple[str, MemoryItem]] = []
+        reports = [e for e in events if e.kind == ASSEMBLY_REPORT]
+        attended = {str(e.data["meeting"]): {str(v) for v in e.data["attendees"]} for e in reports}
         for result in (e for e in events if e.kind == MEETING_RESULT):
-            meeting = str(result.data["meeting"])
-            of = [e for e in events if e.data.get("meeting") == meeting]
+            meeting, item_id = str(result.data["meeting"]), result.data.get("item")
+            of = [
+                e
+                for e in events
+                if e.data.get("meeting") == meeting and e.data.get("item") == item_id
+            ]
             voters = [(str(e.data["voter"]), str(e.data["vote"])) for e in of if e.kind == VOTE]
+            attended.setdefault(meeting, set()).update(vid for vid, _ in voters)
             made: list[MemoryItem] = []
             speech_importance = config.memory_importance.get(SPEECH)
             for e in of:
@@ -370,14 +414,39 @@ class Social:
             d = result.data
             outcome = "passed" if d["passed"] else "did not pass"
             votes = ", ".join(f"{names.get(v, v)} {vote}" for v, vote in voters)
-            text = (
-                f"The meeting {meeting} {outcome}: {d['yes']} yes, {d['no']} no, "
-                f"{d['abstain']} abstained ({d['attendees']} present). Votes: {votes}."
+            counts = (
+                f"{d['yes']} yes, {d['no']} no, {d['abstain']} abstained ({d['attendees']} "
+                f"present). Votes: {votes}."
             )
+            heard = next((e.data for e in of if e.kind == MEETING_TOPIC), None)
+            if heard is None:
+                text = f"The meeting {meeting} {outcome}: {counts}"
+            else:
+                who = names.get(str(heard["proposer"]), str(heard["proposer"]))
+                text = (
+                    f"The assembly {meeting} heard {item_id} ({heard['topic']}, proposed by {who}: "
+                    f"'{heard['text']}') and it {outcome}: {counts}"
+                )
             importance = config.memory_importance.get(MEETING_RESULT)
             if importance is not None:
                 made.append(MemoryItem(result.tick, text, importance, (), WITNESSED))
-            added.extend((vid, item) for vid, _ in voters for item in made)
+            added.extend((vid, memory) for vid, _ in voters for memory in made)
+        heard_report = config.memory_importance.get(ASSEMBLY_REPORT)
+        for e in reports:
+            if heard_report is None:
+                break
+            text = f"{ASSEMBLY_REPORT_TEXT}{report_text(e.data, names)}"
+            item = MemoryItem(e.tick, text, heard_report, (), WITNESSED, kind=ASSEMBLY_REPORT)
+            added.extend((vid, item) for vid in sorted(str(v) for v in e.data["attendees"]))
+        assemblies = {str(e.data["meeting"]) for e in reports}
+        for e in events:
+            importance = config.memory_importance.get(e.kind)
+            found = outcome_text(e, assemblies)
+            if found is None or importance is None:
+                continue
+            meeting, text = found
+            item = MemoryItem(e.tick, text, importance, (), WITNESSED)
+            added.extend((vid, item) for vid in sorted(attended.get(meeting, ())))
         return added
 
     @staticmethod
@@ -518,6 +587,9 @@ class Social:
     ) -> list[str]:
         if event.kind in ("need_critical", "tool_broken"):
             return [vid for vid in about if vid in state.villagers]
+        if event.kind in ONLY_BY:  # only the villager concerned remembers
+            target = str(event.data[ONLY_BY[event.kind]])
+            return [target] if target in state.villagers else []
         centres = [self._where(state, vid) for vid in about]
         if event.kind == BUILDING_COMPLETED:
             building = state.buildings.get(str(event.data["building"]))

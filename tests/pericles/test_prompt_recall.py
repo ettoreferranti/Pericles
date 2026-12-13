@@ -1,5 +1,7 @@
+import dataclasses
 import json
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -26,9 +28,11 @@ from pericles.core.context import Context
 from pericles.core.engine import Engine
 from pericles.core.geometry import Coord
 from pericles.core.state import Villager, WorldState
+from pericles.experiment.config import load_experiment
 from pericles.experiment.defaults import default_config
+from pericles.experiment.launch import start
 from pericles.llm.cache import ResponseCache
-from pericles.llm.config import EmbedderSpec
+from pericles.llm.config import EmbedderSpec, LLMConfig
 from pericles.llm.fake import FakeBackend, FakeRule
 from pericles.llm.gateway import FailurePolicy, Gateway
 from pericles.llm.types import ModelSpec, Sampling
@@ -283,3 +287,53 @@ def test_many_memories_and_opinions_fit_the_budget_deterministically(
     assert 0 < len(shown) < len(recalled) and shown == list(range(len(shown)))
     assert build(social)[0] == text
     assert build(Social.from_dict(social.to_dict()))[0] == text
+
+
+@pytest.mark.req("REQ-AGT-002")
+def test_v7_prompt_of_eight_villagers_keeps_every_memory_and_opinion_at_the_default_budget(
+    tmp_path: Path,
+) -> None:
+    """AC3 (ADR-0025, R22): in the lean assembly village (eight adults) at tick 0, Ada's plan.v7
+    prompt with six memories and four opinions keeps every memory and opinion line at the
+    default budget; at the old 2000 tokens it lost nearly every memory (the live check lost
+    about half)."""
+    experiment = load_experiment(
+        Path(__file__).parents[2] / "experiments/lean-village-assembly.yaml"
+    )
+    population = tuple(v.model_copy(update={"model": None}) for v in experiment.population)
+    session = start(
+        dataclasses.replace(experiment, population=population, llm=LLMConfig()), tmp_path / "run"
+    )
+    session.run_dir.close()  # only the world in memory is used
+    state = session.state
+    others = [v for vid, v in sorted(state.villagers.items()) if vid != "ada"]
+    assert len(others) == 7
+    memories = tuple(
+        mem(0, f"{v.name} gathered berries by the river and took them to the store.")
+        for v in others[:6]
+    )
+    opinions = tuple(
+        (v.id, v.name, Opinion(0.1 * (i + 1), f"{v.name} shared food with me"))
+        for i, v in enumerate(others[:4])
+    )
+    memory = Recall(("keep the village fed",), memories, opinions)
+
+    def text(budget: int) -> str:
+        config = dataclasses.replace(session.controller.config, prompt_budget_tokens=budget)
+        view = View(session.controller.ctx, state, config, NodeIndex(state.nodes.values(), 8), {})
+        ada = state.villagers["ada"]
+        situation = Situation(("idle",), None, 0, None, memory)
+        template = load_template(config.plan_template)
+        system, user = plan_messages(view, ada, situation, catalog_for(view, ada), template)
+        return system.content + "\n" + user.content
+
+    default = AgentConfig()
+    assert (default.plan_template, default.prompt_budget_tokens) == ("plan.v7", 2800)
+    full = text(default.prompt_budget_tokens)
+    assert estimate_tokens(full, default.chars_per_token) <= default.prompt_budget_tokens
+    for m in memories:
+        assert f": {m.text}\n" in full
+    for oid, name, op in opinions:
+        assert f"- {name} ({oid}): trust +{op.trust:.1f}; {op.note}\n" in full
+    starved = text(2000)
+    assert sum(f": {m.text}\n" in starved for m in memories) < len(memories)

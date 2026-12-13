@@ -299,7 +299,7 @@ def test_meetings_listed_for_the_invited(registry: Registry, make_world: MakeWor
     meetings that name the villager, with caller, place, topic, time and notice; others see
     none."""
     state = world(make_world)
-    state.meetings.pending["meeting-1"] = Meeting(
+    state.meetings.pending["meeting-1"] = Meeting.single(
         "meeting-1",
         "b",
         "law",
@@ -309,7 +309,7 @@ def test_meetings_listed_for_the_invited(registry: Registry, make_world: MakeWor
         "h0",
         ["a", "b"],
     )
-    state.meetings.pending["meeting-2"] = Meeting(
+    state.meetings.pending["meeting-2"] = Meeting.single(
         "meeting-2", "b", "sanction", "A trial.", {}, 30, "h0", ["b"]
     )
     user = prompt(registry, state, "a")
@@ -334,7 +334,7 @@ def test_no_steering_in_new_sections(registry: Registry, make_world: MakeWorld) 
     learn(state, "a", law, 1, "board", EventSink(0))
     state.villagers["k"].parents = ("a",)
     state.villagers["k"].needs["hunger"] = 100.0
-    state.meetings.pending["meeting-1"] = Meeting(
+    state.meetings.pending["meeting-1"] = Meeting.single(
         "meeting-1", "b", "law", "A rule.", {"op": "repeal", "law_id": law}, 90, "h0", ["a"]
     )
     state.buildings["h0"] = Building(

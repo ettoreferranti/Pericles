@@ -13,9 +13,9 @@ from dataclasses import dataclass
 from html import escape
 from typing import Any
 
+from pericles.analysis.chronicle.common import KINDS, Day, StoryLine, Turn
 from pericles.analysis.chronicle.load import Calendar, RunRecord, Terrain
 from pericles.analysis.chronicle.portray import Verdicts, VillagerPage
-from pericles.analysis.chronicle.story import KINDS, Day, StoryLine, Turn
 from pericles.analysis.chronicle.trails import DayMap, Point
 
 PAGE_TITLE = "Village chronicle"
@@ -125,7 +125,8 @@ details.bare summary{cursor:default}
 .tag{flex:none;font-size:11px;text-transform:uppercase;letter-spacing:.06em;
 color:var(--muted);padding-top:5px}
 .k-trouble .tag,.k-crime .tag{color:var(--warn)}
-.k-meeting .tag,.k-law .tag{color:var(--accent)}
+.k-meeting .tag,.k-law .tag,.k-assembly .tag,.k-office .tag,.k-contract .tag{
+color:var(--accent)}
 .more{margin:6px 0 8px 56px;font-size:15px}
 .details{margin:0 0 8px;padding:0;list-style:none;color:var(--muted)}
 .transcript{margin:0;padding:0;list-style:none;border-left:2px solid var(--line);

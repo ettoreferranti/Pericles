@@ -9,357 +9,86 @@ failures into one "rough day" line per villager per day, so the story never beco
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from pericles.analysis.accusations import UNVERIFIABLE, known_villagers, verdict
+from pericles.analysis.chronicle.common import (
+    A_BUILDING,
+    ANALYST_KINDS,
+    BACKEND_ENDING,
+    BACKEND_PREFIX,
+    BOARD_KIND,
+    BUILD_WORK,
+    BUILDING,
+    BUILDING_KINDS,
+    COUPLE_OUTCOME,
+    CRIME_KINDS,
+    CRITICAL_KIND,
+    DECLINED,
+    DIALOGUE_KINDS,
+    ENDINGS,
+    ERROR_ENDING,
+    FOLDED_KINDS,
+    GIFT_WINDOW_MINUTES,
+    GIVE_STEP,
+    GUARD_VERBS,
+    HOUSE,
+    IGNORED_KINDS,
+    INSTITUTION_KINDS,
+    MOVE_KIND,
+    NATURAL_DEATH_CAUSES,
+    NOTE_KINDS,
+    OTHER,
+    OUTCOME_TAGS,
+    PLURAL_SUFFIX,
+    RESTATED_VIA,
+    ROUTINE_KINDS,
+    ROUTINE_PHRASES,
+    SITE_KIND,
+    SLEEP_KIND,
+    SOMEONE,
+    STEP_FAILED,
+    STEP_KIND,
+    STORY_KINDS,
+    TALK_STEP,
+    TRADE_KINDS,
+    TROUBLE_KINDS,
+    TROUBLE_LABELS,
+    VERDICT_LABEL,
+    VILLAGE,
+    VIOLATION_TAGS,
+    WAKE_KIND,
+    WATCH_KINDS,
+    WORK_KIND,
+    Day,
+    NameOf,
+    StoryLine,
+    Turn,
+    _bundle,
+    _clause,
+    _Ctx,
+    _first_actor,
+    _int,
+    _items,
+    _join,
+    _quote,
+    _text,
+    _times,
+    _victim,
+    _who,
+)
+from pericles.analysis.chronicle.institutions import (
+    _assemblies,
+    _assembly_lines,
+    _contract_lines,
+    _office_lines,
+)
+from pericles.analysis.chronicle.laws import _institution_lines
 from pericles.analysis.chronicle.load import MINUTES_PER_HOUR, Calendar
 from pericles.analysis.metrics import OPPORTUNIST
 from pericles.core.events import Event
-
-KINDS = (
-    "talk",
-    "trade",
-    "gift",
-    "family",
-    "building",
-    "learning",
-    "promise",
-    "mind",
-    "trouble",
-    "crime",
-    "board",
-    "meeting",
-    "law",
-)
-
-DIALOGUE_KINDS = frozenset(
-    {"dialogue_started", "dialogue_turn", "dialogue_turn_invalid", "dialogue_ended"}
-)
-# Outcome events that carry a `dialogue` id and fold into that dialogue's line.
-FOLDED_KINDS = frozenset(
-    {
-        "trade_executed",
-        "trade_failed",
-        "gift",
-        "gift_failed",
-        "promise_made",
-        "promise_rejected",
-        "lesson_started",
-        "lesson_rejected",
-        "couple_failed",
-    }
-)
-# Dialogue notes without a dialogue id: matched to a dialogue of the same tick and pair.
-# Dialogue notes: folded by dialogue id, else by same tick and pair, else told on their own.
-NOTE_KINDS = frozenset(
-    {"dialogue_declined", "help_refused", "trade_refused", "reported", "accused"}
-)
-FAMILY_KINDS = frozenset(
-    {"couple_formed", "conceived", "born", "died", "pregnancy_lost", "came_of_age"}
-)
-SITE_KIND = "site_placed"
-BUILDING_KINDS = frozenset({SITE_KIND, "building_completed"})
-BUILDING = "building"  # a building whose kind is not recorded
-VILLAGE = "The village"  # who finishes a building (completions name no builder)
-PLURAL_SUFFIX = "s"  # "14 palisades"
-LEARNING_KINDS = frozenset({"lesson_started", "taught", "lesson_void", "technology_learned"})
-PROMISE_KINDS = frozenset({"promise_made", "promise_kept", "promise_broken", "promise_void"})
-MIND_KINDS = frozenset({"reflected"})
-TRADE_KINDS = frozenset({"trade_executed", "trade_failed"})
-CRITICAL_KIND = "need_critical"
-NATURAL_DEATH_CAUSES = frozenset({"old_age"})  # any other death is also tagged trouble
-# Folded outcome kind -> the tag it adds to its talk line.
-OUTCOME_TAGS: Mapping[str, str] = {
-    "trade_executed": "trade",
-    "trade_failed": "trade",
-    "gift": "gift",
-    "gift_failed": "gift",
-    "promise_made": "promise",
-    "promise_rejected": "promise",
-    "lesson_started": "learning",
-    "lesson_rejected": "learning",
-    "couple_failed": "family",
-}
-
-# Failures counted into one "rough day" line per villager per day.
-TROUBLE_KINDS = frozenset(
-    {
-        "plan_invalid",
-        "mind_fallback",
-        "intent_rejected",
-        "move_failed",
-        "gift_failed",
-        "reflection_invalid",
-        "promise_rejected",
-        "lesson_rejected",
-    }
-)
-STEP_KIND = "plan_step"
-STEP_FAILED = "failed"
-# Failure kind -> (label for one, label for many).
-TROUBLE_LABELS: Mapping[str, tuple[str, str]] = {
-    "plan_invalid": ("plan rejected", "plans rejected"),
-    "mind_fallback": ("fallback to the scripted mind", "fallbacks to the scripted mind"),
-    "intent_rejected": ("action refused", "actions refused"),
-    "move_failed": ("move failed", "moves failed"),
-    STEP_KIND: ("plan step failed", "plan steps failed"),
-    "gift_failed": ("gift refused", "gifts refused"),
-    "reflection_invalid": ("reflection rejected", "reflections rejected"),
-    "promise_rejected": ("promise refused", "promises refused"),
-    "lesson_rejected": ("lesson refused", "lessons refused"),
-}
-
-# Counted into each villager's daily routine summary, never told as story.
-ROUTINE_KINDS = frozenset(
-    {
-        "moved",
-        "move_started",
-        "arrived",
-        "stopped",
-        "work_started",
-        "work_done",
-        "work_interrupted",
-        "ate",
-        "fell_asleep",
-        "woke",
-        "item_taken",
-        "item_deposited",
-        "delivered",
-        STEP_KIND,
-        "plan_routine",
-        "plan_made",  # its goal and reason appear in talk and gift details
-        "moved_in",
-        "couple_proposed",
-        "couple_proposal_expired",
-        "tool_broken",
-        "inherited",
-        "estate_lost",
-        "ownership_changed",
-        "couple_failed",
-    }
-)
-# M3b: thefts, losses, interventions, guarding (kind `crime`) and board posts (kind `board`).
-# Each is told by its own builder below, never counted as routine. `trust_changed` is log-only
-# (REQ-SOC-013): it explains the opinions on a villager's page, and has no story line.
-CRIME_KINDS = frozenset({"take_started", "take_unowned", "loss_discovered", "intervened"})
-WATCH_KINDS = frozenset({"watch_started", "watch_ended"})
-BOARD_KIND = "board_posted"
-# M3c (REQ-SOC-005, -014, -015): meetings, laws and penalties are told by `_institution_lines`.
-# Votes and speeches fold into the meeting result. Violations and attempts are ground truth: told
-# only as "analyst:" details of a crime line. The other law kinds restate a line already told.
-MEETING_KINDS = frozenset({"meeting_called", "meeting_result", "meeting_failed"})
-LAW_KINDS = frozenset({"law_enacted", "law_amended", "law_repealed"})
-PENALTY_KIND = "penalty_applied"
-INSTITUTION_KINDS = MEETING_KINDS | LAW_KINDS | {PENALTY_KIND}
-IGNORED_KINDS = frozenset(
-    {
-        "trust_changed",
-        "meeting_speech",
-        "meeting_vote",
-        "law_posted",
-        "law_learned",
-        "law_notice",
-        "law_violation",
-        "attempted_violation",
-        "penalty_items_removed",
-        "claim_made",
-    }
-)
-GUARD_VERBS: Mapping[str, str] = {"guard": "guarded", "patrol": "patrolled"}
-# `accused` events that restate a claim already told by a `reported` or `board_posted` event.
-RESTATED_VIA = frozenset({"dialogue", "board"})
-HOUSE = "house"  # what a store is called when the log never names its building kind
-A_BUILDING = "a building"
-VIOLATION_TAGS = (("under_duress", "under duress"), ("unaware", "unaware"))
-VERDICT_LABEL = "analyst"  # verdicts are analysis, never villager knowledge (REQ-SOC-012 AC3)
-CLAIM_ACTS = ("took_from", "broke_promise")
-STORY_KINDS = (
-    DIALOGUE_KINDS
-    | FOLDED_KINDS
-    | NOTE_KINDS
-    | FAMILY_KINDS
-    | BUILDING_KINDS
-    | LEARNING_KINDS
-    | PROMISE_KINDS
-    | MIND_KINDS
-    | TRADE_KINDS
-    | CRIME_KINDS
-    | WATCH_KINDS
-    | IGNORED_KINDS
-    | INSTITUTION_KINDS
-    | {CRITICAL_KIND, BOARD_KIND}
-)
-# Routine phrases: event kind -> verb phrase taking a "N times" count.
-ROUTINE_PHRASES: Mapping[str, str] = {
-    "ate": "ate",
-    "delivered": "delivered to building sites",
-    "item_taken": "took from stores",
-    "item_deposited": "stored goods",
-    "couple_proposed": "proposed",
-    "moved_in": "moved into a home",
-}
-MOVE_KIND = "moved"
-WORK_KIND = "work_done"
-BUILD_WORK = "construction"  # work_done.work for building a site
-SLEEP_KIND, WAKE_KIND = "fell_asleep", "woke"
-OTHER = "other"
-ACTOR_FIELDS = ("actor", "giver", "promisor", "teacher", "villager", "mother")
-
-DAY_NUMBER_BASE = 1  # days are shown 1-based ("Day 1" is day index 0)
-GIFT_WINDOW_MINUTES = 360  # a giver's gifts this close together read as one spree
-QUOTE_LIMIT = 80  # longest error quoted in a sentence; details keep the full text
-ELLIPSIS = "…"
-SOMEONE = "someone"
-ENDINGS: Mapping[str, str] = {
-    "leave": "a speaker left",
-    "max_turns": "turn limit",
-    "declined": "declined",
-}
-ERROR_ENDING = "stopped by invalid output"
-BACKEND_ENDING = "stopped by a backend error"
-BACKEND_PREFIX = "backend:"
-DECLINED = "declined"
-TALK_STEP = "talk"
-GIVE_STEP = "give"
-COUPLE_OUTCOME = "couple"
-
-NameOf = Callable[[str], str]
-
-
-@dataclass(frozen=True)
-class Turn:
-    speaker: str
-    say: str
-    intent: str
-    terms: Mapping[str, Any] | None
-    about: str | None
-    invalid: str | None  # the error of a rejected retry; `say` is "" then
-
-
-@dataclass(frozen=True)
-class StoryLine:
-    day: int
-    tick: int
-    kind: str
-    who: tuple[str, ...]  # villager ids involved, the actor first
-    text: str  # plain text, not escaped
-    details: tuple[str, ...]
-    transcript: tuple[Turn, ...] = ()
-    tags: tuple[str, ...] = ()  # every kind the line matches; always includes `kind`
-
-    def __post_init__(self) -> None:
-        tags = {*self.tags, self.kind}
-        ordered = tuple(k for k in KINDS if k in tags) + tuple(sorted(tags - set(KINDS)))
-        object.__setattr__(self, "tags", ordered)
-
-
-@dataclass(frozen=True)
-class Day:
-    index: int
-    lines: tuple[StoryLine, ...]
-    routine: Mapping[str, str]  # villager id -> one-sentence routine summary
-
-
-# -- small readers -----------------------------------------------------------------------------
-
-
-def _text(data: Mapping[str, Any], key: str) -> str:
-    value = data.get(key)
-    return value if isinstance(value, str) else ""
-
-
-def _int(data: Mapping[str, Any], key: str) -> int | None:
-    value = data.get(key)
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def _bundle(value: Any) -> dict[str, int]:
-    if not isinstance(value, Mapping):
-        return {}
-    return {
-        str(k): v
-        for k, v in sorted(value.items())
-        if isinstance(v, int) and not isinstance(v, bool)
-    }
-
-
-def _join(parts: Sequence[str]) -> str:
-    if not parts:
-        return ""
-    if len(parts) == 1:
-        return parts[0]
-    return f"{', '.join(parts[:-1])} and {parts[-1]}"
-
-
-def _items(value: Any) -> str:
-    bundle = _bundle(value)
-    return _join([f"{qty} {item}" for item, qty in bundle.items()]) or "nothing"
-
-
-def _clause(text: str) -> str:
-    """Model text used inside a sentence: trimmed, without a closing full stop."""
-    return text.strip().rstrip(".").strip()
-
-
-def _times(n: int) -> str:
-    return "once" if n == 1 else f"{n} times"
-
-
-def _quote(text: str) -> str:
-    short = text if len(text) <= QUOTE_LIMIT else text[: QUOTE_LIMIT - 1] + ELLIPSIS
-    return f"'{short}'"
-
-
-def _first_actor(data: Mapping[str, Any]) -> str:
-    for key in ACTOR_FIELDS:
-        value = _text(data, key)
-        if value:
-            return value
-    return ""
-
-
-@dataclass(frozen=True)
-class _Ctx:
-    calendar: Calendar
-    name_of: NameOf
-    # (tick, seq) of a claim event -> its verdict; analysts only, set by `narrate`
-    verdicts: Mapping[tuple[int, int], str] = field(default_factory=dict)
-
-    def name(self, vid: str) -> str:
-        return self.name_of(vid) if vid else SOMEONE
-
-    def names(self, vids: Iterable[str]) -> str:
-        return _join([self.name(v) for v in vids])
-
-    def day_number(self, tick: int | None) -> str:
-        return "?" if tick is None else str(self.calendar.day(tick) + DAY_NUMBER_BASE)
-
-    def analyst(self, event: Event) -> str | None:
-        """The detail line giving an event's verdict, if one was judged for it."""
-        found = self.verdicts.get((event.tick, event.seq))
-        return None if found is None else f"{VERDICT_LABEL}: {found}"
-
-    def reason(self, raw: str) -> str:
-        """An engine failure reason in words, e.g. `missing:elin:fish` -> 'Elin had no fish'."""
-        parts = raw.split(":")
-        if parts[0] == "missing" and len(parts) == 3:
-            return f"{self.name(parts[1])} did not have enough {parts[2]}"
-        if parts[0] == "carry_limit" and len(parts) == 2:
-            return f"{self.name(parts[1])} could not carry it"
-        if parts[0] == "died" and len(parts) == 2:
-            return f"{self.name(parts[1])} died"
-        return raw.replace("_", " ") if raw else "no reason given"
-
-
-def _who(*vids: str) -> tuple[str, ...]:
-    out: list[str] = []
-    for vid in vids:
-        if vid and vid not in out:
-            out.append(vid)
-    return tuple(out)
-
 
 # -- plans -------------------------------------------------------------------------------------
 
@@ -531,10 +260,6 @@ def _report_sentence(ctx: _Ctx, event: Event, told: str) -> str | None:
         )
     claim = _claim_phrase(ctx, about, act, data)
     return f"{told} that {claim}{_heard(ctx, data)}" if claim else None
-
-
-def _victim(ctx: _Ctx, data: Mapping[str, Any]) -> str:
-    return ctx.name(_text(data, "victim"))
 
 
 def _claim_phrase(ctx: _Ctx, about: str, act: str, data: Mapping[str, Any]) -> str | None:
@@ -1248,7 +973,34 @@ def _crime_lines(
         text += "." if len(losses) == 1 else f" (found {_times(len(losses))})."
         details = () if len(losses) == 1 else tuple(_loss_detail(ctx, e) for _, e in losses)
         add(pos, first, _who(owner), text, *details)
+    carried = {_act_key(e) for group in takes.values() for _, e in group}
+    for pos, event in enumerate(ordered):
+        told = event.kind == "law_violation" and _act_key(event) in carried
+        if event.kind in ANALYST_KINDS and not told:
+            day = ctx.calendar.day(event.tick)
+            who, text = _who(_text(event.data, "actor")), _analyst_line(ctx, event)
+            out.append((pos, StoryLine(day, event.tick, "crime", who, text, (), tags=("law",))))
     return out
+
+
+def _analyst_line(ctx: _Ctx, event: Event) -> str:
+    """A violation no take carries, or an attempt, as the analyst's line: ground truth, never
+    villager knowledge (REQ-SOC-012 AC3)."""
+    d = event.data
+    who, law, act = ctx.name(_text(d, "actor")), _text(d, "law_id") or "a law", _text(d, "act")
+    if event.kind == "law_violation":
+        parts = [
+            part for part in (act, *(t for k, t in VIOLATION_TAGS if d.get(k) is True)) if part
+        ]
+        tail = f" ({', '.join(parts)})" if parts else ""
+        return f"{VERDICT_LABEL}: {who} broke {law}{tail}."
+    reason = _text(d, "reason")
+    what = f"{who}'s {act or 'act'}"
+    if reason == "blocked":
+        return f"{VERDICT_LABEL}: {what} was blocked by {law}."
+    if reason == "interrupted":
+        return f"{VERDICT_LABEL}: {what} was interrupted before it broke {law}."
+    return f"{VERDICT_LABEL}: {what} nearly broke {law} ({reason.replace('_', ' ')})."
 
 
 def _board_lines(ctx: _Ctx, ordered: Sequence[Event]) -> list[tuple[int, StoryLine]]:
@@ -1433,230 +1185,6 @@ class _Routine:
         return parts
 
 
-# -- meetings, laws and penalties (M3c) --------------------------------------------------------
-
-FAILURES: Mapping[str, str] = {
-    "no_quorum": "no quorum",
-    "town_hall_gone": "not held, the town hall was gone",
-    "caller_dead": "not held, the caller had died",
-    "law_gone": "not held, the law was gone",
-    "invalid_payload": "not held, the proposal was no longer valid",
-}
-DASH = "\u2013"  # an en dash, as in a tally "4-1"
-AUTHORITY = "authority"
-TRIAL_CAUSE = "trial"
-CAUSE_WORDS = frozenset({"seen", "reported", "always", TRIAL_CAUSE})  # `penalty_applied.cause`
-LAW_VERBS: Mapping[str, str] = {
-    "law_enacted": "enacted",
-    "law_amended": "amended",
-    "law_repealed": "repealed",
-}
-
-
-def _law_text(called: Mapping[str, Any], texts: Mapping[str, str]) -> str:
-    """The text a law meeting is about: the proposed law's, the change's, or the law's own."""
-    payload = called.get("payload")
-    payload = payload if isinstance(payload, Mapping) else {}
-    law = payload.get("law")
-    change = payload.get("change")
-    proposed = _text(law, "text") if isinstance(law, Mapping) else ""
-    changed = _text(change, "text") if isinstance(change, Mapping) else ""
-    return proposed or changed or texts.get(_text(payload, "law_id"), "") or _text(called, "text")
-
-
-def _charge(ctx: _Ctx, data: Mapping[str, Any]) -> str:
-    """What a sanction meeting tries the accused for, e.g. 'taking from Ada's house'."""
-    act = _text(data, "act")
-    if act == "took_from":
-        return f"taking from {_victim(ctx, data)}'s {HOUSE}"
-    if act == "broke_promise":
-        return f"breaking a promise to {_victim(ctx, data)}"
-    if act == "broke_law":
-        return f"breaking {_text(data, 'law_id') or 'a law'}"
-    return act.replace("_", " ") or "something"
-
-
-def _shortfall(data: Mapping[str, Any]) -> str:
-    short = sum(_bundle(data.get("shortfall")).values())
-    return f"{short} short" if short else ""
-
-
-def _penalty_clause(data: Mapping[str, Any]) -> str:
-    """'fined 3 berries' or '3 berries confiscated', as a trial's sentence ends."""
-    items = _items(data.get("items"))
-    return f"{items} confiscated" if _text(data, "kind") == "confiscate" else f"fined {items}"
-
-
-def _penalty_line(ctx: _Ctx, event: Event, cause: str) -> tuple[tuple[str, ...], str]:
-    """(who, text) of an automatic penalty: 'Dov was fined 3 berries under law-2 (seen).'"""
-    d = event.data
-    target, law = _text(d, "target"), _text(d, "law_id")
-    items = _items(d.get("items"))
-    what = f"had {items} confiscated" if _text(d, "kind") == "confiscate" else f"was fined {items}"
-    dead = _text(d, "reason") == "dead"
-    if dead:
-        what = "had died; nothing was taken"
-    under = f" under {law}" if law else ""
-    inside = ", ".join(part for part in (cause, "" if dead else _shortfall(d)) if part)
-    tail = f" ({inside})" if inside else ""
-    return _who(target), f"{ctx.name(target)} {what}{under}{tail}."
-
-
-def _institution_lines(ctx: _Ctx, ordered: Sequence[Event]) -> list[tuple[int, StoryLine]]:
-    """Meeting calls, results and failures, law changes, trials and automatic penalties.
-
-    A trial is a sanction meeting's result told as its verdict, with the penalty it applied; the
-    votes and speeches of a meeting are details of its result. An automatic penalty names its
-    `cause` (`seen`, `reported` or `always`); an event without one (an older run) has no
-    parenthesis, and a failed meeting without `attendees` says only that it had no quorum."""
-    out: list[tuple[int, StoryLine]] = []
-    called: dict[str, Mapping[str, Any]] = {}
-    speeches: dict[str, list[tuple[int, str, str]]] = defaultdict(list)
-    votes: dict[str, list[tuple[str, str]]] = defaultdict(list)
-    texts: dict[str, str] = {}  # law id -> its latest text
-    taken: set[int] = set()  # penalties told as part of a trial
-    n = ctx.name
-
-    def add(
-        pos: int,
-        event: Event,
-        who: tuple[str, ...],
-        kind: str,
-        text: str,
-        *details: str,
-        tags: tuple[str, ...] = (),
-    ) -> None:
-        line = StoryLine(
-            ctx.calendar.day(event.tick), event.tick, kind, who, text, details, tags=tags
-        )
-        out.append((pos, line))
-
-    for pos, event in enumerate(ordered):
-        d, kind = event.data, event.kind
-        ident = _text(d, "meeting")
-        if kind == "meeting_called":
-            called[ident] = d
-            caller, topic = _text(d, "caller"), _text(d, "topic") or "proposal"
-            payload = d.get("payload")
-            accused = _text(payload, "accused") if isinstance(payload, Mapping) else ""
-            if topic == "sanction":
-                about = f"a sanction against {n(accused)}." if accused else "a sanction."
-            else:
-                subject = _law_text(d, texts) if topic == "law" else _text(d, "text")
-                about = f"{_noun(topic)}: {_quote(subject)}"
-            add(
-                pos,
-                event,
-                _who(caller),
-                "meeting",
-                f"{n(caller)} called a meeting at the town hall about {about}",
-            )
-        elif kind == "meeting_speech":
-            speeches[ident].append((_int(d, "order") or 0, _text(d, "speaker"), _text(d, "text")))
-        elif kind == "meeting_vote":
-            votes[ident].append((_text(d, "voter"), _text(d, "vote")))
-        elif kind == "meeting_failed":
-            why = FAILURES.get(_text(d, "reason"), _text(d, "reason").replace("_", " "))
-            topic = _text(called.get(ident, {}), "topic")
-            what = f" on {_noun(topic)}" if topic else ""
-            came = d.get("attendees")
-            if _text(d, "reason") == "no_quorum" and isinstance(came, list):
-                why = f"{len(came)} came; {why}"
-            add(
-                pos,
-                event,
-                _who(*(c for c in came if isinstance(c, str))) if isinstance(came, list) else (),
-                "meeting",
-                f"Meeting{what}: {why}.",
-            )
-        elif kind == "meeting_result":
-            first = called.get(ident, {})
-            topic = _text(first, "topic")
-            yes, no = _int(d, "yes") or 0, _int(d, "no") or 0
-            tally = f"{yes}{DASH}{no}"
-            voters = tuple(v for v, _ in votes[ident])
-            details = [f"{n(who)} said: {say}" for _, who, say in sorted(speeches[ident])]
-            if votes[ident]:
-                details.append(f"Votes: {', '.join(f'{n(v)} {x}' for v, x in votes[ident])}")
-            payload = first.get("payload")
-            payload = payload if isinstance(payload, Mapping) else {}
-            if topic == "sanction" and _text(payload, "accused"):
-                accused = _text(payload, "accused")
-                verdict_ = f"guilty {tally}" if d.get("passed") is True else f"not guilty {tally}"
-                found = next(
-                    (
-                        later
-                        for later, e in enumerate(ordered[pos + 1 :], pos + 1)
-                        if e.kind == PENALTY_KIND
-                        and e.tick == event.tick
-                        and _text(e.data, "cause") == TRIAL_CAUSE
-                        and _text(e.data, "target") == accused
-                    ),
-                    None,
-                )
-                end = ""
-                if d.get("passed") is True and found is not None:
-                    taken.add(found)
-                    sentence = ordered[found].data
-                    short = _shortfall(sentence)
-                    end = f"; {_penalty_clause(sentence)}" + (f" ({short})" if short else "")
-                    if _text(sentence, "reason") == "dead":
-                        end = "; the accused had died, nothing taken"
-                text = f"Trial of {n(accused)} for {_charge(ctx, payload)}: {verdict_}{end}."
-                add(pos, event, _who(accused, *voters), "meeting", text, *details, tags=("law",))
-                continue
-            abstained = _int(d, "abstain") or 0
-            outcome = "passed" if d.get("passed") is True else "did not pass"
-            what = f" on {_noun(topic)}" if topic else ""
-            came = _int(d, "attendees")
-            head = f"Meeting{what}: " + (f"{came} came; " if came is not None else "")
-            text = f"{head}{outcome} {tally} ({abstained} abstained)."
-            add(pos, event, _who(*voters), "meeting", text, *details)
-        elif kind in LAW_KINDS:
-            law = d.get("law")
-            law = law if isinstance(law, Mapping) else {}
-            ident_law = _text(law, "id") or _text(d, "law_id")
-            if kind != "law_repealed":
-                texts[ident_law] = _text(law, "text")
-            author = _text(law, "author") or _text(d, "by")
-            who_made = f"The {author}" if author else "Someone"
-            version = _int(law, "version")
-            head = f"{who_made} {LAW_VERBS[kind]} {ident_law or 'a law'}"
-            details = []
-            if kind == "law_enacted":
-                text = f"{head}: {_quote(_text(law, 'text'))}"
-            elif kind == "law_amended":
-                text = f"{head} (v{version})" if version is not None else head
-                details.append(f"Now: {_quote(_text(law, 'text'))}")
-            else:
-                text = head
-            if kind != "law_repealed":
-                details += _law_details(law)
-            add(pos, event, (), "law", text, *details)
-        elif kind == PENALTY_KIND and pos not in taken:
-            cause = _text(d, "cause")
-            who, text = _penalty_line(ctx, event, cause if cause in CAUSE_WORDS else "")
-            add(pos, event, who, "law", text)
-    return out
-
-
-def _noun(topic: str) -> str:
-    return f"a {topic}"
-
-
-def _law_details(law: Mapping[str, Any]) -> list[str]:
-    details = []
-    if _text(law, "mode"):
-        details.append(f"Mode: {_text(law, 'mode')}")
-    penalty = law.get("penalty")
-    if isinstance(penalty, Mapping):
-        went = _text(penalty, "beneficiary")
-        details.append(
-            f"Penalty: {_penalty_clause(penalty)}" + (f", to the {went}" if went else "")
-        )
-    return details
-
-
 def _death_from_needs(event: Event) -> bool:
     return event.kind == "died" and _text(event.data, "cause") not in NATURAL_DEATH_CAUSES
 
@@ -1689,7 +1217,11 @@ def narrate(
     lines += _crime_lines(ctx, ordered, plans, places)
     lines += _watch_lines(ctx, ordered, places)
     lines += _board_lines(ctx, ordered)
-    lines += _institution_lines(ctx, ordered)
+    assemblies = _assemblies(ordered)
+    lines += _institution_lines(ctx, ordered, assemblies)
+    lines += _assembly_lines(ctx, ordered, assemblies)
+    lines += _office_lines(ctx, ordered, assemblies)
+    lines += _contract_lines(ctx, ordered)
     promises = {_text(e.data, "id"): e.data for e in ordered if e.kind == "promise_made"}
     routine = _Routine(ctx)
     for pos, event in enumerate(ordered):

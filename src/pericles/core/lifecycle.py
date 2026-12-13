@@ -6,7 +6,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 
-from pericles.core import work
+from pericles.core import contracts, inspection, offices, permissions, work
 from pericles.core.buildings import (
     COMMUNAL,
     Building,
@@ -19,6 +19,7 @@ from pericles.core.context import Context, reject
 from pericles.core.events import Event, EventSink
 from pericles.core.intents import AcceptCouple, Intent, ProposeCouple, SetHome
 from pericles.core.inventory import EPSILON, Inventory, transfer
+from pericles.core.laws import learn
 from pericles.core.state import Deceased, Pregnancy, Proposal, Villager, WorldState
 
 OLD_AGE = "old_age"
@@ -74,6 +75,7 @@ def _distribute(ctx: Context, state: WorldState, dead: Villager, sink: EventSink
             qty = max(0, min(left, space))
             if qty:
                 transfer(registry, estate, building.storage, item, qty)
+                inspection.shifted(state, building, item, qty)  # keepers see it go in
                 sink.emit(
                     "estate_stored", **{"from": dead.id}, building=building.id, item=item, qty=qty
                 )
@@ -123,6 +125,9 @@ def die(ctx: Context, state: WorldState, vid: str, cause: str, sink: EventSink) 
         sink.emit("pregnancy_lost", mother=vid, father=villager.pregnancy.father)
         villager.pregnancy = None
     sink.emit("died", villager=vid, cause=cause, age_days=age_days(ctx, state, villager))
+    offices.vacate_all(state, vid, "died", sink)
+    permissions.release_dead(state, vid, sink)
+    contracts.end_for_dead(state, vid, sink)
     order = heirs(state, vid)
     _distribute(ctx, state, villager, sink)
     _reassign(state, vid, order[0] if order else None, sink)
@@ -416,3 +421,9 @@ def come_of_age(ctx: Context, state: WorldState, sink: EventSink) -> None:
         child.memories = child.witnessed
         child.witnessed = []
         sink.emit("came_of_age", villager=vid, model=child.model)
+        if ctx.config.law_awareness == "universal":
+            for law_id in sorted(state.laws, key=lambda i: (len(i), i)):
+                law = state.laws[law_id]
+                learn(state, vid, law.id, law.version, "universal", sink)
+            for office_id in sorted(state.offices, key=offices.office_order):
+                offices.learn_office(state, vid, office_id, offices.UNIVERSAL, sink)

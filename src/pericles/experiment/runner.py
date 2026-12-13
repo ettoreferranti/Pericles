@@ -155,8 +155,8 @@ def run(
     until_tick: int,
     snapshot_every: int,
     *,
+    authority: Authority | None,
     stop_when_extinct: bool = True,
-    authority: Authority | None = None,
 ) -> WorldState:
     if snapshot_every < 1:
         raise ValueError("snapshot_every must be at least 1")

@@ -6,15 +6,19 @@ from collections.abc import Callable, Sequence
 from functools import partial
 
 from pericles.core import (
+    assembly,
     board,
     construction,
+    contracts,
     exchange,
     laws,
     lessons,
     life,
     lifecycle,
     meetings,
+    offices,
     penalties,
+    permissions,
     promises,
     violations,
     watch,
@@ -28,12 +32,15 @@ from pericles.core.geometry import Coord
 from pericles.core.intents import (
     AcceptCouple,
     CallMeeting,
+    Confiscate,
     Construct,
     Converse,
     Craft,
     Deliver,
     Deposit,
+    Detain,
     Eat,
+    Fine,
     Give,
     HoldMeeting,
     Inspect,
@@ -43,12 +50,17 @@ from pericles.core.intents import (
     PlaceBuilding,
     Post,
     ProposeCouple,
+    ProposeTopic,
+    Release,
     Research,
+    Resign,
     SetHome,
     Sleep,
+    SpendCommunal,
     StartAction,
     StartWatch,
     Take,
+    TerminateContract,
     Wait,
 )
 from pericles.core.invariants import InvariantError, check_tick, item_totals
@@ -102,6 +114,14 @@ class Engine:
             Intervene: partial(work.intervene, self.context),
             Post: partial(board.post, self.context),
             CallMeeting: partial(meetings.call, self.context),
+            ProposeTopic: partial(assembly.propose, self.context),
+            Resign: partial(offices.resign, self.context),
+            Fine: partial(permissions.penalise, self.context),
+            Confiscate: partial(permissions.penalise, self.context),
+            Detain: partial(permissions.detain, self.context),
+            Release: partial(permissions.release, self.context),
+            SpendCommunal: partial(permissions.spend, self.context),
+            TerminateContract: partial(contracts.terminate, self.context),
         }
         self._cache: tuple[TileMap, tuple[tuple[str, str, Coord], ...], TerrainCostField] | None = (
             None  # pragma: no mutate - cache sentinel; any non-matching value just forces a rebuild
@@ -158,6 +178,8 @@ class Engine:
                 reason = "too_young"
             elif (block := violations.blocked(self.context, state, intent)) is not None:
                 reason = f"{violations.FORBIDDEN}:{block}"
+            elif isinstance(intent, MoveTo) and permissions.confines(self.context, state, intent):
+                reason = "detained"
             if reason is not None:
                 sink.emit("intent_rejected", actor=intent.actor, intent=intent.kind, reason=reason)
                 if block is not None:
@@ -184,7 +206,11 @@ class Engine:
         self._settle_social(state, sink)
         lifecycle.witness(self.context, state, sink.events)
         penalties.settle(self.context, state, sink)
+        assembly.schedule(self.context, state, sink)
         meetings.settle(self.context, state, sink)
+        offices.settle(self.context, state, sink)
+        permissions.settle(self.context, state, sink)
+        contracts.settle(self.context, state, sink)
         laws.learn_from_board(self.context, state, sink)
         state.modifiers = expire(state.modifiers, state.tick + 1)
         state.tick += 1

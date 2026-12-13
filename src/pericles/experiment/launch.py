@@ -12,7 +12,13 @@ from pericles.agents.meetings import Meetings
 from pericles.agents.planmind import plan_minds
 from pericles.agents.scripted import scripted_controller
 from pericles.agents.social import Social
-from pericles.analysis.metrics import daily_survival, llm_usage, m3b_metrics, m3c_metrics
+from pericles.analysis.metrics import (
+    daily_survival,
+    llm_usage,
+    m3b_metrics,
+    m3c_metrics,
+    m3d_metrics,
+)
 from pericles.core.engine import Engine
 from pericles.core.state import WorldState
 from pericles.experiment.config import Experiment, build_world, experiment_from_mapping
@@ -203,6 +209,18 @@ def _write_metrics(session: Session) -> None:
         events, groups, per_day=calendar.ticks_per_day, tick_minutes=calendar.tick_minutes
     )
     rows += m3c_metrics(
-        events, groups, per_day=calendar.ticks_per_day, tick_minutes=calendar.tick_minutes
+        events,
+        groups,
+        per_day=calendar.ticks_per_day,
+        tick_minutes=calendar.tick_minutes,
+        report_window_hours=session.experiment.engine.report_window_hours,
+    )
+    adults = {r.day: r.value for r in rows if r.metric == "adults"}
+    rows += m3d_metrics(
+        events,
+        groups,
+        per_day=calendar.ticks_per_day,
+        tick_minutes=calendar.tick_minutes,
+        adults=adults,
     )
     session.run_dir.write_metrics(rows)

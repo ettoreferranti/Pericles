@@ -10,7 +10,7 @@ Must · M2 · Implemented
 Must · M2 · Implemented
 - AC1: The prompt contains identity and traits, needs, inventory and property, the critical state of family members when known, perception, known recipes and costs, retrieved memories (including hearsay), opinions of the villagers involved, and current goals and plan. The society sections (laws, sanctions, witnesses, board) are REQ-AGT-011.
 - AC2: Perception is limited to `perception_radius` plus the village store summary. No hidden state is leaked.
-- AC3: The prompt stays under a configured token budget (default 2000) by trimming lower-priority sections in a documented order.
+- AC3: The prompt stays under a configured token budget (default 2800; it was 2000 before plan.v7, see ADR-0025) by trimming lower-priority sections in a documented order.
 - AC4: Prompts are deterministic for a given state (same state → same prompt bytes).
 
 ### REQ-AGT-003: Plan output

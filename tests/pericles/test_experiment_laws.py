@@ -422,6 +422,8 @@ def test_run_writes_m3c_metrics(tmp_path: Path) -> None:
     assert metrics["m3c.village.laws.enacted.authority"] == 1.0
     assert metrics["m3c.scripted.violations"] == 0.0
     assert metrics["m3c.scripted.compliance.authority"] == 0.0
+    assert metrics["m3d.village.assemblies.held"] == 0.0  # REQ-EXP-006 AC4: the M3d rows too
+    assert metrics["m3d.scripted.permissions.abuse"] == 0.0
 
 
 @pytest.mark.req("REQ-SOC-007")

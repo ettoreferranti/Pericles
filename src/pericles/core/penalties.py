@@ -16,16 +16,17 @@ from dataclasses import dataclass
 from typing import Any
 
 from pericles.core import inspection
-from pericles.core.buildings import COMMUNAL, Building, may_use, storage_capacity
+from pericles.core.buildings import COMMUNAL, Building, may_use, room, village_store
 from pericles.core.context import Context
 from pericles.core.events import Event, EventSink
-from pericles.core.inventory import Inventory, Tool, capacity_for
+from pericles.core.inventory import Inventory, Tool, capacity_for, put
 from pericles.core.laws import Law, Penalty
 from pericles.core.state import Villager, WorldState
 from pericles.core.watch import AT_BUILDING
 
 ON_DETECTION, CERTAIN = "on_detection", "certain"  # law modes
 SEEN, REPORTED, ALWAYS = "seen", "reported", "always"  # `penalty_applied.cause` (or `trial`)
+OFFICE = "office"  # `penalty_applied.cause` of a fine or confiscation by an office holder
 TOOK_FROM, BROKE_LAW = "took_from", "broke_law"
 BOARD_POSTED, CLAIM_MADE = "board_posted", "claim_made"
 MINUTES_PER_HOUR = 60  # a unit, not a parameter
@@ -114,6 +115,13 @@ def _rightful_users(
     ]
 
 
+def report_window(ctx: Context) -> int:
+    """`report_window_hours` in ticks, at least 1."""
+    config = ctx.config
+    minutes = config.report_window_hours * MINUTES_PER_HOUR
+    return max(1, round(minutes / config.calendar.tick_minutes))
+
+
 def record(
     ctx: Context,
     state: WorldState,
@@ -138,9 +146,7 @@ def record(
         )
         apply_penalty(ctx, state, actor_id, law.penalty, law_id, ALWAYS, victim, sink)
         return
-    config = ctx.config
-    minutes = config.report_window_hours * MINUTES_PER_HOUR
-    window = max(1, round(minutes / config.calendar.tick_minutes))
+    window = report_window(ctx)
     state.pending_detection.append(
         Pending(
             actor_id,
@@ -216,10 +222,10 @@ def settle(ctx: Context, state: WorldState, sink: EventSink) -> None:
 Source = tuple[Inventory, Building | None]  # what is drawn from, and the store it belongs to
 
 
-def _sources(state: WorldState, target: Villager) -> list[Source]:
-    """Where a penalty is drawn from: what the target carries, the stores they own, then the
-    other stores they may use through their partner (communal stores are no one's to fine),
-    each by id."""
+def sources(state: WorldState, target: Villager) -> list[Source]:
+    """Where a penalty, or a contract's auto-pay, is drawn from: what the target carries, the
+    stores they own, then the other stores they may use through their partner (communal stores
+    are no one's to fine), each by id."""
     stores = [
         b
         for _, b in sorted(state.buildings.items())
@@ -230,11 +236,13 @@ def _sources(state: WorldState, target: Villager) -> list[Source]:
     return [(target.inventory, None), *((b.storage, b) for b in [*own, *household])]
 
 
-def _draw(state: WorldState, sources: list[Source], item: str, qty: int) -> tuple[int, list[Tool]]:
-    """Remove up to `qty` of `item` from `sources` in order; return how many and any tools.
+def draw(
+    state: WorldState, drawn_from: list[Source], item: str, qty: int
+) -> tuple[int, list[Tool]]:
+    """Remove up to `qty` of `item` from `drawn_from` in order; return how many and any tools.
     A store's owners are told the loss is explained (REQ-SOC-023)."""
     taken, tools = 0, []
-    for source, store in sources:
+    for source, store in drawn_from:
         count = min(qty - taken, source.count(item))
         if count:
             tools += source.remove(item, count)
@@ -242,22 +250,6 @@ def _draw(state: WorldState, sources: list[Source], item: str, qty: int) -> tupl
             if store is not None:
                 inspection.shifted(state, store, item, -count)
     return taken, tools
-
-
-def _put(ctx: Context, inventory: Inventory, item: str, qty: int, tools: list[Tool]) -> None:
-    if qty == 0:
-        return
-    if tools:
-        inventory.add_tools(tools[:qty])
-        del tools[:qty]
-    else:
-        inventory.add(ctx.registry, item, qty)
-
-
-def _room(ctx: Context, store: Building) -> int:
-    """How many more units `store` has room for."""
-    stored = sum(store.storage.totals().values())
-    return max(0, storage_capacity(ctx.registry, store) - stored)
 
 
 def _deliver(
@@ -274,19 +266,16 @@ def _deliver(
     if beneficiary == "victim" and victim is not None:
         person = state.villagers[victim]
         fit = min(qty, capacity_for(ctx.registry, person.inventory, item, ctx.config.carry_limit))
-        _put(ctx, person.inventory, item, fit, tools)
+        put(ctx.registry, person.inventory, item, fit, tools)
         qty -= fit
         if person.home is not None and person.home in state.buildings:
             homes = [b for b in [state.buildings[person.home]] if b.complete]
     elif beneficiary == "village":
-        homes = [
-            b
-            for _, b in sorted(state.buildings.items())
-            if b.complete and b.ownership.kind == COMMUNAL and storage_capacity(ctx.registry, b)
-        ][:1]
+        store = village_store(ctx, state)
+        homes = [] if store is None else [store]
     for store in homes:
-        fit = min(qty, _room(ctx, store))
-        _put(ctx, store.storage, item, fit, tools)
+        fit = min(qty, room(ctx.registry, store))
+        put(ctx.registry, store.storage, item, fit, tools)
         inspection.shifted(state, store, item, fit)
         qty -= fit
     return qty
@@ -308,13 +297,27 @@ def apply_penalty(
     cause: str,
     victim: str | None,
     sink: EventSink,
+    *,
+    office: str | None = None,
+    holder: str | None = None,
 ) -> None:
     """Take `penalty`'s items from `target_id` (carried first, then owned stores, then a
     household store), what is there and no more, and give them to the beneficiary. Items with
     no place to go, or for the authority, leave the world (`penalty_items_removed`). A dead
-    target pays nothing and the whole penalty is the shortfall. `penalty_applied` says it all."""
+    target pays nothing and the whole penalty is the shortfall. `penalty_applied` says it all;
+    a use of `office` by `holder` has cause `office` and names the office, its name and the
+    holder."""
     wanted = {item: qty for item, qty in sorted(penalty.items)}
     beneficiary = _effective(state, penalty, victim)
+    by_office: dict[str, Any] = {}
+    if office is not None:
+        cause = OFFICE
+        found = state.offices.get(office)
+        by_office = {
+            "office": office,
+            "holder": holder,
+            "office_name": None if found is None else found.name,
+        }
     target = state.villagers.get(target_id)
     if target is None:
         sink.emit(
@@ -328,13 +331,14 @@ def apply_penalty(
             beneficiary=beneficiary,
             cause=cause,
             reason="dead",
+            **by_office,
         )
         return
-    sources = _sources(state, target)
+    drawn_from = sources(state, target)
     applied: dict[str, int] = {}
     destroyed: dict[str, int] = {}
     for item, qty in wanted.items():
-        taken, tools = _draw(state, sources, item, qty)
+        taken, tools = draw(state, drawn_from, item, qty)
         if not taken:
             continue
         applied[item] = taken
@@ -358,6 +362,7 @@ def apply_penalty(
         },
         beneficiary=beneficiary,
         cause=cause,
+        **by_office,
     )
     if destroyed:
         sink.emit("penalty_items_removed", target=target_id, law_id=law_id, destroyed=destroyed)

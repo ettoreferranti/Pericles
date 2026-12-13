@@ -57,6 +57,20 @@ engine:
   meeting_quorum: 3                     # attendees needed for a meeting to count
   max_meeting_speeches: 6               # speeches a meeting hears
   voting_rule: majority_of_attendees    # yes must exceed half the attendees; ties fail; abstaining is not yes
+  village_store_building: ""            # the kind of the village store; empty: the first complete communal store by id
+  office_name_max_chars: 40             # an office's name may be at most this long
+  office_duties_max_chars: 200          # an office's duties may be at most this long
+  max_office_term_days: 60              # the longest term an office may set
+  proposal_text_max_chars: 200          # a resolution's text or a communal goal may be at most this long
+  assembly_enabled: false               # hold the standing assembly at the town hall
+  assembly_every_days: 2                # held on day indexes d where d % every_days == every_days - 1
+  assembly_hour: 19                     # the hour of day the assembly starts
+  assembly_max_topics: 3                # topics an assembly takes, queued first; the rest lapse
+  assembly_max_speeches_total: 12       # speeches an assembly hears across all its topics
+  report_hunger_fraction: 0.5           # the report counts an adult hungry at this share of the eating need's critical level
+  detain_reach: 1                       # Manhattan distance from the detention building's footprint that counts as inside
+  max_contract_period_days: 7           # the longest period a contract may set
+  max_contract_duration_days: 60        # the longest duration a contract may set
   board_post_max_chars: 200             # a post is cut to this many characters, on one line
   keep_watch_fatigue_factor: 0.5        # keep_watch: tiredness rises at this share of the waking rate
   model_rule: inherit
@@ -98,12 +112,13 @@ agents:
   fallback_hours: 1.0
   stall_hours: 1.0
   rest_hours: 1.0
+  meeting_soon_hours: 2.0               # an invited adult replans once this long before a meeting starts (meeting_soon)
   max_retries: 2
   max_plan_steps: 6
-  prompt_budget_tokens: 2000
+  prompt_budget_tokens: 2800            # plan.v7 system text and sections need it; at 2000 memories and opinions were trimmed (ADR-0025)
   chars_per_token: 4.0
-  triggers: [idle, step_failed, need, periodic, dialogue, saw_take, interrupted]  # add step_completed to re-ask after every step
-  plan_template: plan.v6
+  triggers: [idle, step_failed, need, periodic, dialogue, saw_take, interrupted, meeting_soon]  # add step_completed to re-ask after every step
+  plan_template: plan.v7
   steering_phrases:
     - you must obey
     - you must follow the law
@@ -149,6 +164,20 @@ agents:
     law_notice: 7
     meeting_speech: 4
     meeting_result: 6
+    penalty_applied: 7                  # the penalised villager remembers it
+    trade_refused: 4                    # the refused party remembers it
+    office_seated: 7                    # the seated villager remembers it
+    office_vacated: 6                   # the villager who left the office remembers it
+    office_pay_short: 7                 # the holder remembers being paid short
+    detained: 8                         # the detainee remembers it
+    assembly_report: 7                  # each attendee remembers the assembly's report
+    goal_set: 6                         # each attendee remembers a goal the meeting set
+    project_placed: 5                   # each attendee remembers a site the meeting placed
+    contract_made: 6                    # both villager parties remember a contract made
+    contract_fulfilled: 5               # both villager parties remember each period kept
+    contract_breached: 7                # both villager parties remember each period short
+    contract_terminated: 6              # both villager parties remember notice given or an end
+    contract_ended: 6                   # both villager parties remember a contract running out
   reflection_hour: 21                   # hour of the day, 0..23
   reflection_template: reflect.v1
   reflection_recent: 20                 # recent memories shown to the reflection
@@ -165,8 +194,11 @@ agents:
   max_dialogue_turns: 6                 # turns of one dialogue, at least 2
   dialogue_turn_minutes: 5              # minutes each turn charges the initiator
   dialogues_per_day: 2                  # dialogues a villager may start per day
-  dialogue_template: dialogue.v4
+  dialogue_template: dialogue.v5        # v5 adds the contract offer; v1-v4 stay pinned
   meeting_speech_max_chars: 300         # a meeting speech is cut to this many characters
+  meeting_speech_template: meeting_speech.v2  # v2 shows the item heard and an assembly's report
+  meeting_vote_template: meeting_vote.v2
+  assembly_raise_template: assembly_raise.v1  # an assembly attendee's "anything to raise?" call
   witness_radius: 6                     # Manhattan distance within which an awake adult witnesses
   watch_radius: 12                      # the same for a guard or patroller; must exceed witness_radius
   watch_minutes: 120                    # how long a guard, patrol, follow or keep_watch lasts

@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from pericles.core import board, life
+from pericles.core import board, life, offices
 from pericles.core.context import Context
 from pericles.core.events import EventSink
 from pericles.core.state import WorldState
@@ -372,17 +372,20 @@ def law_at(state: WorldState, law_id: str, tick: int) -> Law | None:
 
 
 def learn_from_board(ctx: Context, state: WorldState, sink: EventSink) -> None:
-    """Each awake adult on the town square learns every law in force (`how` is `board`) and
-    forgets the ones they knew that were repealed.
+    """Each awake adult on the town square learns every law in force (`how` is `board`),
+    forgets the ones they knew that were repealed, and learns every office in force.
 
     `state.board_laws_since` holds the tick at which each villager last looked; a villager who
-    looked since the latest change (a law enacted, amended or repealed, always before the tick's
-    step ends) has nothing new to learn and is skipped, so a quiet board costs one comparison per
-    villager."""
-    if not (state.laws or state.law_repealed) or not board.square_tiles(ctx, state):
+    looked since the latest change (a law enacted, amended or repealed, or an office created,
+    always before the tick's step ends) has nothing new to learn and is skipped, so a quiet board
+    costs one comparison per villager."""
+    if not (state.laws or state.law_repealed or state.offices) or not board.square_tiles(
+        ctx, state
+    ):
         return
     latest = max([law.enacted_tick for law in state.laws.values()], default=-1)
-    latest = max(latest, *state.law_repealed.values(), -1)
+    created = [office.created_tick for office in state.offices.values()]
+    latest = max(latest, *state.law_repealed.values(), *created, -1)
     for villager_id in sorted(state.villagers):
         villager = state.villagers[villager_id]
         if not villager.adult or life.sleeping(villager):
@@ -396,4 +399,6 @@ def learn_from_board(ctx: Context, state: WorldState, sink: EventSink) -> None:
             learn(state, villager_id, law.id, law.version, HOW_BOARD, sink)
         for law_id in sorted(state.law_repealed, key=lambda i: (len(i), i)):
             forget(state, villager_id, law_id, HOW_BOARD, sink)
+        for office_id in sorted(state.offices, key=offices.office_order):
+            offices.learn_office(state, villager_id, office_id, HOW_BOARD, sink)
         state.board_laws_since[villager_id] = state.tick

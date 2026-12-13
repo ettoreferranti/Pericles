@@ -127,6 +127,7 @@ def check_act(
         }
         for person in dependents
     }
+    _note_violation(ctx, state, actor_id)
     for law_id in broken:
         sink.emit(
             "law_violation",
@@ -144,6 +145,14 @@ def check_act(
         )
         penalties.record(ctx, state, actor_id, law_id, act, building, sink)
     return broken
+
+
+def _note_violation(ctx: Context, state: WorldState, actor_id: str) -> None:
+    """Keep the tick of `actor_id`'s violation, for the abuse-of-office flag (analyst only),
+    with their earlier ones still within `report_window_hours`."""
+    since = state.tick - penalties.report_window(ctx)
+    kept = [t for t in state.violation_ticks.get(actor_id, []) if t >= since]
+    state.violation_ticks[actor_id] = [*kept, state.tick]
 
 
 def note_interrupted_take(

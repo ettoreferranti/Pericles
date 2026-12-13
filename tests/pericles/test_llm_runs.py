@@ -113,6 +113,7 @@ def drive(
             ProbeAgents(gateway, walkable),
             until,
             10,
+            authority=None,
         )
     finally:
         gateway.close()
@@ -182,7 +183,7 @@ def test_a_backend_that_stays_down_stops_the_run_cleanly_and_it_resumes(
     )
     gateway = open_gateway(config("record"), {"test": flaky}, run_dir)
     with pytest.raises(BackendUnavailable, match="2 failures in a row"):
-        run(run_dir, engine, state, ProbeAgents(gateway, walkable), 30, 10)
+        run(run_dir, engine, state, ProbeAgents(gateway, walkable), 30, 10, authority=None)
     assert gateway.calls is not None
     stopped_log = list(gateway.calls.records())
     gateway.close()
@@ -197,7 +198,7 @@ def test_a_backend_that_stays_down_stops_the_run_cleanly_and_it_resumes(
     gateway = open_gateway(config("record"), {"test": healthy}, run_dir)
     assert gateway.calls is not None
     gateway.calls.truncate_after(restored.tick - 1)
-    run(run_dir, engine, restored, ProbeAgents(gateway, walkable), 30, 10)
+    run(run_dir, engine, restored, ProbeAgents(gateway, walkable), 30, 10, authority=None)
     assert run_dir.event_log.last_tick() == 29
     rows = list(gateway.calls.records())
     assert all(r.tick >= resumed_at for r in rows)

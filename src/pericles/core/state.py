@@ -16,15 +16,23 @@ from pericles.core.modifiers import Modifier
 from pericles.core.nodes import Node
 
 if TYPE_CHECKING:
+    from pericles.core.contracts import Contract
     from pericles.core.laws import Law
     from pericles.core.lessons import Lesson
     from pericles.core.meetings import Meetings
+    from pericles.core.offices import Office
     from pericles.core.penalties import Pending
+    from pericles.core.permissions import Detention
     from pericles.core.promises import Promise
 
 
 def _optional_str(value: Any) -> str | None:
     return None if value is None else str(value)
+
+
+def _by_number(ident: str) -> tuple[int, str]:
+    """`office-2` before `office-10`."""
+    return (len(ident), ident)
 
 
 def _no_meetings() -> Meetings:
@@ -257,6 +265,23 @@ def _rng_from_json(data: Mapping[str, Any]) -> random.Random:
     return rng
 
 
+@dataclass(frozen=True)
+class Goal:
+    """A communal goal a meeting set (REQ-SOC-006 AC3), visible to all."""
+
+    id: str
+    text: str
+    meeting: str
+    tick: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "text": self.text, "meeting": self.meeting, "tick": self.tick}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Goal:
+        return cls(str(data["id"]), str(data["text"]), str(data["meeting"]), int(data["tick"]))
+
+
 @dataclass
 class WorldState:
     seed: int
@@ -291,6 +316,23 @@ class WorldState:
     pending_detection: list[Pending] = field(default_factory=list)
     # Meetings (M3c): the pending ones, each caller's last call and the day's call count.
     meetings: Meetings = field(default_factory=_no_meetings)
+    # Offices (M3d): those in force, who knows which (villager -> office ids, in id order), and
+    # the id counter. The board look in `board_laws_since` covers offices too.
+    offices: dict[str, Office] = field(default_factory=dict)
+    office_knowledge: dict[str, list[str]] = field(default_factory=dict)
+    next_office: int = 0
+    # Permissions (M3d): detentions by detainee; each office's `spend_communal` uses in the
+    # current window (office -> item -> [tick, qty] pairs); and each villager's `law_violation`
+    # ticks within `report_window_hours`, for the analyst's abuse-of-office flag only.
+    detentions: dict[str, Detention] = field(default_factory=dict)
+    spent: dict[str, dict[str, list[list[int]]]] = field(default_factory=dict)
+    violation_ticks: dict[str, list[int]] = field(default_factory=dict)
+    # Contracts (M3d): those in force, by id, and the id counter.
+    contracts: dict[str, Contract] = field(default_factory=dict)
+    next_contract: int = 0
+    # Communal goals set by meetings (M3d), by id, and the id counter.
+    goals: dict[str, Goal] = field(default_factory=dict)
+    next_goal: int = 0
 
     @classmethod
     def new(
@@ -356,14 +398,36 @@ class WorldState:
             "board_laws_since": dict(sorted(self.board_laws_since.items())),
             "pending_detection": [p.to_dict() for p in self.pending_detection],
             "meetings": self.meetings.to_dict(),
+            "offices": [self.offices[k].to_dict() for k in sorted(self.offices, key=_by_number)],
+            "office_knowledge": {
+                villager: list(known) for villager, known in sorted(self.office_knowledge.items())
+            },
+            "next_office": self.next_office,
+            "detentions": {k: self.detentions[k].to_dict() for k in sorted(self.detentions)},
+            "spent": {
+                office: {item: [list(use) for use in uses] for item, uses in sorted(by.items())}
+                for office, by in sorted(self.spent.items(), key=lambda kv: _by_number(kv[0]))
+            },
+            "violation_ticks": {
+                villager: list(ticks) for villager, ticks in sorted(self.violation_ticks.items())
+            },
+            "contracts": [
+                self.contracts[k].to_dict() for k in sorted(self.contracts, key=_by_number)
+            ],
+            "next_contract": self.next_contract,
+            "goals": [self.goals[k].to_dict() for k in sorted(self.goals, key=_by_number)],
+            "next_goal": self.next_goal,
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> WorldState:
+        from pericles.core.contracts import Contract
         from pericles.core.laws import Law
         from pericles.core.lessons import Lesson
         from pericles.core.meetings import Meetings
+        from pericles.core.offices import Office
         from pericles.core.penalties import Pending
+        from pericles.core.permissions import Detention
         from pericles.core.promises import Promise
 
         villagers = [Villager.from_dict(v) for v in data["villagers"]]
@@ -407,6 +471,30 @@ class WorldState:
             board_laws_since={str(v): int(t) for v, t in data.get("board_laws_since", {}).items()},
             pending_detection=[Pending.from_dict(x) for x in data.get("pending_detection", ())],
             meetings=Meetings.from_dict(data.get("meetings", {})),
+            offices={o.id: o for o in (Office.from_dict(x) for x in data.get("offices", ()))},
+            office_knowledge={
+                str(villager): [str(o) for o in known]
+                for villager, known in data.get("office_knowledge", {}).items()
+            },
+            next_office=int(data.get("next_office", 0)),
+            detentions={
+                str(k): Detention.from_dict(v) for k, v in data.get("detentions", {}).items()
+            },
+            spent={
+                str(office): {
+                    str(item): [[int(tick), int(qty)] for tick, qty in uses]
+                    for item, uses in by.items()
+                }
+                for office, by in data.get("spent", {}).items()
+            },
+            violation_ticks={
+                str(v): [int(t) for t in ticks]
+                for v, ticks in data.get("violation_ticks", {}).items()
+            },
+            contracts={c.id: c for c in (Contract.from_dict(x) for x in data.get("contracts", ()))},
+            next_contract=int(data.get("next_contract", 0)),
+            goals={g.id: g for g in (Goal.from_dict(x) for x in data.get("goals", ()))},
+            next_goal=int(data.get("next_goal", 0)),
         )
 
     def digest(self) -> str:

@@ -72,7 +72,7 @@ def view_of(registry: Registry, state: WorldState) -> View:
 
 
 def invite(state: WorldState, *who: str, at: int = 120, meeting: str = "meeting-1") -> Meeting:
-    called = Meeting(meeting, "b", "law", "A rule.", ENACT, at, "h0", list(who))
+    called = Meeting.single(meeting, "b", "law", "A rule.", ENACT, at, "h0", list(who))
     state.meetings.pending[meeting] = called
     return called
 
@@ -127,7 +127,10 @@ def test_call_meeting_and_attend_steps_valid(registry: Registry, make_world: Mak
     assert "topic" in (check(catalog, Step(action="rest", topic="law")) or "")
     assert "payload" in (check(catalog, Step(action="rest", payload={})) or "")
     with pytest.raises(ValidationError):
-        Step(action="call_meeting", target="h0", topic="election")
+        Step(action="call_meeting", target="h0", topic="feast")
+    # plan.v6 allows only law and sanction (plan.v7 adds the M3d topics)
+    v6 = catalog.for_template("plan.v6")
+    assert "law, sanction" in (check(v6, call_step(topic="election")) or "")
     # plan data is JSON, and empty fields are left out
     data = step_payload(call_step())
     assert json.loads(json.dumps(data))["payload"] == ENACT
@@ -237,7 +240,7 @@ def test_attend_walks_to_the_hall_and_waits_for_the_start(
     assert advance(
         view_of(registry, state), near, Step(action="attend", target="meeting-9"), Progress()
     ).failed
-    # nobody held it by the tick after its start
+    # still pending after its start tick (the engine closes it within that tick): stop waiting
     state.meetings.pending["meeting-1"].invited.append("a")
     state.tick = 122
     assert advance(view_of(registry, state), near, step, progress).done

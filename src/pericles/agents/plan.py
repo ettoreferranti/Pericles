@@ -13,8 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pericles.agents import rules
 from pericles.agents.view import View
+from pericles.core import offices
 from pericles.core.board import square_tiles
 from pericles.core.buildings import storage_capacity
+from pericles.core.contracts import ending
 from pericles.core.laws import RULE_ACTIONS
 from pericles.core.life import sleeping
 from pericles.core.meetings import payload_problem
@@ -44,6 +46,14 @@ Action = Literal[
     "post",
     "call_meeting",
     "attend",
+    "propose_topic",
+    "fine",
+    "confiscate",
+    "detain",
+    "release",
+    "spend_communal",
+    "resign",
+    "terminate_contract",
 ]
 ACTIONS: tuple[str, ...] = typing.get_args(Action)
 # What a report, accusation or accusation post says someone did (REQ-SOC-012). Defined here,
@@ -54,24 +64,82 @@ CLAIM_ACTS: tuple[str, ...] = typing.get_args(ClaimAct)
 M3B_CLAIM_ACTS: tuple[str, ...] = tuple(a for a in CLAIM_ACTS if a != "broke_law")
 LAW_ACTIONS = frozenset({"call_meeting", "attend"})
 LAW_FIELDS = ("law_id", "topic", "payload")
+# What a meeting or the assembly decides (`core.meetings.TOPICS`; a test asserts they match)
+Topic = Literal["proposal", "law", "office", "election", "project", "sanction", "contract"]
+TOPIC_NAMES: tuple[str, ...] = typing.get_args(Topic)
+# The actions and step fields of the assembly and institutions: plan.v7 and later only (M3d)
+INSTITUTION_ACTIONS = frozenset(
+    {
+        "propose_topic",
+        "fine",
+        "confiscate",
+        "detain",
+        "release",
+        "spend_communal",
+        "resign",
+        "terminate_contract",
+    }
+)
+INSTITUTION_FIELDS = ("office", "contract", "hours", "place")
+# The office permission each permission action needs (`release` is a use of `detain`)
+PERMISSION_OF = {
+    "fine": "fine",
+    "confiscate": "confiscate",
+    "detain": "detain",
+    "release": "detain",
+    "spend_communal": "spend_communal",
+}
+NO_OFFICE = "you hold no office that allows it"
+# The one action that takes each new field
+FIELD_ACTION = {
+    "office": "resign",
+    "contract": "terminate_contract",
+    "hours": "detain",
+    "place": "detain",
+}
 LAWS_FROM = 6  # the first plan template version with laws, meetings and broke_law claims
+INSTITUTIONS_FROM = 7  # the first with the assembly, offices, contracts and goals (M3d)
+
+
+def _plan_from(version: str, first: int) -> bool:
+    head, _, number = version.rpartition(".v")
+    return head == "plan" and number.isdigit() and int(number) >= first
 
 
 def uses_law_vocabulary(version: str) -> bool:
     """Whether the plan template `version` (plan.vN) has the law vocabulary: from plan.v6."""
-    head, _, number = version.rpartition(".v")
-    return head == "plan" and number.isdigit() and int(number) >= LAWS_FROM
+    return _plan_from(version, LAWS_FROM)
+
+
+def uses_institutions(version: str) -> bool:
+    """Whether the plan template `version` (plan.vN) shows the assembly, offices, contracts,
+    goals and the last report: from plan.v7."""
+    return _plan_from(version, INSTITUTIONS_FROM)
 
 
 CLAIM_FIELDS = ("accusation", "about", "act", "victim", "law_id")
-NO_TARGET = frozenset({"sleep", "rest", "go_home", "move_in", "keep_watch", "post"})
+NO_TARGET = frozenset(
+    {
+        "sleep",
+        "rest",
+        "go_home",
+        "move_in",
+        "keep_watch",
+        "post",
+        "propose_topic",
+        "resign",
+        "terminate_contract",
+    }
+)
 # Free text goes in `text`, never in a target (ADR-0021 Am. 3)
-HAS_TEXT = frozenset({"post", "call_meeting"})
+HAS_TEXT = frozenset({"post", "call_meeting", "propose_topic"})
 HAS_CLAIM = frozenset({"post"})  # the actions that may carry an accusation
-MEETING_TOPICS = ("law", "sanction")
+HAS_TOPIC = ("call_meeting", "propose_topic")  # the actions that take a topic and payload
+MEETING_TOPICS = ("law", "sanction")  # the topics of plan.v6
 OPTIONAL_TARGET = frozenset({"eat", "store"})
 UNLISTED = frozenset({"store"})  # accepts any item id in the packs; listing them all is noise
-HAS_ITEM = frozenset({"give"})  # takes a villager as target and an item in `item`
+# Take a target (a villager, or a site for spend_communal) and an item in `item`
+HAS_ITEM = frozenset({"give", "fine", "confiscate", "spend_communal"})
 # Actions whose target may be a store (then `item` names what to take or eat; ADR-0021 Am. 3)
 AT_STORE = frozenset({"take", "eat"})
 WATCH_ACTIONS = frozenset({"guard", "patrol", "follow", "keep_watch"})
@@ -113,12 +181,29 @@ USAGE = {
     'A sanction payload is {"accused", "act", "victim", "law_id", "penalty"}, law_id being '
     "null unless act is broke_law",
     "attend": "attend <meeting>: walk to the meeting's town hall and wait there until it starts",
+    # plan.v7: its system text describes these and the topics, once; each line only says
+    # which fields the action takes
+    "propose_topic": "propose_topic: with topic, text and payload",
+    "fine": "fine <villager> <item> [qty]",
+    "confiscate": "confiscate <villager> <item> [qty]",
+    "detain": "detain <villager>: with place and hours",
+    "release": "release <villager>",
+    "spend_communal": "spend_communal <villager or site> <item> [qty]",
+    "resign": "resign",
+    "terminate_contract": "terminate_contract",
 }
 # What plan.v6 says of `post` in place of USAGE's text, which is plan.v5's
 POST_LAW_USAGE = USAGE["post"][: USAGE["post"].index("act to ")] + (
     "act to took_from, broke_promise, broke_law or other, and victim to who it was done to (or "
     "null); for broke_law, set law_id to a law you know"
 )
+# What plan.v7 says of `call_meeting`: its system text gives the topics and their payloads
+CALL_MEETING_V7_USAGE = (
+    "call_meeting <town hall>: walk to the town hall and call a meeting; put the notice in "
+    "text, with topic and payload"
+)
+# The ids a `NO_TARGET` action takes in its own field, shown on its line in plan.v7
+FIELD_LISTS = {"resign": ("office", "seats"), "terminate_contract": ("contract", "contracts")}
 
 
 class Step(BaseModel):
@@ -135,16 +220,21 @@ class Step(BaseModel):
     act: ClaimAct | None = None
     victim: str | None = None
     law_id: str | None = None  # an accusation that someone broke this law
-    # only for `call_meeting` (REQ-SOC-005): what the meeting is about, and what is proposed
-    topic: Literal["law", "sanction"] | None = None
+    # only for `call_meeting` (REQ-SOC-005) and `propose_topic` (REQ-SOC-024): what the meeting
+    # is about, and what is proposed; plan.v6 allows only law and sanction
+    topic: Topic | None = None
     payload: dict[str, Any] | None = None
+    office: str | None = None  # only for `resign`: the office whose seat is left
+    contract: str | None = None  # only for `terminate_contract`
+    hours: float | None = Field(default=None, gt=0)  # only for `detain`: how long
+    place: str | None = None  # only for `detain`: the building the target is held at
 
 
 def step_payload(step: Step) -> dict[str, Any]:
-    """`step` as event and snapshot data; `text`, the claim fields, `topic` and `payload` appear
-    only on a step that has them."""
+    """`step` as event and snapshot data; `text`, the claim fields, `topic`, `payload` and the
+    institution fields appear only on a step that has them."""
     data = step.model_dump(mode="json")
-    for key in ("text", "topic", "payload", *CLAIM_FIELDS):
+    for key in ("text", "topic", "payload", *CLAIM_FIELDS, *INSTITUTION_FIELDS):
         if data[key] is None:
             del data[key]
     return data
@@ -177,24 +267,52 @@ class Catalog:
     )
     # False for a plan.v5 or earlier prompt, which keeps its M3b vocabulary (see for_template)
     law_vocabulary: bool = True
+    seats: tuple[str, ...] = ()  # the offices whose seat the villager holds, for `resign`
+    contracts: tuple[str, ...] = ()  # the contracts the villager is a party to
+    places: tuple[str, ...] = ()  # the complete buildings, where `detain` may hold someone
+    # False for a plan.v6 or earlier prompt, which has no institutions (see for_template)
+    institutions: bool = True
 
     def for_template(self, version: str) -> Catalog:
         """This catalog as the plan template `version` presents it."""
-        return replace(self, law_vocabulary=uses_law_vocabulary(version))
+        return replace(
+            self,
+            law_vocabulary=uses_law_vocabulary(version),
+            institutions=uses_institutions(version),
+        )
+
+    def offered(self, action: str) -> bool:
+        """Whether this catalog's template has `action` at all."""
+        if action in LAW_ACTIONS:
+            return self.law_vocabulary
+        return action not in INSTITUTION_ACTIONS or self.institutions
+
+    def topics(self) -> tuple[str, ...]:
+        """The topics this catalog's template allows."""
+        return TOPIC_NAMES if self.institutions else MEETING_TOPICS
+
+    def _usage(self, action: str) -> str:
+        if action == "post" and self.law_vocabulary:
+            return POST_LAW_USAGE
+        if action == "call_meeting" and self.institutions:
+            return CALL_MEETING_V7_USAGE
+        return USAGE[action]
 
     def lines(self) -> list[str]:
         out = []
         for action in ACTIONS:
-            if action in self.unavailable or (not self.law_vocabulary and action in LAW_ACTIONS):
+            if action in self.unavailable or not self.offered(action):
                 continue
             valid = self.targets.get(action, ())
             needs_target = action not in NO_TARGET and action not in OPTIONAL_TARGET
             if needs_target and not valid:
                 continue
-            usage = POST_LAW_USAGE if action == "post" and self.law_vocabulary else USAGE[action]
-            line = f"- {usage}"
+            line = f"- {self._usage(action)}"
             if valid and action not in UNLISTED:
                 line += f"; targets: {', '.join(valid)}"
+            if action in FIELD_LISTS:
+                name, attr = FIELD_LISTS[action]
+                line += f"; {name}: {', '.join(getattr(self, attr))}"
             out.append(line)
         return out
 
@@ -290,6 +408,14 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
         "call_meeting": view.town_halls(),
         "attend": tuple(m.id for m in view.meetings_for(villager)),
     }
+    others = tuple(sorted(v for v in state.villagers if v != villager.id))
+    targets |= {
+        "fine": others,
+        "confiscate": others,
+        "detain": tuple(o.id for o in in_sight),
+        "release": tuple(sorted(v for v in state.detentions if v != villager.id)),
+        "spend_communal": (*sorted(state.villagers), *(b.id for b in view.sites())),
+    }
     unavailable = {}
     hunger, eat_at = view.level(villager, "eat"), view.config.act_at["eat"]
     if hunger < eat_at:  # the executor refuses to eat below act_at (ADR-0018 §3)
@@ -305,6 +431,23 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
     limit = view.config.dialogues_per_day
     if started_today >= limit:
         unavailable["talk"] = talk_limit(limit, started_today)
+    if not ctx.config.assembly_enabled:
+        unavailable["propose_topic"] = "there is no village assembly"
+    elif view.queued_topic(villager) is not None:
+        unavailable["propose_topic"] = "you already have a topic queued for the next assembly"
+    for action, kind in PERMISSION_OF.items():
+        if not offices.holds(state, villager.id, kind):
+            unavailable[action] = NO_OFFICE
+    seats = tuple(dict.fromkeys(office.id for office, _ in view.own_seats(villager)))
+    if not seats:
+        unavailable["resign"] = "you hold no office"
+    days = ctx.config.calendar.ticks_per_day
+    party_to = view.contracts_of(villager)
+    contracts = tuple(c.id for c in party_to if not ending(c, state.tick, days))
+    if not party_to:
+        unavailable["terminate_contract"] = "you are party to no contract"
+    elif not contracts:
+        unavailable["terminate_contract"] = "your contracts are ending already"
     known = {*state.villagers, *state.dead}
     return Catalog(
         targets,
@@ -314,7 +457,10 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
         tuple(sorted(known - {villager.id})),
         tuple(sorted(known)),
         tuple(law.id for law in view.known_laws(villager)),
-        partial(payload_problem, ctx, state),
+        partial(payload_problem, ctx, state, proposer=villager.id),
+        seats=seats,
+        contracts=contracts,
+        places=tuple(sorted(b.id for b in state.buildings.values() if b.complete)),
     )
 
 
@@ -353,16 +499,60 @@ def _claim_problem(step: Step, i: int, catalog: Catalog) -> str | None:
 
 
 def _meeting_problem(step: Step, i: int, catalog: Catalog) -> str | None:
-    """Why the topic and payload of `step` are wrong, or None (REQ-SOC-005)."""
-    if step.action != "call_meeting":
+    """Why the topic and payload of `step` are wrong, or None (REQ-SOC-005, REQ-SOC-024)."""
+    if step.action not in HAS_TOPIC:
         given = [k for k in ("topic", "payload") if getattr(step, k) is not None]
-        return f"steps[{i}].{given[0]}: only call_meeting takes {given[0]}" if given else None
-    if step.topic is None:
-        return f"steps[{i}].topic: call_meeting needs topic, one of {', '.join(MEETING_TOPICS)}"
-    if step.payload is None:
-        return f"steps[{i}].payload: call_meeting needs payload, what is proposed"
-    problem = catalog.payload_check(step.topic, step.payload) if catalog.payload_check else None
+        if not given:
+            return None
+        takers = [a for a in HAS_TOPIC if catalog.offered(a)]
+        if not takers:
+            return f"steps[{i}].{given[0]}: no action you can use takes {given[0]}"
+        verb = "takes" if len(takers) == 1 else "take"
+        return f"steps[{i}].{given[0]}: only {' and '.join(takers)} {verb} {given[0]}"
+    topics = catalog.topics()
+    if step.topic not in topics:
+        return f"steps[{i}].topic: {step.action} needs topic, one of {', '.join(topics)}"
+    payload = _proposed(step)
+    if payload is None:
+        return f"steps[{i}].payload: {step.action} needs payload, what is proposed"
+    problem = catalog.payload_check(step.topic, payload) if catalog.payload_check else None
     return None if problem is None else f"steps[{i}].payload: {problem}"
+
+
+def _proposed(step: Step) -> dict[str, Any] | None:
+    """What `step` proposes: its payload, or `{}` for a proposal that left it out (a
+    resolution takes none)."""
+    if step.payload is None and step.topic == "proposal":
+        return {}
+    return step.payload
+
+
+def _institution_problem(step: Step, i: int, catalog: Catalog) -> str | None:
+    """Why the office, contract, hours or place of `step` are wrong, or None (M3d)."""
+    for name in INSTITUTION_FIELDS:
+        owner = FIELD_ACTION[name]
+        if getattr(step, name) is not None and step.action != owner:
+            if not catalog.institutions:
+                return f"steps[{i}].{name}: no action you can use takes {name}"
+            return f"steps[{i}].{name}: only {owner} takes {name}"
+    if step.action == "resign" and step.office not in catalog.seats:
+        return f"steps[{i}].office: resign needs office, one of {_listing(catalog.seats)}"
+    if step.action == "terminate_contract" and step.contract not in catalog.contracts:
+        valid = _listing(catalog.contracts)
+        return f"steps[{i}].contract: terminate_contract needs contract, one of {valid}"
+    if step.action == "detain":
+        if step.hours is None:
+            return f"steps[{i}].hours: detain needs hours"
+        if step.place not in catalog.places:
+            return f"steps[{i}].place: detain needs place, a building id; got {step.place!r}"
+    return None
+
+
+def _item_takers(catalog: Catalog) -> str:
+    """Which actions take an item, as plan.v6 and earlier (give alone) or plan.v7 say it."""
+    if not catalog.institutions:
+        return "only give does"
+    return "only give, fine, confiscate, spend_communal, and take or eat at a store do"
 
 
 def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
@@ -372,12 +562,16 @@ def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
     for i, step in enumerate(plan.steps):
         where = f"steps[{i}].target"
         if step.item is not None and step.action not in HAS_ITEM | AT_STORE:
-            return f"steps[{i}].item: {step.action} takes no item (only give does)"
+            return f"steps[{i}].item: {step.action} takes no item ({_item_takers(catalog)})"
         if step.action in HAS_TEXT and not (step.text and step.text.strip()):
             return f"steps[{i}].text: {step.action} needs the notice in text"
-        if not catalog.law_vocabulary and step.action in LAW_ACTIONS:
+        if not catalog.offered(step.action):
             return f"steps[{i}].action: {step.action} is not an action you can use"
-        problem = _claim_problem(step, i, catalog) or _meeting_problem(step, i, catalog)
+        problem = (
+            _claim_problem(step, i, catalog)
+            or _meeting_problem(step, i, catalog)
+            or _institution_problem(step, i, catalog)
+        )
         if problem is not None:
             return problem
         # hunger rises while earlier steps run, so `eat` is only checked as the first step
@@ -466,22 +660,47 @@ def nullable_enum(values: Sequence[str], limit: int, original: Mapping[str, Any]
     return {"anyOf": [{"enum": list(values)}, {"type": "null"}]}
 
 
+def _in_schema(catalog: Catalog, action: str) -> bool:
+    """Whether `action`'s targets go into the schema's target enum: an institution action's
+    only when its template offers it and the villager can use it now, so neither a plan.v6
+    schema nor a non-holder's gains any (REQ-SOC-018 AC5). Other actions' targets stay, as
+    before M3d."""
+    if action not in INSTITUTION_ACTIONS:
+        return True
+    return catalog.offered(action) and action not in catalog.unavailable
+
+
 def plan_schema(catalog: Catalog, limit: int) -> dict[str, Any]:
     """`Plan`'s JSON schema with each step's target and item limited to what `catalog` allows
     (ADR-0021 §2). Constrained decoding then cannot invent an id; `check_plan` stays the
     authority on which action takes which target."""
     schema = copy.deepcopy(Plan.model_json_schema())
     props = schema["$defs"]["Step"]["properties"]
-    targets = sorted({t for valid in catalog.targets.values() for t in valid})
+    targets = sorted(
+        {
+            t
+            for action, valid in catalog.targets.items()
+            if _in_schema(catalog, action)
+            for t in valid
+        }
+    )
     props["target"] = nullable_enum(targets, limit, props["target"])
     props["item"] = nullable_enum(sorted(catalog.items), limit, props["item"])
     props["about"] = nullable_enum(sorted(catalog.villagers), limit, props["about"])
     props["victim"] = nullable_enum(sorted(catalog.victims), limit, props["victim"])
+    props["action"]["enum"] = [a for a in props["action"]["enum"] if catalog.offered(a)]
+    if not catalog.institutions:  # plan.v6 and earlier keep their schema (REQ-SOC-018 AC5)
+        for name in INSTITUTION_FIELDS:
+            del props[name]
+        props["topic"]["anyOf"][0]["enum"] = list(MEETING_TOPICS)
+    else:
+        props["office"] = nullable_enum(catalog.seats, limit, props["office"])
+        props["contract"] = nullable_enum(catalog.contracts, limit, props["contract"])
+        props["place"] = nullable_enum(catalog.places, limit, props["place"])
     if not catalog.law_vocabulary:
         props["act"]["anyOf"][0]["enum"] = list(M3B_CLAIM_ACTS)
         for name in LAW_FIELDS:
             del props[name]
-        props["action"]["enum"] = [a for a in props["action"]["enum"] if a not in LAW_ACTIONS]
         return schema
     props["law_id"] = nullable_enum(sorted(catalog.laws), limit, props["law_id"])
     return schema

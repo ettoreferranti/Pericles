@@ -7,7 +7,15 @@ from typing import Any
 import pytest
 
 from pericles.agents.config import AgentConfig
-from pericles.agents.dialogue import Dialogues, Talk, Turn, apply_turn, check_turn, turn_schema
+from pericles.agents.dialogue import (
+    Dialogues,
+    Talk,
+    Turn,
+    apply_turn,
+    check_turn,
+    turn_schema,
+    uses_law_vocabulary,
+)
 from pericles.agents.prompt import load_template
 from pericles.agents.social import Social
 from pericles.agents.view import View
@@ -119,8 +127,8 @@ def test_dialogue_v3_schema_is_unchanged_and_v4_adds_the_law_fields() -> None:
 
 
 def test_dialogue_v4_template_exists_and_v3_does_not_mention_laws() -> None:
-    """The default dialogue template is v4; v3 keeps its M3b text."""
-    assert AgentConfig().dialogue_template == "dialogue.v4"
+    """dialogue.v4 has laws (the default from v4 on); v3 keeps its M3b text."""
+    assert uses_law_vocabulary(AgentConfig().dialogue_template)
     new = load_template("dialogue.v4", ("system", "user", "retry"))
     assert "inform_law" in new.system.template and "law_id" in new.system.template
     old = load_template("dialogue.v3", ("system", "user", "retry"))
@@ -209,8 +217,8 @@ def test_partner_inform_law_teaches_the_initiator(world: WorldState, registry: R
 def test_speaker_outside_the_conversation_is_rejected(
     world: WorldState, registry: Registry
 ) -> None:
-    """AC1: an outcome naming a speaker who is neither party rejects the Converse."""
+    """AC1: an outcome naming a speaker who is neither party is dropped alone."""
     events = _talk(world, registry, (ClaimOutcome("a", "other", speaker="c"),))
-    (rejected,) = [e.data for e in events if e.kind == "intent_rejected"]
+    (rejected,) = [e.data for e in events if e.kind == "outcome_rejected"]
     assert rejected["reason"] == "bad_speaker"
     assert not [e for e in events if e.kind == "claim_made"]
