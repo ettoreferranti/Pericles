@@ -97,8 +97,12 @@ def schedule(ctx: Context, state: WorldState, sink: EventSink) -> None:
         f"meeting-{meetings.next_meeting}", VILLAGE, at_tick, where, invited, [], True
     )
     meetings.pending[meeting.id] = meeting
+    calendar = ctx.config.calendar
+    year = calendar.time_of(at_tick).year
+    # named as the villager's calendar line names a day: 1-based within a 1-based year (R27)
     text = (
-        f"The village assembly meets at the town hall {where} on day {day}, "
+        f"The village assembly meets at the town hall {where} on day "
+        f"{day % calendar.days_per_year + 1} of year {year + 1}, "
         f"hour {ctx.config.assembly_hour}."
     )
     sink.emit(

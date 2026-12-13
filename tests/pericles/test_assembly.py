@@ -8,6 +8,7 @@ import pytest
 
 from pericles.core import assembly, inspection, meetings, offices
 from pericles.core.buildings import Building, Ownership
+from pericles.core.calendar import Calendar, Season
 from pericles.core.config import EngineConfig
 from pericles.core.content.registry import Registry
 from pericles.core.engine import Engine
@@ -101,10 +102,27 @@ def yes(item: str, voters: str = "abcde") -> Hearing:
 
 
 @pytest.mark.req("REQ-SOC-024")
+def test_assembly_notice_day_is_within_its_year(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1 (R27): in a 3-day year, the assembly on day index 3 is noticed as day 1 of year 2,
+    the same numbering as the villager's "It is …, day 1 of year 2" line."""
+    calendar = Calendar(seasons=(Season("year", 3),))
+    engine = Engine(registry, EngineConfig(**CFG, calendar=calendar))
+    state = world(make_world)
+    state.tick = 3 * DAY + 19 * 60 - NOTICE
+    sink = EventSink(state.tick)
+    assembly.schedule(engine.context, state, sink)
+    (called,) = [dict(e.data) for e in sink.events if e.kind == "meeting_called"]
+    assert called["text"] == (
+        "The village assembly meets at the town hall h0 on day 1 of year 2, hour 19."
+    )
+
+
+@pytest.mark.req("REQ-SOC-024")
 def test_assembly_called_on_schedule(registry: Registry, make_world: MakeWorld) -> None:
     """AC1: with `assembly_every_days` 2 the assembly is called on day indexes 1 and 3, the
     meeting notice before `assembly_hour`, by the village: every living model adult is
-    invited, it is posted on the board, and it touches no cooldown or daily count."""
+    invited, it is posted on the board, and it touches no cooldown or daily count. The notice
+    names the day as the villager's calendar line does: 1-based day of a 1-based year (R27)."""
     state, engine = world(make_world), Engine(registry, CONFIG)
     called: list[tuple[int, dict[str, Any]]] = []
     for tick in range(4 * DAY):
@@ -117,7 +135,7 @@ def test_assembly_called_on_schedule(registry: Registry, make_world: MakeWorld) 
         "meeting": "meeting-1",
         "caller": "village",
         "topic": None,
-        "text": "The village assembly meets at the town hall h0 on day 1, hour 19.",
+        "text": "The village assembly meets at the town hall h0 on day 2 of year 1, hour 19.",
         "payload": {},
         "at_tick": AT,
         "town_hall": "h0",
@@ -125,6 +143,9 @@ def test_assembly_called_on_schedule(registry: Registry, make_world: MakeWorld) 
         "assembly": True,
     }
     assert called[1][1]["at_tick"] == 3 * DAY + 19 * 60
+    assert called[1][1]["text"] == (
+        "The village assembly meets at the town hall h0 on day 4 of year 1, hour 19."
+    )
     pending = state.meetings.pending["meeting-1"]
     assert pending.assembly and pending.caller == "village" and pending.agenda == []
     assert state.meetings.last_call == {} and state.meetings.call_ticks == []
@@ -132,7 +153,7 @@ def test_assembly_called_on_schedule(registry: Registry, make_world: MakeWorld) 
     state.tick = AT - NOTICE
     events = engine.step(state, [])[1]  # the engine calls it too, and pins the notice
     assert [(p["actor"], p["text"]) for p in of(events, "board_posted")] == [
-        ("village", "The village assembly meets at the town hall h0 on day 1, hour 19.")
+        ("village", "The village assembly meets at the town hall h0 on day 2 of year 1, hour 19.")
     ]
     del state.buildings["h0"]
     state.tick = AT - NOTICE
