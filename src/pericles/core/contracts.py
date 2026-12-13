@@ -9,11 +9,13 @@ and then their household stores; each party is then `contract_fulfilled` or `con
 with its shortfall, and the next period starts afresh. Only whole periods are judged.
 
 A contract runs to its `end_tick` (`contract_ended`), or until a villager party terminates it:
-at will it ends at once; with notice it ends after the notice, or at its own end if sooner. A
-party's death ends it at once. Each termination is `contract_terminated`, `early` when the
-contract would otherwise have run longer. Judgements, terminations and ends name both `parties`,
-so each party can be told of them after the contract is gone; a termination names the tick the
-contract ends (`end_tick`: now, or when the notice runs out).
+at will it ends at once; with notice it ends after the notice. One that ends within its notice
+anyway (notice already given, or its own end sooner) is `ending` and refused
+`already_ending`, so a notice is given at most once. A party's death ends it at once. Each
+termination is `contract_terminated`, `early` when the contract would otherwise have run
+longer. Judgements, terminations and ends name both `parties`, so each party can be told of them
+after the contract is gone; a termination names the tick the contract ends (`end_tick`: now, or
+when the notice runs out).
 """
 
 from __future__ import annotations
@@ -213,6 +215,13 @@ def credit_deposit(
         credit(state, actor, VILLAGE, ((item, qty),))
 
 
+def ending(contract: Contract, tick: int, ticks_per_day: int) -> bool:
+    """Whether `contract`, which has notice, ends within its notice from `tick` anyway: notice
+    was given already, or it runs out sooner. At-will contracts end at once, so never are."""
+    notice, end = contract.notice_days, contract.end_tick
+    return notice is not None and end is not None and end <= tick + notice * ticks_per_day
+
+
 def terminate(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) -> None:
     """A villager party ends a contract by its terms: at will now, with notice after it."""
     assert isinstance(intent, TerminateContract)
@@ -221,11 +230,12 @@ def terminate(ctx: Context, state: WorldState, intent: Intent, sink: EventSink) 
         return reject(sink, intent, "unknown_contract")
     if intent.actor not in contract.parties:
         return reject(sink, intent, "not_party")
+    days = ctx.config.calendar.ticks_per_day
+    if ending(contract, state.tick, days):
+        return reject(sink, intent, "already_ending")
     end = state.tick
     if contract.notice_days is not None:
-        end = state.tick + contract.notice_days * ctx.config.calendar.ticks_per_day
-        if contract.end_tick is not None:
-            end = min(end, contract.end_tick)
+        end = state.tick + contract.notice_days * days
     early = contract.end_tick is None or contract.end_tick > end
     sink.emit(
         "contract_terminated",

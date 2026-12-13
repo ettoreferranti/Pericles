@@ -443,10 +443,11 @@ def test_village_breach_without_store(registry: Registry, make_world: MakeWorld)
 
 @pytest.mark.req("REQ-SOC-019")
 def test_terminate_at_will_and_with_notice(registry: Registry, make_world: MakeWorld) -> None:
-    """AC4: a party ends an at-will contract at once; with notice, it ends after the notice or
-    at its own end if sooner. Ending before the agreed end is `early`. Only a villager party may
-    terminate; each termination names the tick it ends. A contract that runs its course ends with
-    `contract_ended`."""
+    """AC4: a party ends an at-will contract at once; with notice, it ends after the notice.
+    Ending before the agreed end is `early`. Only a villager party may terminate; each
+    termination names the tick it ends. A contract already ending by then (notice given, or its
+    own end sooner) is refused `already_ending`, with no second `contract_terminated`. A
+    contract that runs its course ends with `contract_ended`."""
     eng = engine(registry)
     state = village(make_world)
     deal = terms({"berries": 1}, {"wood": 1}, duration_days=3)
@@ -494,17 +495,14 @@ def test_terminate_at_will_and_with_notice(registry: Registry, make_world: MakeW
         ("b", "not_party")
     ]
     assert state.contracts[notice].end_tick == 1 + DAY
-    events = step(eng, state, TerminateContract("a", short, "x"))  # tick 2: 2 + 16 > its end 8
-    assert of(events, "contract_terminated") == [
-        {
-            "contract_id": short,
-            "by": "a",
-            "reason": "x",
-            "early": False,
-            "parties": ["a", VILLAGE],
-            "end_tick": DAY,
-        }
-    ]
+    # ticks 2 and 3: notice on `notice` was given already; `short` ends at 8, before 3 + 16
+    for contract in (notice, short):
+        events = step(eng, state, TerminateContract("a", contract, "again"))
+        assert not of(events, "contract_terminated")
+        assert [(d["actor"], d["reason"]) for d in of(events, "intent_rejected")] == [
+            ("a", "already_ending")
+        ]
+    assert state.contracts[notice].end_tick == 1 + DAY
     assert state.contracts[short].end_tick == DAY
     events = run_to(eng, state, DAY)
     assert of(events, "contract_ended") == [{"contract_id": short, "parties": ["a", VILLAGE]}]
@@ -516,6 +514,27 @@ def test_terminate_at_will_and_with_notice(registry: Registry, make_world: MakeW
     events = step(eng, state)  # tick 9: the notice runs out
     assert of(events, "contract_ended") == [{"contract_id": notice, "parties": ["a", "b"]}]
     assert not state.contracts
+
+
+@pytest.mark.req("REQ-SOC-019")
+def test_notice_boundary_against_own_end(registry: Registry, make_world: MakeWorld) -> None:
+    """AC4: a 2-day contract with 1 day's notice may be terminated one tick before its notice
+    would reach its own end (early, ending then); at exactly that tick it is `already_ending`."""
+    eng = engine(registry)
+    state = village(make_world)
+    late = make(eng, state, "a", "b", terms({"berries": 1}, {}, duration_days=2, notice_days=1))
+    soon = make(eng, state, "a", "b", terms({"berries": 1}, {}, duration_days=2, notice_days=1))
+    run_to(eng, state, DAY - 2)
+    events = step(eng, state, TerminateContract("a", late, "x"))  # tick DAY - 1
+    assert [
+        (d["contract_id"], d["early"], d["end_tick"]) for d in of(events, "contract_terminated")
+    ] == [(late, True, 2 * DAY - 1)]
+    events = step(eng, state, TerminateContract("b", soon, "x"))  # tick DAY: DAY + DAY == its end
+    assert not of(events, "contract_terminated")
+    assert [(d["actor"], d["reason"]) for d in of(events, "intent_rejected")] == [
+        ("b", "already_ending")
+    ]
+    assert state.contracts[soon].end_tick == 2 * DAY
 
 
 @pytest.mark.req("REQ-SOC-019")

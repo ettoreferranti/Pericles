@@ -220,7 +220,7 @@ def test_permission_actions_only_for_holders(registry: Registry, make_world: Mak
     a holder of the matching permission (release with detain); to anyone else each is
     unavailable with "you hold no office that allows it". The holder's steps send the intents,
     with the step text as the reason and qty 1 when left out. resign and terminate_contract
-    take one of the villager's own seats and contracts."""
+    take one of the villager's own seats and contracts, a contract already under notice not."""
     state = world(make_world)
     plain = catalog_for(view_of(registry, state), state.villagers["c"]).for_template("plan.v7")
     for action in PERMISSION_ACTIONS:
@@ -287,6 +287,14 @@ def test_permission_actions_only_for_holders(registry: Registry, make_world: Mak
         "steps[0].contract: terminate_contract needs contract, one of contract-1"
     )
     assert run(view, ana, end) == TerminateContract("a", "contract-1", "Too dear.")
+    # a contract under notice is not offered again (its end is within its notice from now)
+    day = view.ctx.config.calendar.ticks_per_day
+    state.contracts["contract-1"].notice_days = 1
+    state.contracts["contract-1"].end_tick = state.tick + day
+    under = catalog_for(view_of(registry, state), ana).for_template("plan.v7")
+    assert under.unavailable["terminate_contract"] == "your contracts are ending already"
+    state.contracts["contract-1"].end_tick = state.tick + day + 1
+    assert check(catalog_for(view_of(registry, state), ana).for_template("plan.v7"), end) is None
     # the schema limits the new ids to the villager's own
     props = plan_schema(catalog, 50)["$defs"]["Step"]["properties"]
     assert props["office"] == {"anyOf": [{"enum": [oid]}, {"type": "null"}]}

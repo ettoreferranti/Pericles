@@ -16,6 +16,7 @@ from pericles.agents.view import View
 from pericles.core import offices
 from pericles.core.board import square_tiles
 from pericles.core.buildings import storage_capacity
+from pericles.core.contracts import ending
 from pericles.core.laws import RULE_ACTIONS
 from pericles.core.life import sleeping
 from pericles.core.meetings import payload_problem
@@ -440,9 +441,13 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
     seats = tuple(dict.fromkeys(office.id for office, _ in view.own_seats(villager)))
     if not seats:
         unavailable["resign"] = "you hold no office"
-    contracts = tuple(c.id for c in view.contracts_of(villager))
-    if not contracts:
+    days = ctx.config.calendar.ticks_per_day
+    party_to = view.contracts_of(villager)
+    contracts = tuple(c.id for c in party_to if not ending(c, state.tick, days))
+    if not party_to:
         unavailable["terminate_contract"] = "you are party to no contract"
+    elif not contracts:
+        unavailable["terminate_contract"] = "your contracts are ending already"
     known = {*state.villagers, *state.dead}
     return Catalog(
         targets,
