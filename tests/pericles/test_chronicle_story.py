@@ -5,15 +5,15 @@ from typing import Any
 
 import pytest
 
-from pericles.analysis.chronicle.load import Calendar
-from pericles.analysis.chronicle.story import (
+from pericles.analysis.chronicle.common import (
     KINDS,
     ROUTINE_KINDS,
     TROUBLE_KINDS,
     Day,
     StoryLine,
-    narrate,
 )
+from pericles.analysis.chronicle.load import Calendar
+from pericles.analysis.chronicle.story import narrate
 from pericles.core.events import Event
 
 CAL = Calendar(tick_minutes=10, ticks_per_day=144)
@@ -2317,16 +2317,18 @@ def test_every_event_kind_has_one_place_in_the_chronicle() -> None:
     """AC5: every kind the engine emits is classified: told by a builder, ignored, routine or
     trouble; every M3d kind, and every kind the chronicle gaps of M3c named, sits in exactly one
     kind set."""
-    from pericles.analysis.chronicle import story
+    from pericles.analysis.chronicle import common
 
     sets = {
-        name: getattr(story, name)
-        for name in dir(story)
-        if name.endswith("_KINDS") and isinstance(getattr(story, name), frozenset)
+        name: getattr(common, name)
+        for name in dir(common)
+        if name.endswith("_KINDS") and isinstance(getattr(common, name), frozenset)
         and name not in ("STORY_KINDS", "INSTITUTION_KINDS", "TRADE_KINDS", "PLAN_KINDS")
     }  # fmt: skip
-    sets["single"] = frozenset({story.CRITICAL_KIND, story.BOARD_KIND, story.STEP_KIND})
-    classified = story.STORY_KINDS | story.ROUTINE_KINDS | story.TROUBLE_KINDS | {story.STEP_KIND}
+    sets["single"] = frozenset({common.CRITICAL_KIND, common.BOARD_KIND, common.STEP_KIND})
+    classified = (
+        common.STORY_KINDS | common.ROUTINE_KINDS | common.TROUBLE_KINDS | {common.STEP_KIND}
+    )
     emitted = _emitted_kinds()
     assert set(M3D_KINDS) <= emitted
     assert sorted(emitted - classified) == []
@@ -2334,5 +2336,5 @@ def test_every_event_kind_has_one_place_in_the_chronicle() -> None:
         holders = sorted(name for name, kinds in sets.items() if kind in kinds)
         assert len(holders) == 1, f"{kind}: {holders}"
     assert {"law_forgotten", "topic_proposed", "office_learned", "contract_paid",
-            "outcome_rejected"} <= story.IGNORED_KINDS  # fmt: skip
-    assert "office_pay" in story.ROUTINE_KINDS
+            "outcome_rejected"} <= common.IGNORED_KINDS  # fmt: skip
+    assert "office_pay" in common.ROUTINE_KINDS

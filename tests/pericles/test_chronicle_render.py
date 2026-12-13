@@ -7,10 +7,11 @@ from html.parser import HTMLParser
 
 import pytest
 
+from pericles.analysis.chronicle.common import KINDS, Day, StoryLine, Turn
 from pericles.analysis.chronicle.load import Calendar, RunRecord, Terrain
 from pericles.analysis.chronicle.portray import Memory, Opinion, Verdicts, VillagerPage
 from pericles.analysis.chronicle.render import CSS, SCRIPT, Chronicle, render
-from pericles.analysis.chronicle.story import KINDS, Day, StoryLine, Turn, narrate
+from pericles.analysis.chronicle.story import narrate
 from pericles.analysis.chronicle.trails import DayMap, Marker
 from pericles.core.events import Event
 

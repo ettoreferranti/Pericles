@@ -13,8 +13,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from pericles.analysis.chronicle.common import Day, StoryLine
 from pericles.analysis.chronicle.load import RunRecord
-from pericles.analysis.chronicle.story import Day, StoryLine
 from pericles.core.events import Event
 
 Point = tuple[int, int]

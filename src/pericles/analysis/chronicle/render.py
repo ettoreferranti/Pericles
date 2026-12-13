@@ -13,9 +13,9 @@ from dataclasses import dataclass
 from html import escape
 from typing import Any
 
+from pericles.analysis.chronicle.common import KINDS, Day, StoryLine, Turn
 from pericles.analysis.chronicle.load import Calendar, RunRecord, Terrain
 from pericles.analysis.chronicle.portray import Verdicts, VillagerPage
-from pericles.analysis.chronicle.story import KINDS, Day, StoryLine, Turn
 from pericles.analysis.chronicle.trails import DayMap, Point
 
 PAGE_TITLE = "Village chronicle"

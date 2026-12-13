@@ -6,9 +6,9 @@ from typing import Any
 import pytest
 from chronicle_fixtures import make_run, villager_snapshot
 
+from pericles.analysis.chronicle.common import Day, StoryLine
 from pericles.analysis.chronicle.load import RunRecord, load_run
 from pericles.analysis.chronicle.portray import Memory, Opinion, VillagerPage, portray
-from pericles.analysis.chronicle.story import Day, StoryLine
 
 CONFIG = {
     "engine": {"tick_minutes": 10, "calendar": {"day_minutes": 1440}},
