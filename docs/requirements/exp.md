@@ -67,7 +67,7 @@ Should · M3 · Implemented
 - AC4: A live check of three days on each model reports the M3c metrics (meetings, laws by author, violations with their tags, trials, compliance by author) and calls per adult per day (three-day mean at most 40, each day shown), renders both chronicles, and states whether any meeting or law came from an LLM villager unprompted.
 
 ### REQ-EXP-012: Assembly demo experiment
-Should · M3 · Accepted
+Should · M3 · Implemented
 - AC1: Assembly experiments (`experiments/lean-village-assembly.yaml` for llama, `lean-village-assembly-mistral.yaml` for mistral) are the lean law village (town hall built from tick 0, no imposed law) with the assembly enabled, and differ only in the model.
 - AC2: Each starts with a communal storehouse stocked with about one village-day of food, the quantity set in the config; the config says in a comment that this departs from the M3c baseline on purpose.
 - AC3: A scripted-only run of each has nobody starve before day 3.

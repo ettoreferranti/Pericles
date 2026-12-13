@@ -29,7 +29,26 @@ Core stays deterministic and imports nothing from agents, llm, experiment, serve
 
 ## Consequences
 
-Filled in by Task 12 (live check).
+### Live check (Task 12, 2026-12-11..13)
+
+Runs: `experiments/lean-village-assembly.yaml` (llama) and `experiments/lean-village-assembly-mistral.yaml`, 3 days each, at commit df32a86 (budget 2800, `meeting_soon`, v7 wording). The first llama run (before Task 12C) held no assembly; see the paragraphs below this subsection.
+
+LLM calls per adult per day (budget 40, three-day mean): llama 34.8 / 33.8 / 33.3, mean 33.9; mistral 31.8 / 36.4 / 45.3, mean 37.8. The budget rule was not triggered (it uses the mean); mistral's third day went over 40 because more sittings meant more speech and vote calls.
+
+Assemblies: llama 1 of 3 sat (day 1: Ada, Bram, Elin); mistral 2 of 3 sat (day 0: Ada, Cora, Fenn; day 2: Ada, Cora, Dov, Elin, Fenn). Villager-called meetings: llama 0 of 5 quorate, mistral 2 of 5.
+
+Chains from proposal to effect:
+
+- llama day 1: Bram's queued project "building houses for Elin and Greta" passed 3-0, so communal house site b41 was placed and posted on the board. Elin raised from the floor "building houses for Hugo"; it passed 3-0 and site b42 was placed. Neither site was built within the run.
+- llama day 1: Ada raised a law from the floor, which passed 3-0, and law-1 was enacted (by_villagers, forbid gather, fine 5 berries to the village). Its text says each villager may gather up to 10 berries a day, but the rule vocabulary has no quota, so the rule forbids all gathering. 83 law_violation events followed, none penalised (by_villagers mode, nobody brought a sanction).
+- mistral: every passed item was a free-text resolution (four, all about a communal store or fair distribution; one item about Ada's conduct failed 1-1 with 3 abstentions). No law, office, election or project arose. One contract arose in dialogue after the day-2 sitting: Fenn gives Ada 10 berries a day, auto-pay, one day's notice, Ada gives nothing.
+- No office, election, permission use or pay shortfall arose in either run.
+
+Plan validity stayed poor: llama 328 invalid plans against 303 made (169 fallbacks to the scripted mind), mistral 377 against 318 (148 fallbacks).
+
+Prompt budget check at 2800 over the whole llama rerun (cached replay): 0% of memory and opinion lines dropped, recipes 22%. Story lines per day in the llama chronicle (timestamped): 69, 54, 113.
+
+Reading: the society acted collectively and unprompted. Villagers raised problems from the floor and voted on them, enacted a law and placed communal building projects. Small models often name an institution in words ("establish a communal store") instead of using the topic that would create it, and no office was ever created.
 
 Golden replay re-pinned in Task 9 (2026-12-10): the default plan template changed from plan.v6 to plan.v7, which `plan_made` events record. Proof: the golden experiment run with `plan_template: plan.v6` still gives the previous digest (`293531bb…1e9f`), and run with plan.v7 gives the new one (`a47ee6bd…ff24`). The two event logs have the same 10,465 events, ticks and kinds, and differ in one field only: `plan_made.template` (2,626 events). The fake backend's replies, the steps and every other event are identical, so the v7 prompt changes nothing the golden run records.
 
