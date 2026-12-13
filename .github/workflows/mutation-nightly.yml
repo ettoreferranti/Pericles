@@ -25,9 +25,10 @@ jobs:
       - name: Install
         run: uv sync --locked
       - name: Mutation testing (full, one shard)
-        # cap each process at 2 GiB so a runaway mutant fails instead of exhausting the runner
+        # cap each process at 3 GiB (as in ci.yml) so a runaway mutant fails instead of exhausting
+        # the runner
         run: |
-          ulimit -d 2097152
+          ulimit -d 3145728
           uv run python -m pericles_tools.mutation_gate run --shard ${{ matrix.shard }}/4 --results-out mutation-${{ matrix.shard }}.txt
       - uses: actions/upload-artifact@v4
         with:
