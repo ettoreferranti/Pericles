@@ -184,6 +184,28 @@ def test_meeting_soon_forgets_meetings_no_longer_pending(
 
 
 @pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
+def test_a_kept_meeting_soon_lapses_with_its_meeting(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """REQ-SOC-005 AC2: a `meeting_soon` kept in `pending` (a stalled plan's fallback) lapses
+    once no meeting it fired for is still pending, so the next ask does not give it as a
+    reason; other pending triggers stay. While one is still pending it is kept."""
+    controller, _, state, _ = llm_world(registry, make_world)
+    state.tick = 1000
+    invite(state, state.tick + 30)
+    invite(state, state.tick + 40, "meeting-2")
+    record = planned(state)
+    assert fired(controller, state, "a", record) == ("meeting_soon",)
+    record.pending.append("dialogue")
+    del state.meetings.pending["meeting-1"]
+    assert fired(controller, state, "a", record) == ("dialogue", "meeting_soon")
+    assert record.pending == ["meeting_soon", "dialogue"]
+    del state.meetings.pending["meeting-2"]
+    assert fired(controller, state, "a", record) == ("dialogue",)
+    assert record.pending == ["dialogue"] and record.meetings_soon == []
+
+
+@pytest.mark.req("REQ-SOC-005", "REQ-SOC-024")
 def test_meeting_soon_off_when_not_among_the_triggers(
     registry: Registry, make_world: MakeWorld
 ) -> None:

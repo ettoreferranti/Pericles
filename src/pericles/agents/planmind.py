@@ -483,14 +483,19 @@ class PlanMind:
             fired.add(PERIODIC)
         if self._meeting_soon(view, villager, record):
             fired.add(MEETING_SOON)
+        elif MEETING_SOON not in record.pending:
+            fired.discard(MEETING_SOON)  # it lapsed with its meetings
         return tuple(t for t in TRIGGERS if t in fired and t in self.config.triggers)
 
     def _meeting_soon(self, view: View, villager: Villager, record: Record) -> bool:
         """Fire `meeting_soon` for the meetings `_soon` finds, once each: their ids are kept,
         and the trigger goes to `pending`, so a stalled plan's fallback keeps it for the next
-        ask. Meetings no longer pending are forgotten."""
+        ask. Meetings no longer pending are forgotten, and a kept trigger lapses with the last of
+        them, so no ask gives it as a reason with no meeting near."""
         pending = view.state.meetings.pending
         record.meetings_soon = [m for m in record.meetings_soon if m in pending]
+        if not record.meetings_soon and MEETING_SOON in record.pending:
+            record.pending.remove(MEETING_SOON)
         due = self._soon(view, villager, record)
         if not due:
             return False
