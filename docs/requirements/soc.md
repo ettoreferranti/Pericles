@@ -119,7 +119,7 @@ Must · M3 · Implemented
 
 ### REQ-SOC-018: Offices
 Must · M3 · Implemented
-- AC1: An office has id, name, duties (free text), holder(s), pay (items per period, from the communal store or a named source), term length, granted permissions (REQ-SOC-020) and a removal rule (default: a meeting vote).
+- AC1: An office has id, name, duties (free text), holder(s), pay (items per period, from the village store or a named communal store; never a villager's own store), term length, granted permissions (REQ-SOC-020) and a removal rule (default: a meeting vote).
 - AC2: Offices are created, amended and abolished only by meeting outcomes or experimenter interventions. The engine defines no named offices. "Chief", "guard", "judge" etc. are villager inventions.
 - AC3: Pay is transferred automatically each period. If the source lacks the items, the shortfall is recorded and the holder's memory receives it.
 - AC4: Office duties appear in the holder's prompt. Every villager who knows of the office sees its holders in their prompt.

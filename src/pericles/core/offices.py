@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from pericles.core import inspection
-from pericles.core.buildings import Building, room, storage_capacity, village_store
+from pericles.core.buildings import COMMUNAL, Building, room, storage_capacity, village_store
 from pericles.core.context import Context, reject
 from pericles.core.events import EventSink
 from pericles.core.intents import Intent, Resign
@@ -251,9 +251,15 @@ def draft_office(draft: object) -> Office | str:
     return problem or Office.from_dict(draft)
 
 
-def _is_store(ctx: Context, state: WorldState, building_id: str) -> bool:
+def _store_problem(ctx: Context, state: WorldState, building_id: str) -> str | None:
+    """Why `building_id` cannot be an office's store or pay source, or None. It must be a
+    communal store: a vote may not tax or watch a villager's own store (R25)."""
     building = state.buildings.get(building_id)
-    return building is not None and storage_capacity(ctx.registry, building) > 0
+    if building is None or storage_capacity(ctx.registry, building) == 0:
+        return "is not a store"
+    if building.ownership.kind != COMMUNAL:
+        return "is not a communal store"
+    return None
 
 
 def office_problem(ctx: Context, state: WorldState, office: Office) -> str | None:
@@ -284,8 +290,9 @@ def office_problem(ctx: Context, state: WorldState, office: Office) -> str | Non
         if problem:
             return problem
     for store in office.stores:
-        if not _is_store(ctx, state, store):
-            return f"store {store!r} is not a store"
+        problem = _store_problem(ctx, state, store)
+        if problem:
+            return f"store {store!r} {problem}"
     return None
 
 
@@ -296,9 +303,8 @@ def _pay_problem(ctx: Context, state: WorldState, pay: Pay) -> str | None:
         return "pay qty must be at least 1"
     if pay.every_days < 1:
         return "pay every_days must be at least 1"
-    if pay.source != VILLAGE and not _is_store(ctx, state, pay.source):
-        return f"pay source {pay.source!r} is not a store"
-    return None
+    problem = None if pay.source == VILLAGE else _store_problem(ctx, state, pay.source)
+    return f"pay source {pay.source!r} {problem}" if problem else None
 
 
 def _permission_problem(ctx: Context, permission: Permission) -> str | None:
@@ -558,10 +564,9 @@ def _payday(ctx: Context, state: WorldState, pay: Pay, held: Seat) -> bool:
 def _source(ctx: Context, state: WorldState, pay: Pay) -> Building | None:
     if pay.source == VILLAGE:
         return village_store(ctx, state)
-    building = state.buildings.get(pay.source)
-    if building is None or storage_capacity(ctx.registry, building) == 0:
-        return None
-    return building
+    if _store_problem(ctx, state, pay.source):
+        return None  # gone, or no longer communal: never a villager's own store
+    return state.buildings[pay.source]
 
 
 def _pay(

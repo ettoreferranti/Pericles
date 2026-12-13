@@ -8,7 +8,7 @@ earlier theft would be hidden."""
 
 from __future__ import annotations
 
-from pericles.core.buildings import Building, may_use
+from pericles.core.buildings import COMMUNAL, Building, may_use
 from pericles.core.events import EventSink
 from pericles.core.state import WorldState
 
@@ -19,7 +19,10 @@ def _view_of(state: WorldState, owner: str, store: str) -> dict[str, int] | None
 
 def keepers(state: WorldState, building: Building) -> list[str]:
     """The holders of offices whose `stores` list `building`, other than its owners, by id:
-    they watch it as owners do (REQ-SOC-023 AC1, M3d)."""
+    they watch it as owners do (REQ-SOC-023 AC1, M3d). Only a communal store is kept: one that
+    has since become a villager's has no keepers (R25)."""
+    if building.ownership.kind != COMMUNAL:
+        return []
     owners = set(building.ownership.owners)
     return sorted(
         {

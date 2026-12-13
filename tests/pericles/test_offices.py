@@ -10,7 +10,7 @@ import pytest
 from pericles.agents.config import AgentConfig
 from pericles.agents.memories import notable
 from pericles.agents.social import Social
-from pericles.core import laws, lifecycle, offices
+from pericles.core import inspection, laws, lifecycle, offices
 from pericles.core.buildings import Building, Ownership, village_store
 from pericles.core.calendar import Calendar, Season
 from pericles.core.config import EngineConfig
@@ -172,6 +172,8 @@ BAD: list[tuple[dict[str, Any], str]] = [
     ),
     ({"stores": ("s0", "c0")}, "store 'c0' is not a store"),
     ({"stores": ("nowhere",)}, "store 'nowhere' is not a store"),
+    ({"stores": ("s0", "z1")}, "store 'z1' is not a communal store"),
+    ({"pay": Pay("berries", 1, 1, "z1")}, "pay source 'z1' is not a communal store"),
 ]
 
 
@@ -182,7 +184,8 @@ def test_office_problems(
 ) -> None:
     """AC1: an invalid office is refused with its reason and creates nothing; the boundary
     values (name of 40, duties of 200, term of 1 and 60, detain of a fraction of an hour, the
-    village or a complete store as source) are accepted."""
+    village or a complete communal store as source) are accepted. A villager's own store (z1,
+    a's house) may be neither the pay source nor a watched store (R25)."""
     ctx = engine(registry).context
     state = village(make_world)
     state.buildings["c0"] = Building(
@@ -193,7 +196,7 @@ def test_office_problems(
     assert not sink.events and not state.offices and state.next_office == 0
     for fine in (
         {"name": "x" * 40, "duties": "x" * 200, "term_days": 1},
-        {"term_days": 60, "pay": Pay("berries", 1, 1, "s0"), "stores": ("s0", "z1")},
+        {"term_days": 60, "pay": Pay("berries", 1, 1, "s0"), "stores": ("s0",)},
         {"term_days": None, "pay": None, "seats": 3},
         {
             "permissions": (
@@ -550,6 +553,35 @@ def test_holder_discovers_communal_loss(registry: Registry, make_world: MakeWorl
     events = eng.step(state, [Take("a", "s0", "berries", 1)])[1]
     (loss,) = of(events, "loss_discovered")
     assert loss["items"] == {"berries": 1}
+
+
+@pytest.mark.req("REQ-SOC-023")
+def test_store_no_longer_communal_is_neither_kept_nor_paid_from(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1 (R25): once an office's store stops being communal (it became b's), its holder no
+    longer keeps it (no keeper, no inspection, no view shifted) and pay named from it is all
+    shortfall, with no source, so nothing leaves a villager's store for an office."""
+    eng = engine(registry)
+    ctx = eng.context
+    state = village(make_world)
+    for vid in "abc":
+        state.villagers[vid].pos = Coord(3, 0)
+    office = replace(GUARD, stores=("s0",), term_days=None, pay=Pay("berries", 3, 1, "s0"))
+    oid = created(ctx, state, office)
+    assert offices.seat(ctx, state, oid, "a", None, None, EventSink(0)) is None
+    store = state.buildings["s0"]
+    assert inspection.keepers(state, store) == ["a"]
+    store.ownership = Ownership("personal", ("b",))
+    assert inspection.keepers(state, store) == []
+    found = pay_ticks(ctx, state, range(1, DAY + 1))
+    assert [(k, d["source"], d["paid"]) for _, k, d in found] == [("office_pay_short", None, {})]
+    assert store.storage.count("berries") == 20
+    state.tick = DAY + 1
+    events = eng.step(state, [Take("b", "s0", "berries", 4)])[1]
+    assert of(events, "item_taken")
+    events = eng.step(state, [Inspect("a", "s0")])[1]
+    assert not of(events, "loss_discovered")
 
 
 @pytest.mark.req("REQ-SOC-018")
