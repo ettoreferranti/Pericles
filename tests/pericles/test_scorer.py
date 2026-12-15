@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import pytest
 
+from pericles.agents import rules
 from pericles.agents.config import AgentConfig, ScorerConfig
 from pericles.agents.expand import Unexpandable, expand
 from pericles.agents.intents import INTENT_KINDS, SELF_INTENTS, Intent
@@ -539,13 +540,26 @@ def test_recipe_skill_counts(registry: Registry, make_world: MakeWorld) -> None:
 
 @pytest.mark.req("REQ-AGT-014")
 def test_recipe_demand_is_its_best_output(registry: Registry, make_world: MakeWorld) -> None:
-    """AC1: a recipe with an unwanted output and a wanted one is wanted."""
+    """AC1: a recipe's demand is that of its most wanted output, not its first or least.
+    Bread is wanted by 0.4 (a stocked store); an open site wants wood fully (1.0); `twin`
+    makes an unwanted plank first and wood second, so it beats bread only on its best output."""
     twin = RecipeDef(
-        id="twin", building="bakery", inputs={}, outputs={"wood": 1, "bread": 1}, work_ticks=5
+        id="twin", building="bakery", inputs={}, outputs={"plank": 1, "wood": 1}, work_ticks=5
     )
     custom = replace(registry, recipes={**registry.recipes, "twin": twin})
     state = bakery_world(make_world, Coord(5, 3), None)
-    chosen = choose(custom, state)[0]
-    assert chosen in (BREAD, only("work", job="twin"))
-    config = replace(CONFIG, scorer=ScorerConfig(w_stock=0.0, w_skill=0.0, w_distance=0.0))
-    assert choose(custom, state, config)[0] == only("work", job="bake_bread")
+    state.buildings["st"] = Building(
+        "st",
+        "storehouse",
+        Coord(1, 1),
+        Ownership("communal"),
+        complete=True,
+        storage=Inventory({"berries": 4}),
+    )
+    state.buildings["site"] = Building("site", "house", Coord(8, 8), Ownership("communal"))
+    config = replace(CONFIG, food_reserve_per_capita=100.0)
+    view = view_of(custom, state, config)
+    wants = rules.demands(view, state.villagers["a"])
+    assert wants["bread"] == pytest.approx(0.4)
+    assert (wants["plank"], wants["wood"]) == (0.0, 1.0)
+    assert choose(custom, state, config)[0] == only("work", job="twin")
