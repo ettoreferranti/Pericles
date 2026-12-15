@@ -909,14 +909,19 @@ def test_accusing_someone_gone_names_their_id(registry: Registry, make_world: Ma
 
 
 @pytest.mark.req("REQ-AGT-013")
-def test_public_reason_is_capped_at_core_text_limit(
+def test_public_reason_is_capped_at_the_limit_core_applies(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """AC3: a reason that others hear (a notice, an accusation, an office act's text) is cut at
-    core's proposal text limit; a shorter one is kept whole."""
-    view, ana, catalog = setting(registry, make_world)
-    limit = view.ctx.config.proposal_text_max_chars
-    long = "w" * (limit + 50)
+    """AC3: a reason others hear is cut at the limit core sets for that text: the board post
+    limit for an accusation, the law text limit for a repeal, the proposal text limit for the
+    rest (a notice, an office act); a shorter one is kept whole."""
+    state = world(registry, make_world)
+    view = view_of(
+        registry, state, board_post_max_chars=30, law_text_max_chars=50, proposal_text_max_chars=80
+    )
+    ana = state.villagers["a"]
+    catalog = catalog_for(view, ana)
+    long = "w" * 200
 
     def text_of(kind: str, reason: str, **fields: Any) -> str:
         found = expand(view, ana, Intent(kind=kind, fields=fields, reason=reason), catalog, CONFIG)
@@ -925,8 +930,10 @@ def test_public_reason_is_capped_at_core_text_limit(
         return found.steps[-1].text
 
     accuse = {"person": "b", "act": "other", "victim": NONE_VALUE, "law": NONE_VALUE}
-    assert text_of("accuse", long, **accuse) == "w" * limit
-    assert text_of("accuse", "w" * limit, **accuse) == "w" * limit
-    assert text_of("repeal_law", long, where="meeting", law="law-1") == "w" * limit
-    assert text_of("release", long, person="b") == "w" * limit
+    assert text_of("accuse", long, **accuse) == "w" * 30
+    assert text_of("accuse", "w" * 30, **accuse) == "w" * 30
+    assert text_of("repeal_law", long, where="meeting", law="law-1") == "w" * 50
+    elect = {"where": "meeting", "office": catalog.offices[0], "person": "b", "replaces": "a"}
+    assert text_of("elect", long, **elect) == "w" * 80
+    assert text_of("release", long, person="b") == "w" * 80
     assert text_of("release", "  short  ", person="b") == "short"

@@ -179,8 +179,8 @@ def test_system_text_is_short_and_says_a_reason_is_public(
     system = messages(view, ada, menu)[0].content
     assert len(system) <= 2000
     assert system.startswith("You are Ada")
-    assert "your reason is what others hear" in system
-    assert str(view.ctx.config.proposal_text_max_chars) in system
+    assert "your reason is what others hear or read" in system
+    assert "the text field is what they read" in system
     assert str(view.config.intent_reason_max_chars) in system
     assert "$" not in system
 
@@ -215,13 +215,21 @@ def test_menu_lines_format() -> None:
                 ),
             ),
         ),
-        {"fine": "fine is not possible now: you hold no office"},
+        {
+            "fine": "fine is not possible now: you hold no office",
+            "post": "post is not possible now: there is no board",
+            "detain": "detain is not possible now: you hold no office",
+            "accuse": "accuse is not possible now: there is no board",
+            "resign": "resign is not possible now: you hold no seat",
+        },
     )
     assert menu_lines(menu) == [
         "- eat: eat food",
         "- give: hand items over — person: bram, cora; qty: 1-9; pair: 1-2; one: 1; gap: 1, 3; "
         "powers: any of fine, detain; about: text (up to 40 characters)",
-        "- fine is not possible now: you hold no office",
+        "- fine, detain are not possible now: you hold no office",
+        "- post, accuse are not possible now: there is no board",
+        "- resign is not possible now: you hold no seat",
     ]
     assert menu_lines(Menu((Option("eat", "eat: eat food", ()),), {})) == ["- eat: eat food"]
 

@@ -78,7 +78,21 @@ def menu_lines(menu: Menu) -> list[str]:
     for option in menu.options:
         fields = "; ".join(_values(f) for f in option.fields)
         lines.append(f"- {option.text} {DASH} {fields}" if fields else f"- {option.text}")
-    lines += [f"- {reason}" for reason in menu.unavailable.values()]
+    return lines + _unavailable(menu)
+
+
+def _unavailable(menu: Menu) -> list[str]:
+    """The kinds not possible now: kinds with the same reason share one line, in the order of
+    the first of them."""
+    groups: dict[str, list[str]] = {}
+    for kind, text in menu.unavailable.items():
+        groups.setdefault(text.removeprefix(f"{kind} is not possible now: "), []).append(kind)
+    lines = []
+    for reason, kinds in groups.items():
+        if len(kinds) == 1:
+            lines.append(f"- {kinds[0]} is not possible now: {reason}")
+        else:
+            lines.append(f"- {', '.join(kinds)} are not possible now: {reason}")
     return lines
 
 
@@ -97,11 +111,10 @@ def intent_messages(
 ) -> tuple[Message, Message]:
     """The system and user messages of an intention decision. `failed` is the last intention
     that could not be done, as '<kind>: <reason>'; it opens the user message."""
-    config, engine = view.config, view.ctx.config
+    config = view.config
     system = template.system.substitute(
         name=villager.name,
         reason_max=config.intent_reason_max_chars,
-        max_text=engine.proposal_text_max_chars,
     )
     head = "" if failed is None else f"You could not {failed.rstrip('.')}.\n\n"
     version = template.version

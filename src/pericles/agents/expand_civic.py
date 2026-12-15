@@ -73,7 +73,12 @@ def _amend(job: Job) -> Plan | Unexpandable:
 
 def _repeal(job: Job) -> Plan | Unexpandable:
     law = job.value("law")
-    return _venue(job, "repeal_law", notice(job, f"repeal {law}"), {"op": "repeal", "law_id": law})
+    return _venue(
+        job,
+        "repeal_law",
+        notice(job, f"repeal {law}", job.view.ctx.config.law_text_max_chars),
+        {"op": "repeal", "law_id": law},
+    )
 
 
 def _permission(job: Job, kind: str) -> dict[str, Any] | Unexpandable:

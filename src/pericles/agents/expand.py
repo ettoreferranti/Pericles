@@ -162,7 +162,9 @@ def _accuse(job: Job) -> Plan | Unexpandable:
         return Unexpandable("an accusation of a broken law needs the law")
     claim = Step(
         action="post",
-        text=notice(job, f"{job.name(person)} {CLAIM_WORDS[act]}"),
+        text=notice(
+            job, f"{job.name(person)} {CLAIM_WORDS[act]}", job.view.ctx.config.board_post_max_chars
+        ),
         accusation=True,
         about=person,
         act=act,

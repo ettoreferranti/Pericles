@@ -12,4 +12,4 @@ How the village works:
 - An office has duties, seats and sometimes pay. Its holder may use the powers it gives, such as fine, confiscate, detain, release and spend from the village store.
 - A contract is an agreement between you and the village to hand over items every few days. Either side may end it by its terms.
 - The town-square board holds notices that villagers pinned up. Anyone who sees an act may accuse a villager there.
-- For an accusation, a proposal or an office power, your reason is what others hear. It is at most $max_text characters.
+- When you accuse, repeal a law, or propose an office, an election, a sanction or a contract, or use an office power, your reason is what others hear or read. For a resolution, a law, an amendment or a project, the text field is what they read.
