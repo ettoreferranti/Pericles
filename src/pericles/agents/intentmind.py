@@ -16,7 +16,7 @@ its hours are over (`until`), though its last watch step would run longer.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from pericles.agents.config import RELIEFS, AgentConfig, ticks_for_hours
 from pericles.agents.controller import Mind
@@ -36,9 +36,10 @@ from pericles.agents.planmind import (
     Record,
     seed_for,
 )
-from pericles.agents.prompt import Template
+from pericles.agents.prompt import Template, load_template
 from pericles.agents.router import LLM, SCORER, Route, involving, route
 from pericles.agents.scorer import score
+from pericles.agents.scripted import ScriptedMind
 from pericles.agents.social import Social
 from pericles.agents.view import Decision, View
 from pericles.core.events import Event
@@ -524,3 +525,33 @@ class IntentMind(PlanMind):
         record.rest_until = view.tick + ticks_for_hours(
             view.ctx.config.calendar.tick_minutes, hours
         )
+
+
+def intent_minds(
+    models: Iterable[str],
+    complete: Complete,
+    config: AgentConfig,
+    seed: int,
+    social: Social,
+    embed: Embed | None,
+    max_enum_values: int = LLMConfig.max_enum_values,
+    roles: Mapping[str, str] | None = None,
+) -> dict[str, IntentMind]:
+    """One intent mind per model key (`mind_mode: intent`), sharing the gateway and the social
+    state. The scripted mind only fills the fallback slot: an IntentMind never asks it."""
+    template = load_template(config.intent_template)
+    return {
+        key: IntentMind(
+            key,
+            complete,
+            ScriptedMind(),
+            config,
+            seed,
+            template,
+            social,
+            embed,
+            max_enum_values,
+            roles,
+        )
+        for key in sorted(models)
+    }

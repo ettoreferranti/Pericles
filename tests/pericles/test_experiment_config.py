@@ -73,7 +73,9 @@ def test_the_baseline_experiment_loads() -> None:
     assert experiment.packs == (base_pack_path(),)
     assert len(experiment.population) == 12
     assert experiment.engine == default_config()
-    assert experiment.agents == default_agent_config()
+    assert experiment.agents == default_agent_config(
+        mind_mode="plan"
+    )  # pinned, as every experiment
     assert experiment.run.days == 60
 
 

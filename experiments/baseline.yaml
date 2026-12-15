@@ -32,3 +32,6 @@ population:
 run:
   days: 60
   snapshot_every_days: 1
+agents:
+  # keeps its M2-M3d comparability: plan mode, not the intent default of M3e
+  mind_mode: plan

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import shutil
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from pericles.agents.controller import Controller
 from pericles.agents.dialogue import Dialogues
+from pericles.agents.intentmind import intent_minds
 from pericles.agents.meetings import Meetings
 from pericles.agents.planmind import plan_minds
 from pericles.agents.scripted import scripted_controller
@@ -60,14 +63,16 @@ def _backends(experiment: Experiment) -> dict[str, Backend]:
 
 
 def _controller(experiment: Experiment, engine: Engine, gateway: Gateway) -> Controller:
-    """Scripted minds plus one plan mind per model key (ADR-0018 §1), all sharing one Social
+    """Scripted minds plus one plan mind per model key (ADR-0018 §1), or in intent mode one intent
+    mind per model key (ADR-0026), all sharing one Social
     and the gateway's embedder, if any (ADR-0019). Runs with model minds also get the dialogue
     runner (ADR-0020); scripted-only runs cannot talk."""
     social = Social()
     embed = gateway.embed_all if gateway.embedder else None
     agents = experiment.agents
     limit = experiment.llm.max_enum_values
-    minds = plan_minds(
+    build = intent_minds if agents.mind_mode == "intent" else plan_minds
+    minds = build(
         experiment.llm.models,
         gateway.complete_all,
         agents,
@@ -103,7 +108,7 @@ def start(experiment: Experiment, out: Path) -> Session:
     existed = out.exists()
     agents = experiment.agents
     templates = {
-        "plan": agents.plan_template,
+        "plan": agents.intent_template if agents.mind_mode == "intent" else agents.plan_template,
         "reflect": agents.reflection_template,
         "dialogue": agents.dialogue_template,
     }
@@ -142,12 +147,23 @@ def _remove_created(out: Path, existed: bool) -> None:
             child.unlink()
 
 
+def stored_config(config: Mapping[str, Any]) -> dict[str, Any]:
+    """A run directory's resolved config, read back for a replay or a resume. A config stored
+    before M3e has no `agents.mind_mode`; those runs were plan mode, so they stay plan mode
+    (user YAML without the key gets the new default, intent, and never comes through here)."""
+    stored = dict(config)
+    agents = dict(stored.get("agents") or {})
+    agents.setdefault("mind_mode", "plan")
+    stored["agents"] = agents
+    return stored
+
+
 def reopen(out: Path) -> Session:
     """Continue from the last usable snapshot; the run directory is closed if that fails."""
     run_dir = RunDirectory.open(out)
     gateway: Gateway | None = None
     try:
-        experiment = experiment_from_mapping(run_dir.config, run_dir.path)
+        experiment = experiment_from_mapping(stored_config(run_dir.config), run_dir.path)
         engine = Engine(experiment.registry, experiment.engine, experiment.restricted)
         backends = _backends(experiment)
         gateway = open_gateway(experiment.llm, backends, run_dir)

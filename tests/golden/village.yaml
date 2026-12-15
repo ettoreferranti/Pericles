@@ -28,3 +28,5 @@ llm:
 run:
   days: 2
   snapshot_every_days: 1
+agents:
+  mind_mode: plan  # the plan golden stays plan mode; village-intent.yaml is its intent twin

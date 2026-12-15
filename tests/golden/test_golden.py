@@ -16,11 +16,9 @@ GOLDEN = Path(__file__).parent
 UPDATE = os.environ.get("PERICLES_UPDATE_GOLDEN") == "1"
 
 
-@pytest.fixture(scope="module")
-def recorded(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
-    """The record leg, run once for the module."""
+def _record(config: str, tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
     out = tmp_path_factory.mktemp("golden") / "rec"
-    session = start(load_experiment(GOLDEN / "village.yaml"), out)
+    session = start(load_experiment(GOLDEN / config), out)
     advance(session)
     session.close()
     run = RunDirectory.open(out)
@@ -29,18 +27,26 @@ def recorded(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
     return digest, out
 
 
-@pytest.mark.req("REQ-NFR-001")
-def test_golden_run_digest_is_pinned_and_replay_reproduces_it(
-    recorded: tuple[str, Path], tmp_path: Path
-) -> None:
-    """AC1: same config, seed and LLM cache in replay mode give the identical event-log hash."""
+@pytest.fixture(scope="module")
+def recorded(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
+    """The record leg, run once for the module."""
+    return _record("village.yaml", tmp_path_factory)
+
+
+@pytest.fixture(scope="module")
+def recorded_intent(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
+    """The intent-mode record leg (ADR-0026), run once for the module."""
+    return _record("village-intent.yaml", tmp_path_factory)
+
+
+def _check_replay(config: str, pinned: Path, recorded: tuple[str, Path], tmp_path: Path) -> None:
+    """Replay the recorded cache: no backend call, the same event log, then the pinned digest."""
     digest, out = recorded
-    pinned = GOLDEN / "village.digest"
     if UPDATE and os.environ.get("CI"):
         pytest.fail("PERICLES_UPDATE_GOLDEN must not be set in CI")
     cache = tmp_path / "cache.sqlite"
     shutil.copy(out / "llm_cache" / "responses.sqlite", cache)
-    raw = cast(dict[str, Any], yaml.safe_load((GOLDEN / "village.yaml").read_text("utf-8")))
+    raw = cast(dict[str, Any], yaml.safe_load((GOLDEN / config).read_text("utf-8")))
     raw["llm"].update({"cache": "replay", "cache_from": str(cache)})
     session = start(experiment_from_mapping(raw, GOLDEN), tmp_path / "replay")
     advance(session)
@@ -61,6 +67,43 @@ def test_golden_run_digest_is_pinned_and_replay_reproduces_it(
         pinned.write_text(digest + "\n", encoding="utf-8")
         pytest.skip("golden digest updated; re-run without PERICLES_UPDATE_GOLDEN")
     assert digest == pinned.read_text(encoding="utf-8").strip()
+
+
+@pytest.mark.req("REQ-NFR-001")
+def test_golden_run_digest_is_pinned_and_replay_reproduces_it(
+    recorded: tuple[str, Path], tmp_path: Path
+) -> None:
+    """AC1: same config, seed and LLM cache in replay mode give the identical event-log hash."""
+    _check_replay("village.yaml", GOLDEN / "village.digest", recorded, tmp_path)
+
+
+@pytest.mark.req("REQ-NFR-001")
+def test_intent_golden_digest_is_pinned_and_replay_reproduces_it(
+    recorded_intent: tuple[str, Path], tmp_path: Path
+) -> None:
+    """AC1: an intent-mode run replays to the identical event-log hash from its cache."""
+    _check_replay(
+        "village-intent.yaml", GOLDEN / "village-intent.digest", recorded_intent, tmp_path
+    )
+
+
+@pytest.mark.req("REQ-AGT-013")
+@pytest.mark.req("REQ-AGT-014")
+def test_intent_golden_exercises_both_paths_and_a_failure(
+    recorded_intent: tuple[str, Path],
+) -> None:
+    """AC4 (013) / AC1, AC3 (014): the pinned intent run holds a scorer decision, a social LLM
+    intention, an invalid answer that was retried, and an intention that failed."""
+    _, out = recorded_intent
+    run = RunDirectory.open(out)
+    events = list(run.event_log.events())
+    run.close()
+    chosen = [e for e in events if e.kind == "intent_chosen"]
+    assert any(e.data["decided_by"] == "scorer" for e in chosen)
+    assert any(e.data["decided_by"] == "llm" and e.data["kind"] == "talk" for e in chosen)
+    assert any(e.kind == "plan_invalid" for e in events)
+    assert any(e.kind == "intent_failed" for e in events)
+    assert not any(e.kind == "plan_made" for e in events)
 
 
 def test_golden_run_exercises_plans_retries_and_steps(recorded: tuple[str, Path]) -> None:

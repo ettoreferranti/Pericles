@@ -44,6 +44,7 @@ TINY: dict[str, Any] = {
         {"id": "b", "name": "B", "sex": "male", "age_days": 200},
     ],
     "run": {"days": 1, "snapshot_every_days": 1},
+    "agents": {"mind_mode": "plan"},  # these tests drive plan-format replies
     "engine": {
         "calendar": {
             "tick_minutes": 10,

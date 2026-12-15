@@ -483,8 +483,9 @@ def plan_run(registry: Registry, make_world: MakeWorld, config: AgentConfig) -> 
 def test_plan_mode_unchanged(registry: Registry, make_world: MakeWorld) -> None:
     """AC4: with mind_mode plan, a run's events, notes and mind state are the same whatever
     the intent-mode settings say: none of them reaches a plan mind."""
-    base = AgentConfig()
+    base = AgentConfig(mind_mode="plan")
     changed = AgentConfig(
+        mind_mode="plan",
         intent_template="plan.v9",
         router=RouterConfig(
             llm_triggers=("idle", "need"), llm_on_events=("moved",), fallback_rest_hours=3.0

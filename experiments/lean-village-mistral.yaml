@@ -43,6 +43,8 @@ buildings:
   - {kind: house, ownership: personal, owner: greta, stock: {berries: 4}}
   - {kind: house, ownership: personal, owner: hugo, stock: {berries: 4}}
 agents:
+  # keeps its M2-M3d comparability: plan mode, not the intent default of M3e
+  mind_mode: plan
   drawn_traits: 2
   house_ownership: personal
   scripted: {opportunist: true}

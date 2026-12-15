@@ -35,6 +35,8 @@ knowledge:
 buildings:
   - {kind: mint, ownership: communal}
 agents:
+  # keeps its M2-M3d comparability: plan mode, not the intent default of M3e
+  mind_mode: plan
   drawn_traits: 2
 llm:
   backends:

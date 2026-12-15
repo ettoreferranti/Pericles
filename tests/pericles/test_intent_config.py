@@ -9,10 +9,10 @@ from pericles.experiment.settings import SettingsError, agent_config_from_mappin
 
 
 @pytest.mark.req("REQ-AGT-014")
-def test_intent_defaults_keep_plan_mode() -> None:
-    """AC4: the default mode is plan, so decisions are unchanged; router triggers are known."""
+def test_intent_defaults_are_intent_mode() -> None:
+    """AC4: the default mode is intent (configs pin plan); router triggers are known."""
     config = AgentConfig()
-    assert config.mind_mode == "plan" and MIND_MODES == ("plan", "intent")
+    assert config.mind_mode == "intent" and MIND_MODES == ("plan", "intent")
     assert set(config.router.llm_triggers) <= set(TRIGGERS)
     assert isinstance(config.router, RouterConfig) and isinstance(config.scorer, ScorerConfig)
 

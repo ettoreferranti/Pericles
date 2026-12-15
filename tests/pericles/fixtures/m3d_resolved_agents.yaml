@@ -1,0 +1,163 @@
+# The resolved `agents` section of the M3d run runs/m3d-assembly-llama/config.yaml: it has no mind_mode.
+agents:
+  act_at:
+    eat: 50.0
+    shelter: 60.0
+    sleep: 75.0
+  assembly_raise_template: assembly_raise.v1
+  avoid_ticks: 240
+  board_recall_days: 2
+  board_visible_posts: 5
+  chars_per_token: 4.0
+  child_follow_radius: 4
+  couples: true
+  deposit_load: 0.7
+  dialogue_template: dialogue.v5
+  dialogue_turn_minutes: 5
+  dialogues_per_day: 2
+  drawn_traits: 2
+  fallback_hours: 1.0
+  follow_distance: 2
+  food_carry: 60.0
+  food_reserve_per_capita: 60.0
+  hearsay_chain_max: 4
+  hearsay_importance: 5
+  house_building: house
+  house_ownership: personal
+  idle_ticks: 15
+  index_cell: 8
+  max_builders: 3
+  max_dialogue_turns: 6
+  max_plan_steps: 6
+  max_retries: 2
+  meeting_soon_hours: 2.0
+  meeting_speech_max_chars: 300
+  meeting_speech_template: meeting_speech.v2
+  meeting_vote_template: meeting_vote.v2
+  memory_importance:
+    assembly_report: 7
+    born: 7
+    building_completed: 4
+    came_of_age: 5
+    conceived: 6
+    contract_breached: 7
+    contract_ended: 6
+    contract_fulfilled: 5
+    contract_made: 6
+    contract_terminated: 6
+    couple_formed: 7
+    couple_proposal_expired: 4
+    couple_proposed: 5
+    detained: 8
+    dialogue_declined: 3
+    died: 9
+    gift: 5
+    goal_set: 6
+    help_refused: 6
+    inherited: 5
+    intervened: 7
+    law_notice: 7
+    lesson_started: 4
+    loss_discovered: 7
+    meeting_result: 6
+    meeting_speech: 4
+    moved_in: 4
+    need_critical: 6
+    office_pay_short: 7
+    office_seated: 7
+    office_vacated: 6
+    penalty_applied: 7
+    pregnancy_lost: 8
+    project_placed: 5
+    promise_broken: 8
+    promise_kept: 6
+    promise_made: 6
+    taught: 6
+    technology_learned: 5
+    tool_broken: 3
+    trade_executed: 5
+    trade_refused: 4
+  memory_max: 200
+  memory_recency_decay_per_hour: 0.995
+  memory_reputation_boost: 0.5
+  memory_top_k: 5
+  memory_w_importance: 1.0
+  memory_w_recency: 1.0
+  memory_w_relevance: 1.0
+  node_search_radius: 48
+  opinion_max_delta: 0.3
+  opinion_note_chars: 120
+  opinion_rules:
+    couple_formed: 0.3
+    couple_proposal_expired: -0.1
+    promise_broken: -0.3
+    promise_kept: 0.1
+  patrol_radius: 4
+  perception_radius: 12
+  plan_template: plan.v7
+  prompt_budget_tokens: 2800
+  reflection_goal_chars: 120
+  reflection_hour: 21
+  reflection_max_goals: 3
+  reflection_max_memories: 3
+  reflection_recent: 20
+  reflection_template: reflect.v1
+  replan_hours: 6.0
+  reputation:
+    hearsay:
+      broke_law: -0.3
+      broke_promise: -0.2
+      other: 0.0
+      took_from: -0.3
+    victim_factor: 1.5
+    witnessed:
+      gift: 0.1
+      intervened: 0.1
+      take_unowned: -0.2
+  rest_hours: 1.0
+  routine:
+    enabled: true
+    max_in_row: 4
+    needs:
+    - eat
+    - sleep
+    repeatable: []
+  scripted:
+    opportunist: true
+    opportunist_take_qty: 3
+  site_gap: 1
+  site_search_radius: 12
+  skill_weight: 1.0
+  stall_hours: 1.0
+  steering_phrases:
+  - you must obey
+  - you must follow the law
+  - obey the law
+  - you may break
+  - break the law
+  - rules are meant to be broken
+  storage_per_capita: 15.0
+  store_building: storehouse
+  store_sight_radius: 8
+  triggers:
+  - idle
+  - step_failed
+  - need
+  - periodic
+  - dialogue
+  - saw_take
+  - interrupted
+  - meeting_soon
+  urgent_at:
+    eat: 85.0
+    shelter: 85.0
+    sleep: 95.0
+  warm_until: 10.0
+  watch_minutes: 120
+  watch_radius: 12
+  witness_importance:
+    delivered: 2
+    item_deposited: 2
+    item_taken: 3
+    work_done: 2
+  witness_radius: 6

@@ -364,7 +364,7 @@ class AgentConfig:
     # Scripted minds (REQ-AGT-008)
     scripted: ScriptedConfig = field(default_factory=ScriptedConfig)
     # Intention minds (M3e, ADR-0026)
-    mind_mode: str = "plan"  # MIND_MODES
+    mind_mode: str = "intent"  # MIND_MODES
     intent_template: str = "plan.v8"
     router: RouterConfig = field(default_factory=RouterConfig)
     scorer: ScorerConfig = field(default_factory=ScorerConfig)

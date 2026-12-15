@@ -49,6 +49,8 @@ engine:
   assembly_every_days: 1
   village_store_building: storehouse
 agents:
+  # keeps its M2-M3d comparability: plan mode, not the intent default of M3e
+  mind_mode: plan
   drawn_traits: 2
   house_ownership: personal
   scripted: {opportunist: true}
