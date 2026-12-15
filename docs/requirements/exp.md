@@ -72,3 +72,7 @@ Should · M3 · Implemented
 - AC2: Each starts with a communal storehouse stocked with about one village-day of food, the quantity set in the config; the config says in a comment that this departs from the M3c baseline on purpose.
 - AC3: A scripted-only run of each has nobody starve before day 3.
 - AC4: A live check of three days on each model reports the M3d metrics (assemblies with attendance and topics, offices, elections, projects, contracts, permission uses and pay shortfalls) and calls per adult per day (three-day mean at most 40, each day shown), renders both chronicles, and states whether any office, election, project, contract or villager law arose and had an effect, quoting its chain from proposal to effect. A run where nothing arises is a valid result and is reported as such. It does not compare theft counts with M3c.
+
+### REQ-EXP-013: Intent live check
+Should · M3 · Accepted
+- AC1: Intent twins of the M3d assembly configs exist, differing only in `mind_mode`.

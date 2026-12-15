@@ -21,13 +21,14 @@ Format: Michael Nygard. New ADRs get the next number. Superseded ADRs stay, with
 | [0015](0015-life-and-population.md) | Life and population | Accepted |
 | [0016](0016-agent-layer-and-runs.md) | Agent layer, scripted villagers and running villages | Accepted |
 | [0017](0017-llm-gateway.md) | LLM gateway, backends, cache and call log | Accepted |
-| [0018](0018-plan-minds.md) | Plan minds | Accepted |
+| [0018](0018-plan-minds.md) | Plan minds | Amended by 0026 |
 | [0019](0019-memory-reflection-opinions.md) | Memory, reflection and opinions | Accepted |
 | [0020](0020-dialogue-and-exchange.md) | Dialogue, exchange, promises, teaching and witnessing | Accepted |
-| [0021](0021-hybrid-minds.md) | Hybrid minds: routine decisions, per-call schemas and model roles | Accepted |
+| [0021](0021-hybrid-minds.md) | Hybrid minds: routine decisions, per-call schemas and model roles | Amended by 0026 |
 | [0022](0022-run-chronicle.md) | Run chronicle: a self-contained HTML story of a finished run | Accepted |
 | [0023](0023-information-and-reputation.md) | Information and reputation: households, board, hearsay, watching, loss discovery | Accepted |
 | [0024](0024-meetings-and-laws.md) | Meetings, laws and trials | Accepted |
 | [0025](0025-assembly-and-institutions.md) | Assembly and institutions | Accepted |
+| [0026](0026-intention-minds.md) | Intention minds: the LLM chooses what, the engine works out how | Accepted |
 
 Template: copy any ADR and keep the sections Context / Decision / Consequences.

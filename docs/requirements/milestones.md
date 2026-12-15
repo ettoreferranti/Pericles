@@ -10,3 +10,7 @@ The traceability check (REQ-NFR-007) treats every requirement in a milestone mar
 | M3 | Society | no |
 | M4 | Experiments | no |
 | M5 | Viewer | no |
+
+Notes:
+- M3e (intention minds: REQ-AGT-013, REQ-AGT-014, REQ-EXP-013, ADR-0026) is part of M3 and is done when those requirements have passing tests.
+- M3f is the remaining society work (ban and exile, tax and quota hooks, the LLM judge, the full society prompt), moved from the old M3e.

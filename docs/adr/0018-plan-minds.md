@@ -1,6 +1,6 @@
 # ADR-0018: Plan minds
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR-0026](0026-intention-minds.md)
 - **Date:** 2026-11-26
 - **Spec:** [Pericles design](../superpowers/specs/2026-11-22-pericles-design.md) §5
 - **Builds on:** ADR-0003 (plan, execute, reflect), ADR-0016 (agent layer), ADR-0017 (gateway)
@@ -10,6 +10,8 @@
 M2b gives villagers with a `model:` an LLM mind (REQ-AGT-001…005, 009, 010). The gateway batches requests by model (ADR-0017), so minds must ask for many villagers at once, not one villager at a time. Runs must replay bit-exactly and resume mid-plan. On 2026-11-26 the user decided two things. Urgent needs are a re-plan trigger rather than a scripted reflex. Plan steps use village-job actions, not tiles and node ids.
 
 ## Decision
+
+**Amended by ADR-0026 (intent mode).** With `agents.mind_mode: intent` the triggers are routed to the LLM or the scorer (`agents.router`), and the LLM picks one intention instead of writing a plan. Plan mode, described here, is unchanged.
 
 1. **One `PlanMind` per model key, batched.** Before minds decide, `Controller.intents` passes each planner (a mind with `prepare`) all its due adults in id order. `prepare` advances their plans, collects triggers, and makes one `complete_all` call per retry round. `decide` returns the prepared decision. Children and adults without a model keep the scripted minds.
 2. **Triggers** (REQ-AGT-001). These fire now:

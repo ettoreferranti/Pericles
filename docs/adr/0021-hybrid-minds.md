@@ -1,6 +1,6 @@
 # ADR-0021: Hybrid minds — routine decisions, per-call schemas and model roles
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR-0026](0026-intention-minds.md)
 - **Date:** 2026-11-29
 - **Spec:** [Hybrid minds](../superpowers/specs/2026-11-29-hybrid-minds-design.md)
 - **Builds on:** ADR-0017 (LLM gateway), ADR-0018 (plan minds), ADR-0020 (dialogue and exchange)
@@ -17,6 +17,8 @@ In the llama comparison run:
 The budget problem is about where LLM calls go, not about which model answers them. Tuning prompts to one model is a risk the user wants to avoid.
 
 ## Decision
+
+**Amended by ADR-0026 (intent mode).** In intent mode the routine tier is replaced by the router and the scorer (REQ-AGT-014). The routine tier remains in plan mode.
 
 1. **Routine tier.**
    - Before an adult's plan request is sent, a pure function `routine(view, villager, triggers)` may answer it with the scripted mind (REQ-AGT-008) instead. It answers in three cases:

@@ -232,6 +232,36 @@ agents:
   scripted:                             # optional rules of the scripted mind (REQ-AGT-008)
     opportunist: false                  # a hungry scripted adult takes from a private store when unseen
     opportunist_take_qty: 3             # food items such a take asks for
+  # Intention minds (M3e, ADR-0026)
+  mind_mode: plan                       # plan: the LLM writes a whole plan; intent: it picks one intention
+  intent_template: plan.v8              # the intent-mode decision prompt
+  router:                               # intent mode: which decisions go to the LLM (REQ-AGT-014)
+    llm_triggers: [periodic, dialogue, saw_take, interrupted, meeting_soon]  # triggers asked of the LLM
+    llm_on_events:                      # event kinds involving the villager that send its next decision to the LLM
+      - gift
+      - claim_made
+      - penalty_applied
+      - detained
+      - released
+      - contract_made
+      - contract_breached
+      - contract_terminated
+      - office_seated
+      - office_vacated
+      - permission_used
+      - intervened
+    fallback_rest_hours: 1.0            # after an LLM failure the villager rests this long, not asked again
+  scorer:                               # the rule-based scorer for self-directed moments
+    w_need: 1.0                         # weight of relieving a pressing need
+    w_stock: 0.5                        # weight of stocking food
+    w_skill: 0.2                        # weight of the villager's skill at the work
+    w_distance: 0.05                    # penalty per tile of distance
+    w_build: 0.3                        # weight of building what the village lacks
+    night_from: 21                      # hour of day the night starts
+    night_to: 6                         # hour of day the night ends
+  intent_watch_max_hours: 8.0           # longest a guard, patrol or follow intention may last
+  intent_text_max_chars: 200            # a free-text field of an intention is cut to this
+  intent_reason_max_chars: 120          # the reason of an intention is cut to this
 
 # LLM gateway (ADR-0017 §9). An experiment adds backends, models and assign.
 llm:

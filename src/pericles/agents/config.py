@@ -36,6 +36,7 @@ DEFAULT_TRIGGERS = (
     "interrupted",
     "meeting_soon",
 )
+MIND_MODES = ("plan", "intent")  # ADR-0026: plan mode keeps the whole-plan LLM call
 STEERING = (
     "you must obey",
     "you must follow the law",
@@ -194,6 +195,52 @@ class ScriptedConfig:
     opportunist_take_qty: int = 3  # food items such a take asks for
 
 
+def _llm_on_events() -> tuple[str, ...]:
+    """Event kinds involving a villager that send its next decision to the LLM (ADR-0026)."""
+    return (
+        "gift",
+        "claim_made",
+        "penalty_applied",
+        "detained",
+        "released",
+        "contract_made",
+        "contract_breached",
+        "contract_terminated",
+        "office_seated",
+        "office_vacated",
+        "permission_used",
+        "intervened",
+    )
+
+
+@dataclass(frozen=True)
+class RouterConfig:
+    """Which decisions go to the LLM in intent mode; the rest go to the scorer (REQ-AGT-014)."""
+
+    llm_triggers: tuple[str, ...] = (
+        "periodic",
+        "dialogue",
+        "saw_take",
+        "interrupted",
+        "meeting_soon",
+    )
+    llm_on_events: tuple[str, ...] = field(default_factory=_llm_on_events)
+    fallback_rest_hours: float = 1.0  # rest this long after an LLM failure, not asked again
+
+
+@dataclass(frozen=True)
+class ScorerConfig:
+    """Weights and night hours of the rule-based scorer for self-directed moments (REQ-AGT-014)."""
+
+    w_need: float = 1.0
+    w_stock: float = 0.5
+    w_skill: float = 0.2
+    w_distance: float = 0.05
+    w_build: float = 0.3
+    night_from: int = 21  # hour of day the night starts
+    night_to: int = 6  # hour of day the night ends
+
+
 WITNESSED_ACTS = ("take_unowned", "intervened", "gift")  # acts a witness trusts less or more for
 HEARSAY_ACTS = (
     "took_from",
@@ -316,6 +363,14 @@ class AgentConfig:
     routine: RoutineConfig = field(default_factory=RoutineConfig)
     # Scripted minds (REQ-AGT-008)
     scripted: ScriptedConfig = field(default_factory=ScriptedConfig)
+    # Intention minds (M3e, ADR-0026)
+    mind_mode: str = "plan"  # MIND_MODES
+    intent_template: str = "plan.v8"
+    router: RouterConfig = field(default_factory=RouterConfig)
+    scorer: ScorerConfig = field(default_factory=ScorerConfig)
+    intent_watch_max_hours: float = 8.0  # longest a guard, patrol or follow intention may last
+    intent_text_max_chars: int = 200  # a free-text field of an intention is cut to this
+    intent_reason_max_chars: int = 120  # the reason of an intention is cut to this
 
     def __post_init__(self) -> None:
         problems = _problems(self)
@@ -347,6 +402,39 @@ def _reputation_checks(c: AgentConfig) -> list[tuple[bool, str]]:
             "reputation.hearsay: a weight exceeds opinion_max_delta",
         ),
     ]
+
+
+def _intent_checks(c: AgentConfig) -> list[tuple[bool, str]]:
+    r, s = c.router, c.scorer
+    weights = (s.w_need, s.w_stock, s.w_skill, s.w_distance, s.w_build)
+    names = ("w_need", "w_stock", "w_skill", "w_distance", "w_build")
+    checks = [
+        (c.mind_mode in MIND_MODES, f"mind_mode must be one of {MIND_MODES}"),
+        (bool(c.intent_template), "intent_template must be non-empty"),
+        (
+            len(set(r.llm_triggers)) == len(r.llm_triggers)
+            and set(r.llm_triggers) <= set(TRIGGERS),
+            f"router.llm_triggers must be distinct names from {TRIGGERS}",
+        ),
+        (all(r.llm_on_events), "router.llm_on_events must be non-empty event kinds"),
+        (
+            math.isfinite(r.fallback_rest_hours) and r.fallback_rest_hours > 0,
+            "router.fallback_rest_hours must be positive",
+        ),
+        (
+            math.isfinite(c.intent_watch_max_hours) and c.intent_watch_max_hours > 0,
+            "intent_watch_max_hours must be positive",
+        ),
+        (c.intent_text_max_chars >= 1, "intent_text_max_chars must be at least 1"),
+        (c.intent_reason_max_chars >= 1, "intent_reason_max_chars must be at least 1"),
+        (0 <= s.night_from < HOURS_PER_DAY, f"scorer.night_from must be in 0..{HOURS_PER_DAY - 1}"),
+        (0 <= s.night_to < HOURS_PER_DAY, f"scorer.night_to must be in 0..{HOURS_PER_DAY - 1}"),
+    ]
+    checks += [
+        (math.isfinite(w) and w >= 0, f"scorer.{n} must be finite and non-negative")
+        for n, w in zip(names, weights, strict=True)
+    ]
+    return checks
 
 
 def _problems(c: AgentConfig) -> list[str]:
@@ -501,5 +589,6 @@ def _problems(c: AgentConfig) -> list[str]:
         ),
         (c.routine.max_in_row >= 1, "routine.max_in_row must be at least 1"),
         (c.scripted.opportunist_take_qty >= 1, "scripted.opportunist_take_qty must be at least 1"),
+        *_intent_checks(c),
     ]
     return [message for ok, message in checks if not ok]

@@ -12,6 +12,7 @@ Must · M2 · Implemented
 - AC2: Perception is limited to `perception_radius` plus the village store summary. No hidden state is leaked.
 - AC3: The prompt stays under a configured token budget (default 2800; it was 2000 before plan.v7, see ADR-0025) by trimming lower-priority sections in a documented order.
 - AC4: Prompts are deterministic for a given state (same state → same prompt bytes).
+- Note (M3e): intent prompts carry the menu in place of the action list; the same perception, budget and determinism rules apply.
 
 ### REQ-AGT-003: Plan output
 Must · M2 · Implemented
@@ -69,3 +70,18 @@ Must · M3 · Implemented
 - AC1: When `agents.routine.enabled` is true, an adult's plan request is answered by a rule-made plan, without an LLM call, when it is a pressing need with its relief at hand, a standing job, or a step that failed for a mechanical reason. A standing job is bounded by the periodic re-plan (`replan_hours`) and by `routine.max_in_row` routine plans in a row, not by a separate `repeat_hours`. A standing job repeats only actions listed in `routine.repeatable`, which is empty by default, so by default no standing job is made. Routine decisions are rule-made plans, not scripted-mind decisions. Each such decision emits `plan_routine`.
 - AC2: A decision involving another villager (talk, give, court), and every `periodic` or `dialogue` trigger, always goes to the LLM.
 - AC3: With `agents.routine.enabled` false, the villager's decisions and LLM calls equal those of a run without the routine tier.
+- Note (M3e): Plan mode only; intent mode uses REQ-AGT-014 (M3e).
+
+### REQ-AGT-013: Intentions and step planner
+Must · M3 · Accepted
+- AC1: The LLM decision in intent mode is one intention from a menu of currently possible intentions, each with only its own fields and valid values.
+- AC2: A deterministic planner expands the intention into steps, and every expansion passes the plan checks.
+- AC3: When an intention cannot be expanded or continued, the villager gets `intent_failed` with a reason, and the next prompt states it.
+- AC4: Every intention chosen, its expansion and any failure is an event, with `decided_by`.
+
+### REQ-AGT-014: Router and scorer
+Must · M3 · Accepted
+- AC1: Intent mode routes each decision to the LLM on the configured triggers, on the configured events involving the villager, at the periodic re-plan, and when a pressing need has no relief the scorer may choose. Otherwise the decision goes to the scorer.
+- AC2: The scorer chooses only self-directed intentions. It never chooses taking from a store the villager may not use, an act involving another villager, or an act a known law forbids.
+- AC3: On LLM failure the villager rests `fallback_rest_hours` and is not asked again within it.
+- AC4: With `mind_mode: plan`, decisions equal those of a run without this requirement.

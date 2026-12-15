@@ -1,6 +1,6 @@
 # M3d — Assembly and institutions (design)
 
-Status: draft for review. Milestone M3 (Society), part d. Builds on M3c (meetings, laws and trials, ADR-0024). M3e follows with sanctions (ban, exile), tax and quota hooks, the LLM judge (REQ-SOC-009) and the full society prompt (REQ-AGT-011).
+Status: draft for review. Milestone M3 (Society), part d. Builds on M3c (meetings, laws and trials, ADR-0024). M3f follows with sanctions (ban, exile), tax and quota hooks, the LLM judge (REQ-SOC-009) and the full society prompt (REQ-AGT-011).
 
 ## Why
 
@@ -66,8 +66,8 @@ So the M3d mechanics (offices, permissions, contracts, projects) are not enough 
 
 ## Non-goals
 
-- Bans, exile, ostracism mechanics and the full sanction set (REQ-SOC-014), which come in M3e. `ban` is not in M3d's permission vocabulary.
-- Tax and quota hooks (REQ-SOC-008), the LLM judge (REQ-SOC-009), and the full society prompt (REQ-AGT-011): M3e.
+- Bans, exile, ostracism mechanics and the full sanction set (REQ-SOC-014), which come in M3f. `ban` is not in M3d's permission vocabulary.
+- Tax and quota hooks (REQ-SOC-008), the LLM judge (REQ-SOC-009), and the full society prompt (REQ-AGT-011): M3f.
 - Seeded crises to provoke organisation (raids, droughts): the user chose the assembly without seeded problems.
 - Combat, or any physical enforcement beyond `detain`.
 - Engine-defined offices. "Chief", "guard", "judge" are villager inventions only (REQ-SOC-018 AC2).
@@ -230,10 +230,10 @@ Each line below is the controller's call unless marked as the user's.
   - A `contract` topic with the village must be proposed by its villager party.
   - An `election` may seat only an adult with a model who attends the sitting. A holder may `resign` at any time (an event).
   - Scripted villagers are never candidates.
-  - This keeps contracts from becoming a tax (M3e).
+  - This keeps contracts from becoming a tax (M3f).
 - **Requirements.**
   - Add REQ-SOC-024 (standing assembly and village report) and REQ-EXP-012 (assembly demo and live check).
-  - Revise REQ-SOC-020 AC1 to move `ban` to M3e, and fix the REQ-SOC-014 note so ban and exile come in M3e.
+  - Revise REQ-SOC-020 AC1 to move `ban` to M3f, and fix the REQ-SOC-014 note so ban and exile come in M3f.
   - REQ-SOC-006 AC3 stands: a passed communal goal is posted on the board and shown in every adult's prompt (visible to all).
   - All revisions follow docs/requirements/README.md → "Revising requirements".
 - **Office holders.**
