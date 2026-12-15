@@ -764,19 +764,98 @@ def test_llm_trigger_cuts_into_a_running_intention(
 
 @pytest.mark.req("REQ-AGT-013")
 def test_urgent_need_with_no_relief_asks_the_llm(registry: Registry, make_world: MakeWorld) -> None:
-    """AC3: hunger newly at urgent_at during an LLM intention, with no food the scorer can use,
-    goes to the LLM (no relief) and the intention is kept as interrupted until it answers."""
+    """AC3 (spec Settled 2 and 3): hunger newly at urgent_at during an LLM watch, with no food
+    the scorer can use, goes to the LLM (no relief). When it answers nothing valid, the
+    villager rests in place until `rest_until` (no plan, no re-expansion, waiting), and then
+    the interrupted watch resumes with its original deadline, never running past its hours."""
     state = ana_in(make_world, {"hunger": URGENT["eat"] + 1})
     backend = replies("not json")
     mind = intent_mind(backend)
-    record = watching_ana(mind, state)
+    deadline = NOON + REST_TICKS + 30  # the watch's hours end half an hour after the rest
+    record = watching_ana(mind, state, until=deadline)
     watch = record.intent
     events = prepared(mind, view_of(registry, state))
-    assert len(backend.calls) == CONFIG.max_retries + 1
     assert len(of_kind(events, "plan_invalid")) == CONFIG.max_retries + 1
-    assert record.interrupted == watch and record.plan is None  # resting; resumed at next run
-    mind._run(view_of(registry, state), state.villagers["a"], record)
+    assert record.interrupted == watch and record.plan is None and record.until == deadline
+    for tick in range(NOON + 1, NOON + REST_TICKS):
+        state.tick = tick
+        view = view_of(registry, state)
+        assert prepared(mind, view) == []
+        assert record.plan is None and record.intent is None
+        decision = mind.decide(view, state.villagers["a"])
+        assert decision is not None and decision.intent == Wait("a")
+    assert len(backend.calls) == CONFIG.max_retries + 1
+    state.tick = NOON + REST_TICKS
+    events = prepared(mind, view_of(registry, state))
+    assert [e["kind"] for e in of_kind(events, "intent_expanded")] == ["keep_watch"]
     assert record.intent == watch and record.interrupted is None and record.llm_intent is True
+    assert record.until == deadline  # the original hours, not counted again from the resume
+    state.tick = deadline
+    mind._run(view_of(registry, state), state.villagers["a"], record)
+    assert record.plan is None and record.intent is None and record.until is None
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_suppressed_ask_leaves_no_interruption(registry: Registry, make_world: MakeWorld) -> None:
+    """AC3: an urgent need with no relief during an LLM intention, inside a rest, asks
+    nothing, so it does not interrupt: the intention runs on, and when it ends it is not
+    resumed again."""
+    state = ana_in(make_world, {"hunger": URGENT["eat"] + 1})
+    backend = replies(intent("go_home"))
+    mind = intent_mind(backend)
+    record = watching_ana(mind, state, rest_until=NOON + REST_TICKS)
+    assert prepared(mind, view_of(registry, state)) == []
+    assert backend.calls == [] and record.interrupted is None and record.llm_intent is True
+    assert record.plan is not None
+    record.index = len(record.plan.steps)
+    state.tick += 1
+    mind._run(view_of(registry, state), state.villagers["a"], record)
+    assert record.plan is None and record.intent is None
+    assert of_kind(mind.take_events(), "intent_expanded") == []
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_carry_on_hands_a_scorer_plan_back_to_the_scorer(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2 (spec Settled 2): carry_on keeps only a running LLM intention. While a scorer
+    intention runs, an LLM trigger and a hunger trigger fire together; carry_on hands the
+    moment to the scorer, which re-decides (eat) with both triggers."""
+    bush = Node("n0", "berry_bush", Coord(5, 3), 20)
+    state = ana_in(make_world, {"hunger": ACT["eat"] + 20}, carrying={"fish": 2}, nodes=[bush])
+    mind = intent_mind(replies(intent("carry_on")))
+    work = Intent(kind="work", fields={"job": "berries"}, reason=SCORER_REASON)
+    plan = Plan(goal="work", steps=(Step(action="gather", target="berries"),), reason="r")
+    record = Record(plan=plan, intent=work, planned_tick=LAST_LLM, pending=["saw_take"])
+    mind.records["a"] = record
+    mind._start(NOON, state.villagers["a"], record)
+    events = prepared(mind, view_of(registry, state))
+    chosen = of_kind(events, "intent_chosen")
+    assert [(c["kind"], c["decided_by"], c["why"]) for c in chosen] == [
+        ("carry_on", "llm", "trigger:saw_take"),
+        ("eat", "scorer", "carry_on"),
+    ]
+    assert chosen[1]["triggers"] == ["need", "saw_take"]
+    assert record.intent is not None and record.intent.kind == "eat"
+    assert record.llm_intent is False
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_fallback_rest_restarts_the_periodic_count(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC3: a decision the periodic re-plan sent to the LLM that ends in a fallback rest
+    restarts the periodic count, so the ask after the rest needs a real reason."""
+    state = ana_in(make_world)
+    failed = ("not json",) * (CONFIG.max_retries + 1)
+    mind = intent_mind(replies(*failed, intent("go_home")))
+    mind.records["a"] = Record(planned_tick=NOON - 7 * HOUR)  # periodic due
+    events = prepared(mind, view_of(registry, state))
+    record = mind.records["a"]
+    assert of_kind(events, "mind_fallback") and record.planned_tick == NOON
+    state.tick = NOON + REST_TICKS
+    events = prepared(mind, view_of(registry, state))
+    assert [c["why"] for c in of_kind(events, "intent_chosen")] == ["nothing to do"]
 
 
 @pytest.mark.req("REQ-AGT-013")

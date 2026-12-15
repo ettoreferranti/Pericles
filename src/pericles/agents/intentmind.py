@@ -176,11 +176,12 @@ class IntentMind(PlanMind):
         catalog = catalog_for(view, villager, self._started_today(view, record))
         choice = score(view, villager, catalog, config)
         pressing = any(view.level(villager, r) >= config.act_at[r] for r in RELIEFS)
+        cuts = False  # whether this decision interrupts a running LLM intention
         if self._running(record):
-            found = self._mid_intention(villager, record, fired, choice, pressing)
+            found = self._mid_intention(villager, fired, choice, pressing)
             if found is None:
                 return True  # the intention goes on
-            routed = found
+            routed, cuts = found
         else:
             replan = ticks_for_hours(view.ctx.config.calendar.tick_minutes, config.replan_hours)
             due = view.tick - record.planned_tick >= replan
@@ -188,11 +189,15 @@ class IntentMind(PlanMind):
         if routed.by == LLM:
             if view.tick < record.rest_until:
                 self.asked.pop(villager.id, None)
-                return True
+                return True  # no ask: a running intention goes on uninterrupted
+            if cuts:
+                record.interrupted = record.intent
             self.asked[villager.id] = routed
             self._choices[villager.id] = choice
             return False
         assert choice is not None  # the router gives the scorer only a choice
+        if cuts:
+            record.interrupted = record.intent
         self.asked.pop(villager.id, None)
         self._by_scorer(view, villager, record, choice, catalog, routed, fired)
         return True
@@ -200,22 +205,21 @@ class IntentMind(PlanMind):
     def _mid_intention(
         self,
         villager: Villager,
-        record: Record,
         fired: tuple[str, ...],
         choice: Intent | None,
         pressing: bool,
-    ) -> Route | None:
-        """Who decides a moment that fires while an LLM intention runs; None lets it go on.
-        A need newly at urgent_at interrupts it: the scorer's relief, else the LLM."""
+    ) -> tuple[Route, bool] | None:
+        """Who decides a moment that fires while an LLM intention runs, and whether it
+        interrupts the intention; None lets it go on. A need newly at urgent_at interrupts
+        it: the scorer's relief, else the LLM's answer."""
         router = self.config.router
         if any(t in router.llm_triggers for t in fired):
-            return route(fired, False, False, choice, pressing, router)
+            return route(fired, False, False, choice, pressing, router), False
         if villager.id not in self._urgent:
             return None
-        record.interrupted = record.intent
         if choice is None:
-            return route((), False, False, None, pressing, router)
-        return Route(SCORER, URGENT)
+            return route((), False, False, None, pressing, router), True
+        return Route(SCORER, URGENT), True
 
     def _by_scorer(
         self,
@@ -331,8 +335,9 @@ class IntentMind(PlanMind):
                 self._fall_back(view, vid, record, NOTHING, flagged=False)
             return
         if intent.kind == CARRY_ON:
-            record.pending = []
-            if record.plan is None:  # nothing runs: the scorer's moment
+            if self._running(record):  # an LLM intention runs: it goes on
+                record.pending = []
+            else:  # the scorer's moment, with every trigger that fired
                 assert choice is not None  # carry_on is on the menu only with a choice
                 self._by_scorer(
                     view, villager, record, choice, catalog, Route(SCORER, CARRY_ON), fired
@@ -445,8 +450,8 @@ class IntentMind(PlanMind):
         record.intent = None  # the intention ended with its plan
         if record.llm_intent:
             self._ended(view, vid, record)
-        if record.interrupted is not None:
-            self._resume(view, villager, record)
+        if record.interrupted is not None and view.tick >= record.rest_until:
+            self._resume(view, villager, record)  # after any rest: the rest is in place
 
     def _built(self, view: View, villager: Villager, record: Record, reason: str) -> None:
         """A house takes several loads: a build step that failed short of materials after a
@@ -473,6 +478,7 @@ class IntentMind(PlanMind):
             and view.tick - record.planned_tick < stall
         )
         record.planned_tick, record.llm_intent, record.until = view.tick, False, None
+        record.interrupted = None  # it ran to its end: nothing of it waits
         if stalled:
             self._fall_back(view, vid, record, STALLED, flagged=False)
 
@@ -505,11 +511,15 @@ class IntentMind(PlanMind):
         self, view: View, vid: str, record: Record, reason: str, *, flagged: bool
     ) -> None:
         """Rest in place for router.fallback_rest_hours: no LLM ask before `rest_until`, the
-        scorer still acts, and the scripted mind never does (Settled 3)."""
+        scorer still acts, and the scripted mind never does (Settled 3). An intention an
+        urgent need interrupted waits out the rest with its watch deadline (`until`), and is
+        resumed after it (Settled 2). The periodic re-plan counts from the rest's start."""
         self._note("mind_fallback", actor=vid, reason=reason, flagged=flagged, mode=MODE)
         self._talks.pop(vid, None)
         record.plan, record.decision, record.rejected = None, None, None
-        record.intent, record.llm_intent, record.until = None, False, None
+        record.intent, record.llm_intent, record.planned_tick = None, False, view.tick
+        if record.interrupted is None:
+            record.until = None
         hours = self.config.router.fallback_rest_hours
         record.rest_until = view.tick + ticks_for_hours(
             view.ctx.config.calendar.tick_minutes, hours
