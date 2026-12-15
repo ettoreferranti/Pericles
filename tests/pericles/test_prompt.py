@@ -95,6 +95,7 @@ def test_templates_contain_no_steering_phrases() -> None:
     """AC3: no template contains a configured steering phrase (any case)."""
     phrases = default_agent_config().steering_phrases
     assert phrases
+    assert {p.name for p in template_paths("plan.v8")} <= {p.name for p in PROMPTS.glob("*.txt")}
     for path in sorted(PROMPTS.glob("*.txt")):
         text = path.read_text(encoding="utf-8").lower()
         assert [p for p in phrases if p.lower() in text] == [], path.name

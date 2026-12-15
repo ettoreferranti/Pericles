@@ -744,7 +744,7 @@ def test_civic_payloads_are_exact(registry: Registry, make_world: MakeWorld) -> 
     }
     assert put("propose_sanction", "", **sanction) == (
         "sanction",
-        "sanction b",
+        "sanction Bo",
         {
             "accused": "b",
             "act": "broke_law",
@@ -767,7 +767,7 @@ def test_civic_payloads_are_exact(registry: Registry, make_world: MakeWorld) -> 
         "every_days": "1",
     }
     assert put("propose_contract", "", **deal)[1:] == (
-        "a contract with a",
+        "a contract with Ana",
         {
             "party": "a",
             "party_gives": {},
@@ -787,7 +787,7 @@ def test_civic_payloads_are_exact(registry: Registry, make_world: MakeWorld) -> 
         assert found == Unexpandable(reason)
     elect = {"where": "meeting", "office": "office-9", "person": "b", "replaces": NONE_VALUE}
     assert put("elect", "", **(elect | {"office": catalog.offices[0], "replaces": "a"}))[1] == (
-        f"elect b to {catalog.offices[0]}"
+        f"elect Bo to {catalog.offices[0]}"
     )
     found = expand(view, ana, intent("elect", **elect), catalog, CONFIG)
     assert found == Unexpandable("office-9 is not an office now")
@@ -906,3 +906,27 @@ def test_accusing_someone_gone_names_their_id(registry: Registry, make_world: Ma
     fields = {"person": "zed", "act": "other", "victim": NONE_VALUE, "law": NONE_VALUE}
     found = expand(view, ana, Intent(kind="accuse", fields=fields), known, CONFIG)
     assert isinstance(found, Plan) and found.steps[0].text == "zed did wrong"
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_public_reason_is_capped_at_core_text_limit(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC3: a reason that others hear (a notice, an accusation, an office act's text) is cut at
+    core's proposal text limit; a shorter one is kept whole."""
+    view, ana, catalog = setting(registry, make_world)
+    limit = view.ctx.config.proposal_text_max_chars
+    long = "w" * (limit + 50)
+
+    def text_of(kind: str, reason: str, **fields: Any) -> str:
+        found = expand(view, ana, Intent(kind=kind, fields=fields, reason=reason), catalog, CONFIG)
+        assert isinstance(found, Plan), found
+        assert found.steps[-1].text is not None
+        return found.steps[-1].text
+
+    accuse = {"person": "b", "act": "other", "victim": NONE_VALUE, "law": NONE_VALUE}
+    assert text_of("accuse", long, **accuse) == "w" * limit
+    assert text_of("accuse", "w" * limit, **accuse) == "w" * limit
+    assert text_of("repeal_law", long, where="meeting", law="law-1") == "w" * limit
+    assert text_of("release", long, person="b") == "w" * limit
+    assert text_of("release", "  short  ", person="b") == "short"

@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from functools import partial
 from typing import Any
 
-from pericles.agents.expand_job import Job, Recipe, Unexpandable, notice
+from pericles.agents.expand_job import Job, Recipe, Unexpandable, notice, public_text
 from pericles.agents.intents_civic import TOPIC_OF, VENUE_ACTIONS, WHERE
 from pericles.agents.plan import Plan, Step
 from pericles.core.laws import HOOKS
@@ -127,7 +127,7 @@ def _elect(job: Job) -> Plan | Unexpandable:
     if replaces is None and person not in holders and len(holders) >= office.seats:
         return Unexpandable(f"{office_id} is full: name a holder to replace")
     payload = {"office_id": office_id, "assign": person, "replaces": replaces}
-    return _venue(job, "elect", notice(job, f"elect {person} to {office_id}"), payload)
+    return _venue(job, "elect", notice(job, f"elect {job.name(person)} to {office_id}"), payload)
 
 
 def _project(job: Job) -> Plan | Unexpandable:
@@ -146,7 +146,7 @@ def _sanction(job: Job) -> Plan | Unexpandable:
         "law_id": law if act == BROKE_LAW else None,
         "penalty": penalty,
     }
-    return _venue(job, "propose_sanction", notice(job, f"sanction {person}"), payload)
+    return _venue(job, "propose_sanction", notice(job, f"sanction {job.name(person)}"), payload)
 
 
 def _bundle(job: Job, item_field: str, qty_field: str) -> dict[str, int]:
@@ -177,12 +177,12 @@ def _contract(job: Job) -> Plan | Unexpandable:
         "notice_days": config.intent_contract_notice_days,
         "auto_pay": config.intent_contract_auto_pay,
     }
-    return _venue(job, "propose_contract", notice(job, f"a contract with {me}"), payload)
+    return _venue(job, "propose_contract", notice(job, f"a contract with {job.name(me)}"), payload)
 
 
 def _reason(job: Job) -> str | None:
-    """The reason an office power states: the intention's, if it gave one."""
-    return job.intent.reason.strip() or None
+    """The reason an office power states: the intention's, if it gave one, as others hear it."""
+    return public_text(job, job.intent.reason.strip()) or None
 
 
 def _power(action: str, job: Job) -> Plan | Unexpandable:

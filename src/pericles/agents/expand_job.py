@@ -61,6 +61,12 @@ class Job:
 Recipe = Callable[[Job], Plan | Unexpandable]
 
 
+def public_text(job: Job, text: str) -> str:
+    """`text` as others hear or read it: at most core's proposal text limit."""
+    return text[: job.view.ctx.config.proposal_text_max_chars]
+
+
 def notice(job: Job, fallback: str) -> str:
-    """The words to pin up or put to a meeting: the villager's own reason, else `fallback`."""
-    return job.intent.reason.strip() or fallback
+    """The words to pin up or put to a meeting: the villager's own reason, else `fallback`;
+    at most core's proposal text limit."""
+    return public_text(job, job.intent.reason.strip() or fallback)
