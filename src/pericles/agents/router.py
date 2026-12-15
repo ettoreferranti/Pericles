@@ -24,12 +24,11 @@ AFFECTED_FIELDS = (
     "receiver",
     "party",
     "listener",
-    "beneficiary",
 )
 PARTIES_FIELD = "parties"
 CONTRACT_FIELD = "contract"  # contract_made nests the contract, with its parties
 # Fields naming who performs the act: whoever they name is not involved by it.
-ACTING_FIELDS = ("actor", "giver", "by", "holder", "made_by")
+ACTING_FIELDS = ("actor", "giver", "by", "holder")
 
 
 @dataclass(frozen=True)

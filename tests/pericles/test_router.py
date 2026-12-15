@@ -15,14 +15,15 @@ from pericles.core.events import Event
 CONFIG = RouterConfig()
 CHOICE = Intent(kind="rest", fields={}, reason="scorer")
 ME, OTHER = "v1", "v2"
-CONTRACT = {"id": "c1", "parties": [OTHER, ME], "made_by": OTHER}
+# `made_by` is a source ("dialogue"), never a villager id (core/exchange.py, contracts.DIALOGUE)
+CONTRACT = {"id": "c1", "parties": [OTHER, ME], "made_by": "dialogue"}
 
 # each default `llm_on_events` kind with its real payload shape (src/pericles/core emitters);
 # the villager at the receiving end is `ME`, the one acting is `OTHER`
 PAYLOADS: dict[str, dict[str, Any]] = {
     "gift": {"giver": OTHER, "receiver": ME, "items": {"wheat": 1}},
     "claim_made": {"actor": OTHER, "listener": ME, "about": "v3", "victim": "v4"},
-    "penalty_applied": {"target": ME, "beneficiary": "authority", "holder": OTHER},
+    "penalty_applied": {"target": ME, "holder": OTHER},
     "detained": {"target": ME, "by": OTHER, "building": "b1"},
     "released": {"target": ME, "by": OTHER, "reason": "ordered"},
     "contract_made": {"contract": CONTRACT},
@@ -117,8 +118,11 @@ def test_involving_each_default_kind(kind: str) -> None:
     events = [ev(kind, **PAYLOADS[kind])]
     kinds = RouterConfig().llm_on_events
     assert involving(events, ME, kinds)
-    if kind != "contract_breached":  # both parties of a breach are involved
+    # a new contract and a breach bind both parties, the proposer included
+    if kind not in {"contract_made", "contract_breached"}:
         assert not involving(events, OTHER, kinds)
+    else:
+        assert involving(events, OTHER, kinds)
     assert not involving(events, "v9", kinds)
 
 
@@ -176,7 +180,7 @@ def test_involving_any_event_of_several() -> None:
 
 @pytest.mark.req("REQ-AGT-014")
 @pytest.mark.parametrize(
-    "field", ["target", "victim", "about", "to", "villager", "receiver", "listener", "beneficiary"]
+    "field", ["target", "victim", "about", "to", "villager", "receiver", "listener"]
 )
 def test_involving_each_scalar_field(field: str) -> None:
     """AC1: each field that can name an affected villager does."""
@@ -225,5 +229,5 @@ def test_unlisted_or_own_events_do_not_hide_later_involving_ones() -> None:
     own = ev("gift", giver=ME, receiver=ME)
     assert involving([unlisted, involving_event], ME, ("gift",))
     assert involving([own, involving_event], ME, ("gift",))
-    nested_own = ev("contract_made", contract={"parties": [ME, OTHER], "made_by": ME})
-    assert involving([nested_own, involving_event], ME, ("gift", "contract_made"))
+    own_term = ev("contract_terminated", by=ME, parties=[ME, OTHER])
+    assert involving([own_term, involving_event], ME, ("gift", "contract_terminated"))
