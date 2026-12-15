@@ -1,0 +1,249 @@
+"""The intention vocabulary, the menu of what is possible now and its schema (REQ-AGT-013).
+
+A villager picks one intention from the menu. Every value on the menu comes from the plan
+`Catalog`, so the menu agrees with `check_plan`. Wording is neutral (REQ-AGT-010): each line
+states what an act is, never whether it is allowed.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from pydantic import BaseModel
+
+from pericles.agents.config import AgentConfig
+from pericles.agents.plan import CLAIM_ACTS, Catalog
+from pericles.agents.view import View
+from pericles.core.state import Villager
+
+CARRY_ON = "carry_on"
+SELF_INTENTS = frozenset(
+    {"eat", "sleep", "shelter", "go_home", "work", "build_my_house", "store", CARRY_ON}
+)
+NONE_VALUE = "none"  # what an accusation's victim or law says when there is none
+MAX_QTY = 10
+# the kinds of this module, in menu order
+INTENT_KINDS: tuple[str, ...] = (
+    "eat",
+    "sleep",
+    "shelter",
+    "go_home",
+    "work",
+    "build_my_house",
+    "store",
+    CARRY_ON,
+    "talk",
+    "give",
+    "court",
+    "take",
+    "inspect",
+    "guard",
+    "patrol",
+    "follow",
+    "keep_watch",
+    "intervene",
+    "post",
+    "accuse",
+)
+TEXT = {
+    "eat": "eat food you carry or have in a store you may use",
+    "sleep": "go home if you have one, and sleep until rested",
+    "shelter": "take a bed in a house with room",
+    "go_home": "walk home",
+    "work": "do a job: gather an item from the land or craft a recipe",
+    "build_my_house": "start or continue building your own house",
+    "store": "put items you carry into a store you may use",
+    CARRY_ON: "carry on with what you were doing",
+    "talk": "walk up to a villager and talk about something",
+    "give": "hand items over to a villager",
+    "court": "ask a villager to become partners, or accept their proposal",
+    "take": "take an item from a store you can see",
+    "inspect": "go to one of your own stores and look at what it holds",
+    "guard": "stand at a building and watch; you see acts from farther away",
+    "patrol": "walk around a building and watch; you see acts from farther away",
+    "follow": "stay close to a villager and watch",
+    "keep_watch": "stay awake where you are and watch",
+    "intervene": "walk up to a villager and stop what they are doing",
+    "post": "pin a short notice on the town-square board",
+    "accuse": "pin a notice on the town-square board saying a villager did something",
+}
+# the catalog action whose availability a kind follows, where the names differ
+ACTION_OF = {"accuse": "post"}
+
+
+@dataclass(frozen=True)
+class Field:
+    """One field of an intention: `values` is its enum, or None for free text of up to
+    `max_chars` characters; `many` makes it a list of `values`."""
+
+    name: str
+    values: tuple[str, ...] | None
+    max_chars: int | None
+    many: bool = False
+
+
+@dataclass(frozen=True)
+class Option:
+    kind: str
+    text: str
+    fields: tuple[Field, ...]
+
+
+@dataclass(frozen=True)
+class Menu:
+    options: tuple[Option, ...]
+    unavailable: Mapping[str, str]  # kind -> why it is not possible now
+
+    def option(self, kind: str) -> Option | None:
+        return next((o for o in self.options if o.kind == kind), None)
+
+
+class Intent(BaseModel, frozen=True, extra="forbid"):
+    kind: str
+    fields: dict[str, Any] = {}
+    reason: str = ""
+
+
+def _hours(config: AgentConfig) -> tuple[str, ...]:
+    return tuple(str(h) for h in range(1, max(1, int(config.intent_watch_max_hours)) + 1))
+
+
+def _enum(name: str, values: tuple[str, ...]) -> Field:
+    return Field(name, values, None)
+
+
+def _fields_of(kind: str, catalog: Catalog, config: AgentConfig) -> tuple[Field, ...]:
+    """The fields `kind` takes, each with its valid values from `catalog`."""
+    t = catalog.targets
+    hours = _enum("hours", _hours(config))
+    text = config.intent_text_max_chars
+    qty = tuple(str(q) for q in range(1, MAX_QTY + 1))
+    acts = tuple(a for a in CLAIM_ACTS if a != "broke_law" or catalog.laws)
+    by_kind: dict[str, tuple[Field, ...]] = {
+        "work": (_enum("job", (*t["gather"], *t["craft"])),),
+        "talk": (_enum("person", t["talk"]), Field("about", None, text)),
+        "give": (_enum("person", t["give"]), _enum("item", catalog.items), _enum("qty", qty)),
+        "court": (_enum("person", t["court"]),),
+        "take": (_enum("store", catalog.stores), _enum("item", catalog.items)),
+        "inspect": (_enum("store", t["inspect"]),),
+        "guard": (_enum("building", t["guard"]), hours),
+        "patrol": (_enum("building", t["patrol"]), hours),
+        "follow": (_enum("person", t["follow"]), hours),
+        "keep_watch": (hours,),
+        "intervene": (_enum("person", t["intervene"]),),
+        "post": (Field("text", None, text),),
+        "accuse": (
+            _enum("person", catalog.villagers),
+            _enum("act", acts),
+            _enum("victim", (*catalog.victims, NONE_VALUE)),
+            _enum("law", (*catalog.laws, NONE_VALUE)),
+        ),
+    }
+    return by_kind.get(kind, ())
+
+
+def menu_for(
+    view: View, villager: Villager, catalog: Catalog, *, carry_on: bool, config: AgentConfig
+) -> Menu:
+    """What `villager` may choose now. Fields list only values in `catalog`; a kind with a
+    required field that has none is left out, and a kind whose catalog action is unavailable
+    goes to `Menu.unavailable` with the catalog's reason. The menu reads only the catalog
+    (built from `view` and `villager`), so it agrees with `check_plan`."""
+    options: list[Option] = []
+    unavailable: dict[str, str] = {}
+    for kind in INTENT_KINDS:
+        if kind == CARRY_ON:
+            if carry_on:
+                options.append(Option(kind, f"{kind}: {TEXT[kind]}", ()))
+            continue
+        reason = catalog.unavailable.get(ACTION_OF.get(kind, kind))
+        if reason is not None:
+            unavailable[kind] = f"{kind} is not possible now: {reason}"
+            continue
+        fields = _fields_of(kind, catalog, config)
+        needs_build = kind == "build_my_house" and not catalog.targets["build"]
+        if not needs_build and all(f.values is None or f.values for f in fields):
+            options.append(Option(kind, f"{kind}: {TEXT[kind]}", fields))
+    return Menu(tuple(options), unavailable)
+
+
+def _field_schema(field: Field, max_enum: int) -> dict[str, Any]:
+    if field.values is None:
+        return {"type": "string", "maxLength": field.max_chars}
+    item = {"type": "string", "enum": list(field.values[:max_enum])}
+    return {"type": "array", "items": item} if field.many else item
+
+
+def branch_schema(option: Option, max_enum: int, *, config: AgentConfig) -> dict[str, Any]:
+    """The schema of one option: its kind, exactly its fields and a reason, all required."""
+    props: dict[str, Any] = {"kind": {"const": option.kind}}
+    props |= {f.name: _field_schema(f, max_enum) for f in option.fields}
+    props["reason"] = {"type": "string", "maxLength": config.intent_reason_max_chars}
+    return {
+        "type": "object",
+        "properties": props,
+        "required": list(props),
+        "additionalProperties": False,
+    }
+
+
+def menu_schema(menu: Menu, max_enum: int, *, config: AgentConfig) -> dict[str, Any]:
+    """A tagged union with one branch per option (`SHAPE = "one_call"`)."""
+    return {"oneOf": [branch_schema(o, max_enum, config=config) for o in menu.options]}
+
+
+def kind_schema(menu: Menu) -> dict[str, Any]:
+    """The schema of the first call of `SHAPE = "two_call"`: which kind."""
+    kinds = [o.kind for o in menu.options]
+    return {
+        "type": "object",
+        "properties": {"kind": {"type": "string", "enum": kinds}},
+        "required": ["kind"],
+        "additionalProperties": False,
+    }
+
+
+def _value_problem(field: Field, value: Any) -> tuple[Any, str | None]:
+    """`value` as the field's value, or why it is not one."""
+    if field.values is None:
+        if not isinstance(value, str):
+            return None, f"{field.name}: must be text"
+        return value[: field.max_chars], None
+    if field.many:
+        if not isinstance(value, list):
+            return None, f"{field.name}: must be a list"
+        for item in value:
+            if item not in field.values:
+                return None, f"{field.name}: {item!r} is not one of {', '.join(field.values)}"
+        return list(value), None
+    if value not in field.values:
+        return None, f"{field.name}: {value!r} is not one of {', '.join(field.values)}"
+    return value, None
+
+
+def parse_intent(data: Mapping[str, Any], menu: Menu) -> Intent | str:
+    """The intention `data` names, or why it is not on `menu`."""
+    kind = data.get("kind")
+    option = menu.option(kind) if isinstance(kind, str) else None
+    if option is None:
+        if isinstance(kind, str) and kind in menu.unavailable:
+            return menu.unavailable[kind]
+        return f"kind: {kind!r} is not one of {', '.join(o.kind for o in menu.options)}"
+    names = {f.name for f in option.fields}
+    for key in data:
+        if key not in {"kind", "reason", *names}:
+            return f"{key}: {option.kind} does not take {key}"
+    values: dict[str, Any] = {}
+    for field in option.fields:
+        if field.name not in data:
+            return f"{field.name}: {option.kind} needs {field.name}"
+        value, problem = _value_problem(field, data[field.name])
+        if problem is not None:
+            return problem
+        values[field.name] = value
+    reason = data.get("reason", "")
+    if not isinstance(reason, str):
+        return "reason: must be text"
+    return Intent(kind=option.kind, fields=values, reason=reason)
