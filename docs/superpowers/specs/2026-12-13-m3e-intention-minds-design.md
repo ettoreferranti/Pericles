@@ -253,3 +253,18 @@ The M3d assembly configs get `intent` twins for the live check, so the before an
 - **Social decisions:** a hungry villager with no food they may use goes to the LLM, because whether to take is a moral choice.
 - **Comparison mode:** plan.v7 mode stays selectable for comparison and replay. Intent mode becomes the default.
 - **Live-check targets:** they are reported targets, not hard gates. Institution creation is observed, not required.
+
+## Spike result (Task 1)
+
+Script: `tools/pericles_tools/intent_spike.py`. Schema: `anyOf` of 30 branches (each with `kind` const, 0-5 enum or `maxLength` fields, and `reason` maxLength 120). 20 prompts x 3 seeds (11, 22, 33), temperature 0.7, Ollama `format=<schema>` via `OllamaBackend`, 60 samples per cell. Two-call shape: call 1 picks `kind` from a one-enum schema, call 2 fills that branch; latency and tokens are summed over both calls. "Exact match" means valid JSON, `kind` is a branch const, key set equals that branch's keys, enums and maxLength respected.
+
+| Model | Shape | Valid JSON | Exact branch match | Mean latency (s) | Mean tokens out |
+|---|---|---|---|---|---|
+| llama3.1:8b | one call | 100% | 100% | 0.94 | 38.5 |
+| llama3.1:8b | two calls | 100% | 100% | 1.08 | 48.0 |
+| mistral-small3.2:24b | one call | 100% | 100% | 3.10 | 47.2 |
+| mistral-small3.2:24b | two calls | 100% | 100% | 3.89 | 60.6 |
+
+SHAPE = "one_call"
+
+Constrained decoding made every output structurally valid, so the 95% rule is met with margin by both models, and the two-call shape costs more latency and tokens for no gain. This measures structure only, not whether the chosen intention is sensible. The spike used a fixed world (fixed enum values) with prompt-independent menus, so real per-call menus with larger enums (many people or stores) were not exercised.
