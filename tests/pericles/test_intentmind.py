@@ -55,6 +55,24 @@ def gateway(backend: FakeBackend) -> Gateway:
     )
 
 
+class Spy(IntentMind):
+    """An intention mind that records the asks `prepare` hands to the LLM path and makes no
+    call: these tests are about routing (the LLM path is tested in test_intentmind_llm)."""
+
+    asks: list[dict[str, tuple[str, ...]]]
+
+    def _plan(self, view: View, asks: Mapping[str, tuple[str, ...]]) -> None:
+        self.asks.append(dict(asks))
+
+
+def routing_mind(config: AgentConfig = CONFIG) -> Spy:
+    template = load_template(config.intent_template)
+    complete = gateway(FakeBackend()).complete_all
+    mind = Spy("m", complete, ScriptedMind(), config, 7, template, Social(), None)
+    mind.asks = []
+    return mind
+
+
 def intent_mind(backend: FakeBackend, config: AgentConfig = CONFIG) -> IntentMind:
     template = load_template(config.intent_template)
     complete = gateway(backend).complete_all
@@ -111,7 +129,7 @@ def test_scorer_decision_emits_chosen_and_expanded(
     scorer. `intent_chosen` (decided_by scorer, the router's why, the triggers) comes first,
     then `intent_expanded` with the steps; the plan is adopted and its first decision made."""
     state = ana_in(make_world, {"hunger": ACT["eat"] + 20}, carrying={"fish": 2})
-    mind = intent_mind(FakeBackend())
+    mind = routing_mind()
     view = view_of(registry, state)
     events = prepared(mind, view)
     assert [k for k, _ in events] == ["intent_chosen", "intent_expanded"]
@@ -143,7 +161,7 @@ def test_scorer_decision_with_fields_reports_them(
     the expanded steps are the plan's."""
     bush = Node("n0", "berry_bush", Coord(5, 3), 20)
     state = ana_in(make_world, nodes=[bush])
-    mind = intent_mind(FakeBackend())
+    mind = routing_mind()
     events = prepared(mind, view_of(registry, state))
     chosen = of_kind(events, "intent_chosen")
     assert [(c["kind"], c["fields"], c["triggers"]) for c in chosen] == [
@@ -197,9 +215,9 @@ def test_involving_event_sends_next_decision_to_llm(
 ) -> None:
     """AC1: after a `gift` naming the villager as receiver (an act of another involving it), its
     next decision goes to the LLM with why `involved`, though the scorer has a choice; a gift
-    she gave, or none, leaves it with the scorer. The ask clears the flag."""
+    she gave, or none, leaves it with the scorer. The flag stays until the LLM answers."""
     state = ana_in(make_world, {"hunger": ACT["eat"] + 20}, carrying={"fish": 2})
-    mind = intent_mind(FakeBackend())
+    mind = routing_mind()
     view = view_of(registry, state)
     assert of_kind(prepared(mind, view), "intent_chosen")[0]["decided_by"] == "scorer"
     mind.decide(view, state.villagers["a"])
@@ -214,7 +232,7 @@ def test_involving_event_sends_next_decision_to_llm(
     else:
         assert events == []
         assert mind.asked["a"].why == routed and mind.asked["a"].by == "llm"
-        assert record.involved is False
+        assert record.involved is True  # until the LLM answers (test_intentmind_llm)
 
 
 @pytest.mark.req("REQ-AGT-014")
@@ -222,9 +240,9 @@ def test_involvement_is_kept_until_the_next_decision(
     registry: Registry, make_world: MakeWorld
 ) -> None:
     """AC1: an involving act seen while a plan runs is not forgotten by later events: the
-    flag stays set, and is saved with the record, until a decision goes to the LLM."""
+    flag stays set, and is saved with the record, until the LLM answers a decision."""
     state = ana_in(make_world, {"hunger": ACT["eat"] + 20}, carrying={"fish": 2})
-    mind = intent_mind(FakeBackend())
+    mind = routing_mind()
     view = view_of(registry, state)
     prepared(mind, view)
     prepared(mind, view, "b")
@@ -236,7 +254,7 @@ def test_involvement_is_kept_until_the_next_decision(
     assert mind.records["b"].involved is True  # Bram received hers
     assert Record.from_dict(record.to_dict()).involved is True
     other = RouterConfig(llm_on_events=("claim_made",))
-    mind2 = intent_mind(FakeBackend(), AgentConfig(storage_per_capita=0.0, router=other))
+    mind2 = routing_mind(AgentConfig(storage_per_capita=0.0, router=other))
     prepared(mind2, view)
     mind2.observe(state, [gift("a", "b")])
     assert mind2.records["a"].involved is False  # not a configured kind
@@ -263,7 +281,7 @@ def test_router_reads_pressing_and_periodic(
     act_at, else `nothing to do`; once replan_hours have passed since the last LLM decision,
     `periodic`."""
     state = ana_in(make_world, needs)
-    mind = intent_mind(FakeBackend())
+    mind = routing_mind()
     mind.records["a"] = Record(planned_tick=planned)
     assert prepared(mind, view_of(registry, state)) == []
     assert mind.asked["a"].why == why
@@ -274,7 +292,7 @@ def test_llm_trigger_goes_to_llm(registry: Registry, make_world: MakeWorld) -> N
     """AC1: a configured trigger (here `saw_take`) sends the decision to the LLM, though the
     scorer could choose."""
     state = ana_in(make_world, {"hunger": ACT["eat"] + 20}, carrying={"fish": 2})
-    mind = intent_mind(FakeBackend())
+    mind = routing_mind()
     mind.records["a"] = Record(planned_tick=LAST_LLM, pending=["saw_take"])
     assert prepared(mind, view_of(registry, state)) == []
     assert mind.asked["a"].why == "trigger:saw_take"
@@ -298,7 +316,7 @@ def test_intent_fails_when_target_store_empties(registry: Registry, make_world: 
     `intent_failed` with a plain reason, the intention ends, and the next prompt states it."""
     state = ana_in(make_world, {"hunger": ACT["eat"] + 20})
     storehouse(state, {"berries": 5})
-    mind = intent_mind(FakeBackend())
+    mind = routing_mind()
     view = view_of(registry, state)
     events = prepared(mind, view)
     eat = {"action": "eat", "target": "s0", "item": "berries", "qty": None}
@@ -334,7 +352,7 @@ def test_store_still_holding_lets_the_step_run(registry: Registry, make_world: M
     the food it went to fetch, so the intention goes on."""
     state = ana_in(make_world, {"hunger": ACT["eat"] + 20})
     storehouse(state, {"berries": 5})
-    mind = intent_mind(FakeBackend())
+    mind = routing_mind()
     prepared(mind, view_of(registry, state))
     state.tick += 1
     view = view_of(registry, state)
@@ -377,7 +395,7 @@ def test_step_recheck_of_store_steps(
     exist, food carried for an eat, or a step that names no item are the executor's to judge."""
     state = ana_in(make_world, {"hunger": ACT["eat"] + 20}, carrying=carried)
     storehouse(state, held)
-    mind = intent_mind(FakeBackend())
+    mind = routing_mind()
     view = view_of(registry, state)
     plan = Plan(goal="g", steps=(step,), reason="r")
     record = Record(intent=Intent(kind="work", fields={"job": "x"}), plan=plan)
@@ -395,7 +413,7 @@ def test_failed_step_of_a_plan_without_intent_is_not_an_intent_failure(
     """AC4: only a step of an intention's plan gives `intent_failed`; the plan goes on past
     any other failed step as in plan mode."""
     state = ana_in(make_world)
-    mind = intent_mind(FakeBackend())
+    mind = routing_mind()
     plan = Plan(
         goal="g", steps=(Step(action="rest", qty=1), Step(action="rest", qty=1)), reason="r"
     )
@@ -492,15 +510,6 @@ def test_plan_mode_unchanged(registry: Registry, make_world: MakeWorld) -> None:
     assert plan_run(registry, make_world, base) == plan_run(registry, make_world, changed)
 
 
-class Spy(IntentMind):
-    """An intention mind that records the asks `prepare` hands to the LLM path."""
-
-    asks: list[dict[str, tuple[str, ...]]]
-
-    def _plan(self, view: View, asks: Mapping[str, tuple[str, ...]]) -> None:
-        self.asks.append(dict(asks))
-
-
 @pytest.mark.req("REQ-AGT-014")
 def test_only_llm_routed_decisions_reach_the_llm_path(
     registry: Registry, make_world: MakeWorld
@@ -532,7 +541,7 @@ def test_talk_failure_of_an_intention_fails_it(registry: Registry, make_world: M
     """AC3: a step failing outside the plan's run (a talk that cannot happen) fails the
     intention at once: no intention is left, and the plan holds no further step."""
     state = ana_in(make_world)
-    mind = intent_mind(FakeBackend())
+    mind = routing_mind()
     steps = (Step(action="talk", target="b"), Step(action="rest", qty=1))
     talk = Intent(kind="talk", fields={"person": "b", "about": "x"})
     mind.records["a"] = Record(plan=Plan(goal="talk", steps=steps, reason="r"), intent=talk)

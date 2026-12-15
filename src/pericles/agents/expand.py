@@ -25,7 +25,7 @@ from pericles.core.life import MINUTES_PER_HOUR
 from pericles.core.penalties import BROKE_LAW
 from pericles.core.state import Villager
 
-__all__ = ["RECIPES", "Unexpandable", "expand", "still_possible"]
+__all__ = ["RECIPES", "Unexpandable", "expand", "house_need", "still_possible"]
 
 NO_FOOD = "no food you may use within reach"
 # what an accusation says, when the villager gave no reason to pin up
@@ -113,15 +113,25 @@ def _build_my_house(job: Job) -> Plan | Unexpandable:
     view, villager, kind = job.view, job.villager, job.config.house_building
     if kind not in job.catalog.targets["build"]:
         return Unexpandable(f"you cannot build a {kind} now")
+    fetched = _fetch(job, _house_cost(view, villager, kind), whole=False)
+    if isinstance(fetched, Unexpandable):
+        return fetched
+    return job.plan(*fetched, Step(action="build", target=kind))
+
+
+def _house_cost(view: View, villager: Villager, kind: str) -> Mapping[str, int]:
+    """What the house `villager` would build still needs: the first site of `kind` it does
+    not avoid, else a new house's whole cost."""
     registry = view.ctx.registry
     site = next(
         (b for b in view.sites() if b.kind == kind and not view.avoided(villager, b.id)), None
     )
-    cost = registry.buildings[kind].cost if site is None else remaining_cost(site, registry)
-    fetched = _fetch(job, cost, whole=False)
-    if isinstance(fetched, Unexpandable):
-        return fetched
-    return job.plan(*fetched, Step(action="build", target=kind))
+    return registry.buildings[kind].cost if site is None else remaining_cost(site, registry)
+
+
+def house_need(view: View, villager: Villager, config: AgentConfig) -> int:
+    """How many items the house `villager` builds still needs, all kinds counted."""
+    return sum(_house_cost(view, villager, config.house_building).values())
 
 
 def _take(job: Job) -> Plan | Unexpandable:

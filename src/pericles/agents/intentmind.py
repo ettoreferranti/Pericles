@@ -3,30 +3,69 @@ expanded into the plan the executor runs (REQ-AGT-013, REQ-AGT-014; ADR-0026).
 
 `IntentMind` keeps `PlanMind`'s triggers, executor and snapshots, and changes what a fired
 decision does: the router (`router.route`) sends it to the scorer or to the LLM. A scorer
-choice is expanded and adopted here; the LLM path is `_plan`.
+choice is expanded and adopted at once; the LLM path (`_plan`) sends one schema-constrained
+request per villager, retries invalid output and, when no valid answer comes, rests the
+villager (`rest_until`) with no LLM ask until the rest is over (M3e spec, Settled 2 and 3).
+
+An LLM intention runs until its steps are done: the periodic re-plan waits for its end, and
+only a need newly at `urgent_at` or an LLM trigger cuts in. An urgent need's relief is the
+scorer's; the interrupted intention is then re-expanded if it still can be. A watch ends when
+its hours are over (`until`), though its last watch step would run longer.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 
 from pericles.agents.config import RELIEFS, AgentConfig, ticks_for_hours
 from pericles.agents.controller import Mind
-from pericles.agents.expand import expand
-from pericles.agents.intents import Intent
+from pericles.agents.expand import expand, house_need, still_possible
+from pericles.agents.intent_prompt import intent_messages
+from pericles.agents.intents import CARRY_ON, Intent, Menu, menu_for, menu_schema, parse_intent
 from pericles.agents.memories import Embed
-from pericles.agents.plan import AT_STORE, Plan, Step, catalog_for, step_payload
-from pericles.agents.planmind import Complete, PlanMind, Record
+from pericles.agents.plan import AT_STORE, Catalog, Plan, Step, catalog_for, step_payload
+from pericles.agents.planmind import (
+    KIND,
+    PERIODIC,
+    STALLED,
+    STEP_COMPLETED,
+    STEP_FAILED,
+    Complete,
+    PlanMind,
+    Record,
+    seed_for,
+)
 from pericles.agents.prompt import Template
-from pericles.agents.router import LLM, Route, involving, route
+from pericles.agents.router import LLM, SCORER, Route, involving, route
 from pericles.agents.scorer import score
 from pericles.agents.social import Social
-from pericles.agents.view import View
+from pericles.agents.view import Decision, View
 from pericles.core.events import Event
+from pericles.core.intents import Wait
 from pericles.core.state import Villager, WorldState
 from pericles.llm.config import LLMConfig
+from pericles.llm.types import Request
 
 ANY_STORE = "every store you may use"  # where an untargeted take or eat fetches from
+MODE = "intent"  # the `mode` of an intention mind's `mind_fallback`; plan mode's has none
+URGENT = "urgent"  # why a relief cuts an LLM intention short: a need newly at urgent_at
+NOTHING = "the intention gave nothing to do"
+BUILD = "build_my_house"  # the intention whose build step may need several loads
+TALK = "talk"
+ABOUT = "about"  # the field of a talk intention that says what it is about
+HOURS = "hours"  # the field of a watch intention that says how long it lasts
+
+
+def decoded(text: str, menu: Menu) -> Intent | str:
+    """The intention a model's answer names, or why the answer is not one on `menu`."""
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as error:
+        return f"not valid JSON: {error}"
+    if not isinstance(data, dict):
+        return "the answer must be one JSON object"
+    return parse_intent(data, menu)
 
 
 def emptied(view: View, villager: Villager, step: Step) -> str | None:
@@ -74,17 +113,55 @@ class IntentMind(PlanMind):
         )  # fmt: skip
         # the decisions routed to the LLM, by villager: the route says why
         self.asked: dict[str, Route] = {}
+        self._choices: dict[str, Intent | None] = {}  # the scorer's choice at each LLM ask
+        self._urgent: set[str] = set()  # villagers a need newly at urgent_at fired for now
+        self._builds: dict[str, str] = {}  # villagers whose build step just failed: why
 
     # -- Routing -----------------------------------------------------------------------
 
+    def decide(self, view: View, villager: Villager) -> Decision | None:
+        """With no plan (resting after an LLM failure) the villager waits in place: the
+        scripted mind, with its opportunist and couple rules, never drives it (Settled 3)."""
+        record = self.records.get(villager.id)
+        if record is None or record.plan is None:
+            self._watch_step.discard(villager.id)
+            return Decision(Wait(villager.id))
+        return super().decide(view, villager)
+
     def observe(self, state: WorldState, events: Sequence[Event]) -> None:
         """Note, too, an act of another that involves a villager: its next decision is the
-        LLM's (REQ-AGT-014 AC1)."""
+        LLM's (REQ-AGT-014 AC1). A villager whose watch hours are over is asked at once."""
         super().observe(state, events)
+        alive = state.villagers
+        self.asked = {vid: r for vid, r in self.asked.items() if vid in alive}
         kinds = self.config.router.llm_on_events
         for vid, record in self.records.items():
             if involving(events, vid, kinds):
                 record.involved = True
+            if self._running(record) and record.until is not None and state.tick >= record.until:
+                self._woken.add(vid)
+
+    @staticmethod
+    def _running(record: Record) -> bool:
+        """Whether an LLM intention's plan is running."""
+        return record.llm_intent and record.plan is not None
+
+    def _fired(self, view: View, villager: Villager, record: Record) -> tuple[str, ...]:
+        """PlanMind's triggers, less `periodic` while an LLM intention runs or waits for a
+        relief to end; it notes a need newly at urgent_at."""
+        before = set(record.urgent)
+        fired = super()._fired(view, villager, record)
+        self._urgent.discard(villager.id)
+        if set(record.urgent) - before:
+            self._urgent.add(villager.id)
+        if self._running(record) or record.interrupted is not None:
+            return tuple(t for t in fired if t != PERIODIC)
+        return fired
+
+    def _stalled(self, view: View, record: Record) -> bool:
+        """Never the scripted mind's: an LLM intention failing at once rests when it ends
+        (`_ended`), and a scorer intention's failure goes to the router."""
+        return False
 
     def _routine(
         self, view: View, villager: Villager, record: Record, fired: tuple[str, ...]
@@ -92,29 +169,187 @@ class IntentMind(PlanMind):
         """Route the decision: adopt the scorer's choice, or leave it to the LLM (False).
 
         `pressing` is a need at or above `act_at`; the periodic re-plan is due once
-        `replan_hours` have passed since the last LLM decision (`planned_tick`)."""
+        `replan_hours` have passed since the last LLM decision (`planned_tick`). While an
+        LLM intention runs only an LLM trigger or an urgent need is a decision. Inside a rest
+        after an LLM failure the LLM is not asked: the villager keeps resting."""
         config = self.config
         catalog = catalog_for(view, villager, self._started_today(view, record))
         choice = score(view, villager, catalog, config)
         pressing = any(view.level(villager, r) >= config.act_at[r] for r in RELIEFS)
-        replan = ticks_for_hours(view.ctx.config.calendar.tick_minutes, config.replan_hours)
-        due = view.tick - record.planned_tick >= replan
-        routed = route(fired, record.involved, due, choice, pressing, config.router)
+        if self._running(record):
+            found = self._mid_intention(villager, record, fired, choice, pressing)
+            if found is None:
+                return True  # the intention goes on
+            routed = found
+        else:
+            replan = ticks_for_hours(view.ctx.config.calendar.tick_minutes, config.replan_hours)
+            due = view.tick - record.planned_tick >= replan
+            routed = route(fired, record.involved, due, choice, pressing, config.router)
         if routed.by == LLM:
+            if view.tick < record.rest_until:
+                self.asked.pop(villager.id, None)
+                return True
             self.asked[villager.id] = routed
-            record.involved = False
+            self._choices[villager.id] = choice
             return False
         assert choice is not None  # the router gives the scorer only a choice
         self.asked.pop(villager.id, None)
-        plan = expand(view, villager, choice, catalog, config)
+        self._by_scorer(view, villager, record, choice, catalog, routed, fired)
+        return True
+
+    def _mid_intention(
+        self,
+        villager: Villager,
+        record: Record,
+        fired: tuple[str, ...],
+        choice: Intent | None,
+        pressing: bool,
+    ) -> Route | None:
+        """Who decides a moment that fires while an LLM intention runs; None lets it go on.
+        A need newly at urgent_at interrupts it: the scorer's relief, else the LLM."""
+        router = self.config.router
+        if any(t in router.llm_triggers for t in fired):
+            return route(fired, False, False, choice, pressing, router)
+        if villager.id not in self._urgent:
+            return None
+        record.interrupted = record.intent
+        if choice is None:
+            return route((), False, False, None, pressing, router)
+        return Route(SCORER, URGENT)
+
+    def _by_scorer(
+        self,
+        view: View,
+        villager: Villager,
+        record: Record,
+        choice: Intent,
+        catalog: Catalog,
+        routed: Route,
+        fired: tuple[str, ...],
+    ) -> None:
+        plan = expand(view, villager, choice, catalog, self.config)
         assert isinstance(plan, Plan), plan  # the scorer chose it because it expands now
         self._chosen(villager, choice, routed, fired)
         self._adopt(view, villager, record, choice, plan)
-        return True
+
+    # -- The LLM path ------------------------------------------------------------------
 
     def _plan(self, view: View, asks: Mapping[str, tuple[str, ...]]) -> None:
-        """The LLM path, not yet built: a decision routed to the LLM is not made, so the
-        fallback mind drives the villager; `asked` keeps the router's reason for it."""
+        """One request per asking villager, its menu as the schema; invalid output is retried
+        up to `max_retries`. A valid intention is expanded and adopted; else the villager
+        rests (`_fall_back`)."""
+        villagers, config = view.state.villagers, self.config
+        situations = self._situations(view, asks)
+        menus: dict[str, Menu] = {}
+        batch: list[Request] = []
+        for vid in sorted(asks):
+            villager, record = villagers[vid], self.records[vid]
+            catalog = catalog_for(view, villager, self._started_today(view, record))
+            menu = menu_for(
+                view, villager, catalog, carry_on=self._choices.get(vid) is not None,
+                config=config, max_values=self.max_enum_values,
+            )  # fmt: skip
+            menus[vid] = menu
+            failed = record.failed_intent
+            messages = intent_messages(view, villager, situations[vid], menu, failed, self.template)
+            batch.append(
+                Request(
+                    KIND,
+                    vid,
+                    view.tick,
+                    self.model,
+                    messages,
+                    seed_for(self.seed, vid, view.tick),
+                    template=self.template.version,
+                    schema=menu_schema(menu, self.max_enum_values, config=config),
+                )
+            )
+        chosen, dropped = self._ask(batch, menus)
+        for vid in sorted(asks):
+            villager, record = villagers[vid], self.records[vid]
+            routed, choice = self.asked.pop(vid), self._choices.pop(vid)
+            if vid in chosen:
+                self._decided(view, villager, record, chosen[vid], choice, routed, asks[vid])
+                continue
+            reason, flagged = dropped[vid]
+            record.pending = []
+            self._fall_back(view, vid, record, reason, flagged=flagged)
+
+    def _ask(
+        self, batch: list[Request], menus: Mapping[str, Menu]
+    ) -> tuple[dict[str, Intent], dict[str, tuple[str, bool]]]:
+        """The valid intention of each villager, and why the others have none (and whether
+        the backend failed)."""
+        chosen: dict[str, Intent] = {}
+        dropped: dict[str, tuple[str, bool]] = {}
+        notes: list[tuple[str, dict[str, object]]] = []
+        while batch:
+            retry: list[Request] = []
+            for result in self.complete(batch):
+                request, vid = result.request, result.request.villager
+                if result.backend_error is not None:
+                    dropped[vid] = (f"backend: {result.backend_error}", True)
+                    continue
+                found = decoded(result.text, menus[vid])
+                if isinstance(found, Intent):
+                    chosen[vid] = found
+                    continue
+                attempt = request.attempt
+                note = {"model": request.model, "actor": vid, "attempt": attempt, "error": found}
+                notes.append(("plan_invalid", note))
+                if attempt < self.config.max_retries:
+                    retry.append(self._retry(request, result.text, found))
+                else:
+                    dropped[vid] = (f"invalid output after {attempt + 1} attempts: {found}", False)
+            batch = retry
+        self._events.extend(notes)
+        return chosen, dropped
+
+    def _decided(
+        self,
+        view: View,
+        villager: Villager,
+        record: Record,
+        intent: Intent,
+        choice: Intent | None,
+        routed: Route,
+        fired: tuple[str, ...],
+    ) -> None:
+        """Act on a valid answer: adopt its plan, hand carry_on to the scorer, or fail it and
+        rest. The answer settles the involvement and the failure the prompt stated."""
+        vid = villager.id
+        record.involved, record.failed_intent, record.planned_tick = False, None, view.tick
+        self._chosen(villager, intent, routed, fired)
+        catalog = catalog_for(view, villager, self._started_today(view, record))
+        found = expand(view, villager, intent, catalog, self.config)
+        if isinstance(found, Plan):
+            record.interrupted, record.until = None, self._deadline(view, intent)
+            self._adopt(view, villager, record, intent, found, by_llm=True)
+            if record.plan is not None:
+                record.pending = []  # the model saw this tick: steps settled now ask nothing
+            elif view.tick >= record.rest_until:  # it ended at once, and no rest began
+                self._fall_back(view, vid, record, NOTHING, flagged=False)
+            return
+        if intent.kind == CARRY_ON:
+            record.pending = []
+            if record.plan is None:  # nothing runs: the scorer's moment
+                assert choice is not None  # carry_on is on the menu only with a choice
+                self._by_scorer(
+                    view, villager, record, choice, catalog, Route(SCORER, CARRY_ON), fired
+                )
+            return
+        self._intent_failed(villager, record, intent, found.reason)
+        self._fall_back(
+            view, vid, record, f"could not {intent.kind}: {found.reason}", flagged=False
+        )
+
+    def _deadline(self, view: View, intent: Intent) -> int | None:
+        """When a watch intention's hours, capped by intent_watch_max_hours, are over."""
+        hours = intent.fields.get(HOURS)
+        if hours is None:
+            return None
+        capped = min(float(hours), self.config.intent_watch_max_hours)
+        return view.tick + ticks_for_hours(view.ctx.config.calendar.tick_minutes, capped)
 
     # -- Intentions --------------------------------------------------------------------
 
@@ -133,7 +368,14 @@ class IntentMind(PlanMind):
         )
 
     def _adopt(
-        self, view: View, villager: Villager, record: Record, intent: Intent, plan: Plan
+        self,
+        view: View,
+        villager: Villager,
+        record: Record,
+        intent: Intent,
+        plan: Plan,
+        *,
+        by_llm: bool = False,
     ) -> None:
         """Make `plan`, the expansion of `intent`, the villager's plan and run it to this
         tick's decision. `planned_tick` stays: it marks the last LLM decision."""
@@ -145,6 +387,8 @@ class IntentMind(PlanMind):
         )
         record.intent, record.plan, record.index = intent, plan, 0
         record.pending, record.failure, record.decision = [], None, None
+        record.llm_intent = by_llm
+        record.site_need = house_need(view, villager, self.config) if intent.kind == BUILD else None
         self._start(view.tick, villager, record)
         self._run(view, villager, record)
 
@@ -157,12 +401,23 @@ class IntentMind(PlanMind):
 
     def _failed(self, tick: int, villager: Villager, record: Record, reason: str) -> None:
         """A failed step of an intention's plan fails the intention: `intent_failed`, the
-        reason kept for the next prompt, and the rest of its plan dropped."""
+        reason kept for the next prompt, and the rest of its plan dropped. A build step of
+        build_my_house is judged once the plan ends (`_built`): it may have delivered."""
         intent = record.intent
+        assert record.plan is not None  # a step failed: there is a plan
+        step = record.plan.steps[record.index]
         super()._failed(tick, villager, record, reason)
         if intent is None:
             return
-        assert record.plan is not None  # a step failed: there is a plan
+        record.index = len(record.plan.steps)
+        if intent.kind == BUILD and step.action == "build":
+            self._builds[villager.id] = reason
+            return
+        self._intent_failed(villager, record, intent, reason)
+
+    def _intent_failed(
+        self, villager: Villager, record: Record, intent: Intent, reason: str
+    ) -> None:
         self._note(
             "intent_failed",
             actor=villager.id,
@@ -172,15 +427,90 @@ class IntentMind(PlanMind):
         )
         record.failed_intent = f"{intent.kind}: {reason}"
         record.intent = None
-        record.index = len(record.plan.steps)
 
     def _run(self, view: View, villager: Villager, record: Record) -> None:
+        """PlanMind's run; then an ended LLM intention sets `planned_tick`, an interrupted one
+        is resumed, a house short of materials goes on, and a talk carries its topic."""
+        vid = villager.id
+        if self._running(record) and record.until is not None and view.tick >= record.until:
+            assert record.plan is not None
+            record.index = len(record.plan.steps)  # its watch hours are over
         super()._run(view, villager, record)
-        if record.plan is None:
-            record.intent = None  # the intention ended with its plan
+        reason = self._builds.pop(vid, None)
+        if reason is not None:
+            self._built(view, villager, record, reason)
+        if record.plan is not None:
+            self._topic(vid, record)
+            return
+        record.intent = None  # the intention ended with its plan
+        if record.llm_intent:
+            self._ended(view, vid, record)
+        if record.interrupted is not None:
+            self._resume(view, villager, record)
+
+    def _built(self, view: View, villager: Villager, record: Record, reason: str) -> None:
+        """A house takes several loads: a build step that failed short of materials after a
+        delivery (the site's need went down) re-expands the intention; else it fails."""
+        intent = record.intent
+        assert intent is not None  # `_failed` kept it for this
+        need = house_need(view, villager, self.config)
+        if record.site_need is not None and need < record.site_need:
+            catalog = catalog_for(view, villager, self._started_today(view, record))
+            found = expand(view, villager, intent, catalog, self.config)
+            if isinstance(found, Plan):
+                self._adopt(view, villager, record, intent, found, by_llm=record.llm_intent)
+                return
+            reason = found.reason
+        self._intent_failed(villager, record, intent, reason)
+
+    def _ended(self, view: View, vid: str, record: Record) -> None:
+        """An LLM intention ended: the periodic re-plan counts from now. One that failed with
+        no step done, within stall_hours of its decision, rests (as plan mode's stall)."""
+        stall = ticks_for_hours(view.ctx.config.calendar.tick_minutes, self.config.stall_hours)
+        stalled = (
+            STEP_FAILED in record.pending
+            and STEP_COMPLETED not in record.pending
+            and view.tick - record.planned_tick < stall
+        )
+        record.planned_tick, record.llm_intent, record.until = view.tick, False, None
+        if stalled:
+            self._fall_back(view, vid, record, STALLED, flagged=False)
+
+    def _resume(self, view: View, villager: Villager, record: Record) -> None:
+        """The relief is over: re-expand the interrupted intention if it still can be, else
+        fail it, so the next LLM prompt says why."""
+        intent, record.interrupted = record.interrupted, None
+        assert intent is not None
+        if record.until is not None and view.tick >= record.until:
+            record.planned_tick, record.until = view.tick, None  # its hours ran out meanwhile
+            return
+        catalog = catalog_for(view, villager, self._started_today(view, record))
+        reason = still_possible(view, villager, intent, catalog)
+        if reason is None:
+            plan = expand(view, villager, intent, catalog, self.config)
+            assert isinstance(plan, Plan), plan
+            self._adopt(view, villager, record, intent, plan, by_llm=True)
+            return
+        self._intent_failed(villager, record, intent, reason)
+        record.planned_tick, record.until = view.tick, None
+
+    def _topic(self, vid: str, record: Record) -> None:
+        """A talk intention's `about` is why its speaker came to talk (the dialogue's goal)."""
+        talk, intent = self._talks.get(vid), record.intent
+        about = None if intent is None or intent.kind != TALK else intent.fields.get(ABOUT)
+        if talk is not None and about:
+            self._talks[vid] = (talk[0], str(about))
 
     def _fall_back(
         self, view: View, vid: str, record: Record, reason: str, *, flagged: bool
     ) -> None:
-        super()._fall_back(view, vid, record, reason, flagged=flagged)
-        record.intent = None
+        """Rest in place for router.fallback_rest_hours: no LLM ask before `rest_until`, the
+        scorer still acts, and the scripted mind never does (Settled 3)."""
+        self._note("mind_fallback", actor=vid, reason=reason, flagged=flagged, mode=MODE)
+        self._talks.pop(vid, None)
+        record.plan, record.decision, record.rejected = None, None, None
+        record.intent, record.llm_intent, record.until = None, False, None
+        hours = self.config.router.fallback_rest_hours
+        record.rest_until = view.tick + ticks_for_hours(
+            view.ctx.config.calendar.tick_minutes, hours
+        )

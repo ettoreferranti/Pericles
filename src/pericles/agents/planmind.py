@@ -111,7 +111,9 @@ class Record:
     Intent mode only (ADR-0026): `intent` is the intention the plan expands, `interrupted` one
     a need cut short, `failed_intent` the last that failed ('<kind>: <reason>', for the next
     prompt), `rest_until` the end of a rest after an LLM failure, and `involved` whether an
-    act of another reached this villager since its last LLM decision.
+    act of another reached this villager since its last LLM decision. `llm_intent` says the
+    plan running is an LLM intention's, `until` is when that intention's watch hours end, and
+    `site_need` what the house of a build_my_house plan still needed when it was expanded.
     """
 
     plan: Plan | None = None
@@ -135,6 +137,9 @@ class Record:
     failed_intent: str | None = None
     rest_until: int = 0
     involved: bool = False
+    llm_intent: bool = False
+    until: int | None = None
+    site_need: int | None = None
     decision: Decision | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -160,6 +165,9 @@ class Record:
             "failed_intent": self.failed_intent,
             "rest_until": self.rest_until,
             "involved": self.involved,
+            "llm_intent": self.llm_intent,
+            "until": self.until,
+            "site_need": self.site_need,
         }
 
     @classmethod
@@ -187,6 +195,9 @@ class Record:
             failed_intent=_optional(data.get("failed_intent")),
             rest_until=int(data.get("rest_until", 0)),
             involved=bool(data.get("involved", False)),
+            llm_intent=bool(data.get("llm_intent", False)),
+            until=_optional_int(data.get("until")),
+            site_need=_optional_int(data.get("site_need")),
         )
 
 
