@@ -85,6 +85,14 @@ def _shelter(job: Job) -> Plan | Unexpandable:
     return job.plan(Step(action="move_in"), Step(action="go_home"))
 
 
+def _store(job: Job) -> Plan | Unexpandable:
+    """Put the load away: possible only while a store the villager may use has room."""
+    view = job.view
+    if not any(view.room(b) > 0 for b in view.stores(job.villager)):
+        return Unexpandable("no store with room")
+    return _one("store", None, job)
+
+
 def _go_home(job: Job) -> Plan | Unexpandable:
     if job.view.home(job.villager) is None:
         return Unexpandable("you have no home")
@@ -200,7 +208,7 @@ RECIPES: Mapping[str, Callable[[Job], Plan | Unexpandable]] = {
     "go_home": _go_home,
     "work": _work,
     "build_my_house": _build_my_house,
-    "store": partial(_one, "store", None),
+    "store": _store,
     CARRY_ON: _carry_on,
     "talk": partial(_one, "talk", "person"),
     "give": _give,

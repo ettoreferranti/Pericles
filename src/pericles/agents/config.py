@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from pericles.core.calendar import Calendar
 from pericles.core.state import Villager
@@ -37,6 +39,20 @@ DEFAULT_TRIGGERS = (
     "meeting_soon",
 )
 MIND_MODES = ("plan", "intent")  # ADR-0026: plan mode keeps the whole-plan LLM call
+PRE_M3E_MIND_MODE = "plan"  # a resolved config stored before M3e has no mind_mode: it was plan
+
+
+def stored_config(config: Mapping[str, Any]) -> dict[str, Any]:
+    """A run directory's resolved config, read back (replay, resume, analysis, chronicle). One
+    stored before M3e has no `agents.mind_mode`; those runs were plan mode, so they stay plan
+    mode. User YAML without the key gets the new default, intent, and never comes through here."""
+    stored = dict(config)
+    agents = dict(stored.get("agents") or {})
+    agents.setdefault("mind_mode", PRE_M3E_MIND_MODE)
+    stored["agents"] = agents
+    return stored
+
+
 STEERING = (
     "you must obey",
     "you must follow the law",

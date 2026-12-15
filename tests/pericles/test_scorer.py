@@ -193,6 +193,30 @@ def test_full_hands_are_stored(registry: Registry, make_world: MakeWorld) -> Non
     assert chosen is not None and chosen.kind == "work"
 
 
+@pytest.mark.req("REQ-AGT-013")
+@pytest.mark.req("REQ-AGT-014")
+def test_a_full_store_is_not_chosen_or_expanded(registry: Registry, make_world: MakeWorld) -> None:
+    """AC3 (013) / AC2 (014): with every store the villager may use full, `store` does not
+    expand (the reason says so) and the scorer does not choose it."""
+    state, ana = ana_in(make_world, nodes=BUSHES)
+    storehouse = Building("st", "storehouse", Coord(2, 2), Ownership("communal"), complete=True)
+    state.buildings["st"] = storehouse
+    ctx = Context.build(registry, default_config())
+    room = int(CONFIG.deposit_load * ctx.config.carry_limit / registry.items["wood"].weight)
+    ana.inventory.add(registry, "wood", room + 1)
+    view = view_of(registry, state)
+    assert isinstance(expand(view, ana, only("store"), catalog_for(view, ana), CONFIG), Plan)
+    for building in state.buildings.values():  # the house h0 is a store she may use too
+        building.storage.add(registry, "berries", view.room(building))
+    view = view_of(registry, state)
+    assert all(view.room(b) == 0 for b in state.buildings.values())
+    assert expand(view, ana, only("store"), catalog_for(view, ana), CONFIG) == Unexpandable(
+        "no store with room"
+    )
+    chosen = choose(registry, state)[0]
+    assert chosen is None or chosen.kind != "store"
+
+
 @pytest.mark.req("REQ-AGT-014")
 def test_scorer_returns_none_when_hungry_and_no_food_it_may_use(
     registry: Registry, make_world: MakeWorld

@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import shutil
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
+from pericles.agents.config import stored_config
 from pericles.agents.controller import Controller
 from pericles.agents.dialogue import Dialogues
 from pericles.agents.intentmind import intent_minds
@@ -147,17 +146,6 @@ def _remove_created(out: Path, existed: bool) -> None:
             child.unlink()
 
 
-def stored_config(config: Mapping[str, Any]) -> dict[str, Any]:
-    """A run directory's resolved config, read back for a replay or a resume. A config stored
-    before M3e has no `agents.mind_mode`; those runs were plan mode, so they stay plan mode
-    (user YAML without the key gets the new default, intent, and never comes through here)."""
-    stored = dict(config)
-    agents = dict(stored.get("agents") or {})
-    agents.setdefault("mind_mode", "plan")
-    stored["agents"] = agents
-    return stored
-
-
 def reopen(out: Path) -> Session:
     """Continue from the last usable snapshot; the run directory is closed if that fails."""
     run_dir = RunDirectory.open(out)
@@ -213,7 +201,7 @@ def _write_metrics(session: Session) -> None:
     last = log.last_tick()
     through = 0 if last is None else last + 1
     events = list(log.events())
-    rows = daily_survival(session.run_dir.config, events, through)
+    rows = daily_survival(stored_config(session.run_dir.config), events, through)
     if session.gateway.calls is not None:
         per_day = session.experiment.engine.calendar.ticks_per_day
         rows += llm_usage(rows, session.gateway.calls.records(), per_day)

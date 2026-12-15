@@ -7,13 +7,13 @@ from typing import Any, cast
 import pytest
 import yaml
 
-from pericles.agents.config import AgentConfig
+from pericles.agents.config import AgentConfig, stored_config
 from pericles.agents.intentmind import IntentMind, intent_minds
 from pericles.agents.planmind import PlanMind, plan_minds
 from pericles.agents.social import Social
 from pericles.experiment.config import experiment_from_mapping, load_experiment
 from pericles.experiment.defaults import default_agent_config
-from pericles.experiment.launch import advance, reopen, start, stored_config
+from pericles.experiment.launch import advance, reopen, start
 from pericles.experiment.rundir import RunDirectory
 from pericles.llm.types import Request, Result
 
@@ -26,7 +26,7 @@ def _complete(requests: Sequence[Request]) -> list[Result]:
     raise AssertionError("no LLM call expected")
 
 
-def _tiny(tmp: Path) -> dict[str, Any]:
+def _tiny() -> dict[str, Any]:
     raw = cast(dict[str, Any], yaml.safe_load((GOLDEN / "village.yaml").read_text("utf-8")))
     raw["agents"] = {}  # the golden pins plan mode; these tests take the default
     return raw
@@ -47,7 +47,7 @@ def test_intent_mode_builds_intent_minds() -> None:
 @pytest.mark.parametrize(("mode", "kind"), [("intent", IntentMind), ("plan", PlanMind)])
 def test_a_run_builds_the_minds_of_its_mode(tmp_path: Path, mode: str, kind: type) -> None:
     """AC1: starting an experiment builds one mind per model key, of the configured mode."""
-    raw = _tiny(tmp_path)
+    raw = _tiny()
     raw["agents"] = {"mind_mode": mode}
     session = start(experiment_from_mapping(raw, GOLDEN), tmp_path / "run")
     try:
@@ -67,7 +67,7 @@ def test_intent_is_the_default_mode() -> None:
 @pytest.mark.req("REQ-AGT-014")
 def test_user_yaml_without_mind_mode_is_intent() -> None:
     """AC4: a user config with no mind_mode gets the new default, not plan."""
-    raw = _tiny(Path())
+    raw = _tiny()
     raw["agents"] = {}
     assert experiment_from_mapping(raw, GOLDEN).agents.mind_mode == "intent"
 
@@ -79,8 +79,12 @@ def test_m3d_config_without_mind_mode_still_runs_plan_mode(tmp_path: Path) -> No
     stored = yaml.safe_load((FIXTURES / "m3d_resolved_agents.yaml").read_text("utf-8"))
     assert "mind_mode" not in stored["agents"]
     assert stored_config(stored)["agents"]["mind_mode"] == "plan"
+    assert (
+        experiment_from_mapping(stored_config({**_tiny(), **stored}), GOLDEN).agents.mind_mode
+        == "plan"
+    )
     assert stored_config({"agents": {"mind_mode": "intent"}})["agents"]["mind_mode"] == "intent"
-    raw = _tiny(tmp_path)
+    raw = _tiny()
     raw["llm"]["cache"] = "record"
     out = tmp_path / "run"
     session = start(experiment_from_mapping(raw, GOLDEN), out)
@@ -105,7 +109,7 @@ def test_m3d_config_without_mind_mode_still_runs_plan_mode(tmp_path: Path) -> No
 @pytest.mark.req("REQ-AGT-014")
 def test_stored_config_with_mind_mode_is_kept(tmp_path: Path) -> None:
     """AC4: a stored config that names its mode (intent) is reopened as that mode."""
-    raw = _tiny(tmp_path)
+    raw = _tiny()
     out = tmp_path / "run"
     session = start(experiment_from_mapping(raw, GOLDEN), out)
     advance(session)  # leaves the snapshots a resume needs
@@ -126,3 +130,27 @@ def test_every_existing_experiment_is_pinned_to_plan() -> None:
         if path.stem.endswith("intent") or "-intent-" in path.stem:
             continue
         assert load_experiment(path).agents.mind_mode == "plan", path.name
+
+
+def _m3d_run_dir(tmp_path: Path) -> Path:
+    """A run directory whose config.yaml is as an M3d run wrote it: no `agents.mind_mode`."""
+    raw = _tiny()
+    raw["agents"] = yaml.safe_load((FIXTURES / "m3d_resolved_agents.yaml").read_text("utf-8"))[
+        "agents"
+    ]
+    assert "mind_mode" not in raw["agents"]
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_m3d_run_dir_config_is_plan_on_every_reader(tmp_path: Path) -> None:
+    """AC4: the stored M3d config reads as plan mode through `stored_config` (replay, resume,
+    metrics) and builds a plan-mode experiment."""
+    run = _m3d_run_dir(tmp_path)
+    stored = RunDirectory(run).config  # the file as written, which the readers then resolve
+    assert "mind_mode" not in stored["agents"]
+    assert stored_config(stored)["agents"]["mind_mode"] == "plan"
+    experiment = experiment_from_mapping(stored_config(stored), GOLDEN)
+    assert experiment.agents.mind_mode == "plan"
+    assert experiment.resolved["agents"]["mind_mode"] == "plan"
