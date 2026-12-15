@@ -1,0 +1,171 @@
+"""The needs scorer: self-directed moments without the LLM (REQ-AGT-014; M3e spec §4).
+
+A moment that involves no one else (a need with relief at hand, work, storing, building one's
+own house) is decided by weights from `AgentConfig.scorer`, never by a model. The scorer picks
+among the menu's self-directed intentions that expand today and break no law the villager
+knows. It makes no social or moral choice: it never takes from a store the villager may not
+use (the expansion fetches only from `View.stores`), never involves another villager, and
+never ports the scripted mind's opportunist or couple rules.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+from pericles.agents import rules
+from pericles.agents.config import RELIEFS, AgentConfig
+from pericles.agents.expand import Unexpandable, expand
+from pericles.agents.intents import CARRY_ON, INTENT_KINDS, SELF_INTENTS, Intent, menu_for
+from pericles.agents.plan import Catalog, Plan
+from pericles.agents.view import View
+from pericles.core.life import MINUTES_PER_HOUR
+from pericles.core.state import Villager
+from pericles.core.violations import _rule_matches
+
+SCORER_REASON = "scorer"  # the label of an intention the scorer chose, not a parameter
+EAT, SLEEP, SHELTER = RELIEFS
+# the intentions a need relieves; each scores by how far its need is past `act_at`
+NEED_KINDS = {"eat": EAT, "sleep": SLEEP, "shelter": SHELTER}
+
+
+def _intent(kind: str, **fields: object) -> Intent:
+    return Intent(kind=kind, fields=fields, reason=SCORER_REASON)
+
+
+def _at_night(view: View, config: AgentConfig) -> bool:
+    """Whether the hour of day is from `night_from` on or before `night_to` (the night may
+    cross midnight)."""
+    minute = view.ctx.config.calendar.time_of(view.tick).minute_of_day
+    hour = minute // MINUTES_PER_HOUR
+    start, end = config.scorer.night_from, config.scorer.night_to
+    if start <= end:
+        return start <= hour < end
+    return hour >= start or hour < end
+
+
+def _need_score(view: View, villager: Villager, relief: str, config: AgentConfig) -> float | None:
+    """`w_need` times how far the relief's need is past `act_at`, None while it is not."""
+    over = view.level(villager, relief) - config.act_at[relief]
+    return None if over < 0 else config.scorer.w_need * over
+
+
+def _craft_skill(view: View, villager: Villager, skill: str | None) -> float:
+    """`rules.skill_score` for a recipe, which names its skill rather than an action."""
+    level = villager.skills.get(skill, 0.0) if skill is not None else 0.0
+    return 1.0 + view.config.skill_weight * level / view.ctx.config.max_skill
+
+
+def _job_score(view: View, villager: Villager, job: str, config: AgentConfig) -> float | None:
+    """`w_stock * demand + w_skill * skill - w_distance * distance` of a gather or craft
+    job; None where nothing is wanted or no node of it is in reach."""
+    weights = config.scorer
+    wants = rules.demands(view, villager)
+    recipe = view.ctx.registry.recipes.get(job)
+    if recipe is None:  # gathering an item: the best-skilled action producing it
+        actions = sorted(
+            rules.jobs(view, villager, [job]),
+            key=lambda a: (-rules.skill_score(view, villager, a), a.id),
+        )
+        found = [
+            (action, view.nearest_node(villager, action.location.node))
+            for action in actions
+            if action.location.node is not None
+        ]
+        reachable = [(action, node) for action, node in found if node is not None]
+        if not reachable:
+            return None
+        action, node = reachable[0]
+        demand = wants.get(job, 0.0) / (1 + view.workers(job, villager.id))
+        skill = rules.skill_score(view, villager, action)
+        distance = villager.pos.manhattan(node.pos)
+    else:
+        demand = max(
+            wants.get(item, 0.0) / (1 + view.workers(item, villager.id)) for item in recipe.outputs
+        )
+        skill = _craft_skill(view, villager, recipe.skill)
+        places = [b.origin for b in view.state.buildings.values() if b.kind == recipe.building]
+        distance = min((villager.pos.manhattan(p) for p in places), default=0)
+    if demand <= 0:
+        return None
+    return weights.w_stock * demand + weights.w_skill * skill - weights.w_distance * distance
+
+
+def _store_score(view: View, villager: Villager, config: AgentConfig) -> float | None:
+    """`w_need` times the share of the carry limit loaded, once past `deposit_load` with
+    something to spare, as the scripted mind's deposit rule decides."""
+    limit = view.ctx.config.carry_limit
+    load = villager.inventory.weight(view.ctx.registry)
+    if load < view.config.deposit_load * limit or not rules.surplus(view, villager):
+        return None
+    return config.scorer.w_need * load / limit
+
+
+def _candidates(
+    view: View, villager: Villager, catalog: Catalog, config: AgentConfig
+) -> Iterable[tuple[float, Intent]]:
+    """Every self-directed intention on the menu now, with its score."""
+    menu = menu_for(view, villager, catalog, carry_on=False, config=config)
+    night = _at_night(view, config)
+    for option in menu.options:
+        kind = option.kind
+        if kind not in SELF_INTENTS or kind == CARRY_ON:
+            continue
+        if kind in NEED_KINDS:
+            value = _need_score(view, villager, NEED_KINDS[kind], config)
+            if kind == SLEEP and night:
+                value = (value or 0.0) + config.scorer.w_need
+            if value is not None:
+                yield value, _intent(kind)
+        elif kind == "work":
+            for job in option.fields[0].values or ():
+                value = _job_score(view, villager, job, config)
+                if value is not None:
+                    yield value, _intent(kind, job=job)
+        elif kind == "build_my_house":
+            wanted = rules.wanted_building(view, villager) == config.house_building
+            if view.home(villager) is None and wanted:
+                yield config.scorer.w_build, _intent(kind)
+        elif kind == "store":
+            value = _store_score(view, villager, config)
+            if value is not None:
+                yield value, _intent(kind)
+
+
+def _acts(view: View, villager: Villager, plan: Plan) -> Iterable[tuple[str, str | None]]:
+    """The (core act, store id) each step of `plan` does. Eating from a store is a take
+    first. Acts at a node or a building the step does not name carry no store."""
+    for step in plan.steps:
+        if step.action == "eat" and step.target is not None:
+            yield "take", step.target
+        if step.action == "take":
+            yield "take", step.target
+        elif step.action == "store":
+            yield "deposit", next((b.id for b in view.stores(villager) if view.room(b) > 0), None)
+        else:
+            yield step.action, None
+
+
+def forbidden(view: View, villager: Villager, plan: Plan) -> bool:
+    """Whether a step of `plan` is an act a law `villager` knows forbids, by core's own test
+    of a rule against an act (so a scope is read as core reads it)."""
+    rule_laws = [law.rule for law in view.known_laws(villager) if law.rule is not None]
+    for act, store_id in _acts(view, villager, plan):
+        store = view.state.buildings.get(store_id) if store_id is not None else None
+        if any(_rule_matches(view.ctx, view.state, r, villager, act, store) for r in rule_laws):
+            return True
+    return False
+
+
+def score(view: View, villager: Villager, catalog: Catalog, config: AgentConfig) -> Intent | None:
+    """The highest-scoring self-directed intention that expands today and breaks no known
+    law, or None when nothing qualifies (the router then asks the LLM). Ties go to the
+    kind earlier in `INTENT_KINDS`, then to the field values."""
+    best: tuple[tuple[float, int, str], Intent] | None = None
+    for value, intent in _candidates(view, villager, catalog, config):
+        plan = expand(view, villager, intent, catalog, config)
+        if isinstance(plan, Unexpandable) or forbidden(view, villager, plan):
+            continue
+        key = (-value, INTENT_KINDS.index(intent.kind), repr(sorted(intent.fields.items())))
+        if best is None or key < best[0]:
+            best = (key, intent)
+    return None if best is None else best[1]
