@@ -14,6 +14,17 @@ from typing import Any
 from pydantic import BaseModel
 
 from pericles.agents.config import AgentConfig
+from pericles.agents.intents_base import NONE_VALUE as NONE_VALUE
+from pericles.agents.intents_base import Field as Field
+from pericles.agents.intents_base import count_values, hour_values
+from pericles.agents.intents_base import enum_field as _enum
+from pericles.agents.intents_civic import (
+    CIVIC_ACTIONS,
+    CIVIC_KINDS,
+    CIVIC_TEXT,
+    civic_fields,
+    topic_missing,
+)
 from pericles.agents.plan import CLAIM_ACTS, Catalog
 from pericles.agents.view import View
 from pericles.core.state import Villager
@@ -23,7 +34,6 @@ CARRY_ON = "carry_on"
 SELF_INTENTS = frozenset(
     {"eat", "sleep", "shelter", "go_home", "work", "build_my_house", "store", CARRY_ON}
 )
-NONE_VALUE = "none"  # what an accusation's victim or law says when there is none
 # the kinds of this module, in menu order
 INTENT_KINDS: tuple[str, ...] = (
     "eat",
@@ -46,6 +56,7 @@ INTENT_KINDS: tuple[str, ...] = (
     "intervene",
     "post",
     "accuse",
+    *CIVIC_KINDS,
 )
 TEXT = {
     "eat": "eat food you carry or have in a store you may use",
@@ -68,6 +79,7 @@ TEXT = {
     "intervene": "walk up to a villager and stop what they are doing",
     "post": "pin a short notice on the town-square board",
     "accuse": "pin a notice on the town-square board saying a villager did something",
+    **CIVIC_TEXT,
 }
 # The plan actions a kind expands to: it is possible if any is, and the first one's reason is
 # given otherwise. Kinds not listed use their own name. `shelter` is the relief of being at home.
@@ -76,18 +88,8 @@ ACTIONS_OF = {
     "work": ("gather", "craft"),
     "shelter": ("go_home",),
     "build_my_house": ("build",),
+    **CIVIC_ACTIONS,
 }
-
-
-@dataclass(frozen=True)
-class Field:
-    """One field of an intention: `values` is its enum, or None for free text of up to
-    `max_chars` characters; `many` makes it a list of `values`."""
-
-    name: str
-    values: tuple[str, ...] | None
-    max_chars: int | None
-    many: bool = False
 
 
 @dataclass(frozen=True)
@@ -112,20 +114,12 @@ class Intent(BaseModel, frozen=True, extra="forbid"):
     reason: str = ""
 
 
-def _hours(config: AgentConfig) -> tuple[str, ...]:
-    return tuple(str(h) for h in range(1, max(1, int(config.intent_watch_max_hours)) + 1))
-
-
-def _enum(name: str, values: tuple[str, ...]) -> Field:
-    return Field(name, values, None)
-
-
 def _fields_of(kind: str, catalog: Catalog, config: AgentConfig) -> tuple[Field, ...]:
     """The fields `kind` takes, each with its valid values from `catalog`."""
     t = catalog.targets
-    hours = _enum("hours", _hours(config))
+    hours = _enum("hours", hour_values(config))
     text = config.intent_text_max_chars
-    qty = tuple(str(q) for q in range(1, config.intent_give_max_qty + 1))
+    qty = count_values(config.intent_give_max_qty)
     acts = tuple(a for a in CLAIM_ACTS if a != "broke_law" or catalog.laws)
     by_kind: dict[str, tuple[Field, ...]] = {
         "work": (_enum("job", (*t["gather"], *t["craft"])),),
@@ -147,6 +141,8 @@ def _fields_of(kind: str, catalog: Catalog, config: AgentConfig) -> tuple[Field,
             _enum("law", (*catalog.laws, NONE_VALUE)),
         ),
     }
+    if kind in CIVIC_KINDS:
+        return civic_fields(kind, catalog, config)
     return by_kind.get(kind, ())
 
 
@@ -186,6 +182,8 @@ def menu_for(
         reason = reasons[0] if len(reasons) == len(actions) else None
         if reason is not None:
             unavailable[kind] = f"{kind} is not possible now: {reason}"
+            continue
+        if topic_missing(kind, catalog):
             continue
         fields = tuple(_capped(f, max_values) for f in _fields_of(kind, catalog, config))
         needs_build = kind == "build_my_house" and not catalog.targets["build"]

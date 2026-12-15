@@ -372,6 +372,9 @@ class AgentConfig:
     intent_text_max_chars: int = 200  # a free-text field of an intention is cut to this
     intent_reason_max_chars: int = 120  # the reason of an intention is cut to this
     intent_give_max_qty: int = 10  # the most items one give intention hands over
+    intent_office_max_seats: int = 3  # the most seats an office intention may ask for
+    intent_period_max_days: int = 7  # the longest pay or contract period an intention may name
+    intent_name_max_chars: int = 40  # an office name in an intention is cut to this
 
     def __post_init__(self) -> None:
         problems = _problems(self)
@@ -429,6 +432,9 @@ def _intent_checks(c: AgentConfig) -> list[tuple[bool, str]]:
         (c.intent_text_max_chars >= 1, "intent_text_max_chars must be at least 1"),
         (c.intent_reason_max_chars >= 1, "intent_reason_max_chars must be at least 1"),
         (c.intent_give_max_qty >= 1, "intent_give_max_qty must be at least 1"),
+        (c.intent_office_max_seats >= 1, "intent_office_max_seats must be at least 1"),
+        (c.intent_period_max_days >= 1, "intent_period_max_days must be at least 1"),
+        (c.intent_name_max_chars >= 1, "intent_name_max_chars must be at least 1"),
         (0 <= s.night_from < HOURS_PER_DAY, f"scorer.night_from must be in 0..{HOURS_PER_DAY - 1}"),
         (0 <= s.night_to < HOURS_PER_DAY, f"scorer.night_to must be in 0..{HOURS_PER_DAY - 1}"),
     ]

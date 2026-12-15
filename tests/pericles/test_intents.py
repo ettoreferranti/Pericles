@@ -16,6 +16,7 @@ from pericles.agents.intents import (
     menu_schema,
     parse_intent,
 )
+from pericles.agents.intents_civic import CIVIC_KINDS
 from pericles.agents.plan import ACTIONS, Catalog, catalog_for
 from pericles.agents.view import NodeIndex, View
 from pericles.core.content.registry import Registry
@@ -69,6 +70,8 @@ FULL = catalog(
     villagers=("bram", "cora"),
     victims=("ada", "bram", "cora"),
     laws=("law1",),
+    # no venue, so the civic kinds (tests/pericles/test_intents_civic.py) are not on this menu
+    unavailable={"propose_topic": "there is no village assembly"},
 )
 
 
@@ -125,7 +128,7 @@ def test_carry_on_only_when_allowed() -> None:
 def test_menu_covers_the_vocabulary_in_order() -> None:
     """AC1: a catalog with everything offers every kind, self kinds first."""
     menu = menu_of(FULL, carry_on=True)
-    assert kinds(menu) == list(INTENT_KINDS)
+    assert kinds(menu) == [k for k in INTENT_KINDS if k not in CIVIC_KINDS]
     assert {
         "eat", "sleep", "shelter", "go_home", "work", "build_my_house", "store", "carry_on"
     } == SELF_INTENTS  # fmt: skip

@@ -263,6 +263,9 @@ agents:
   intent_text_max_chars: 200            # a free-text field of an intention is cut to this
   intent_reason_max_chars: 120          # the reason of an intention is cut to this
   intent_give_max_qty: 10               # the most items one give intention hands over
+  intent_office_max_seats: 3            # the most seats an office intention may ask for
+  intent_period_max_days: 7             # the longest pay or contract period an intention may name
+  intent_name_max_chars: 40             # an office name in an intention is cut to this
 
 # LLM gateway (ADR-0017 §9). An experiment adds backends, models and assign.
 llm:

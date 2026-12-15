@@ -64,6 +64,9 @@ def test_scorer_night_hours_are_hours_of_day(hour: int) -> None:
         ({"intent_text_max_chars": 0}, "intent_text_max_chars"),
         ({"intent_reason_max_chars": 0}, "intent_reason_max_chars"),
         ({"intent_give_max_qty": 0}, "intent_give_max_qty"),
+        ({"intent_office_max_seats": 0}, "intent_office_max_seats"),
+        ({"intent_period_max_days": 0}, "intent_period_max_days"),
+        ({"intent_name_max_chars": 0}, "intent_name_max_chars"),
         ({"intent_template": ""}, "intent_template"),
     ],
 )
