@@ -18,6 +18,7 @@ from pericles.agents.expand import Unexpandable, expand
 from pericles.agents.intents import CARRY_ON, INTENT_KINDS, SELF_INTENTS, Intent, menu_for
 from pericles.agents.plan import Catalog, Plan
 from pericles.agents.view import View
+from pericles.core.content.schema import ActionDef
 from pericles.core.life import MINUTES_PER_HOUR
 from pericles.core.state import Villager
 from pericles.core.violations import _rule_matches
@@ -49,12 +50,6 @@ def _need_score(view: View, villager: Villager, relief: str, config: AgentConfig
     return None if over < 0 else config.scorer.w_need * over
 
 
-def _craft_skill(view: View, villager: Villager, skill: str | None) -> float:
-    """`rules.skill_score` for a recipe, which names its skill rather than an action."""
-    level = villager.skills.get(skill, 0.0) if skill is not None else 0.0
-    return 1.0 + view.config.skill_weight * level / view.ctx.config.max_skill
-
-
 def _job_score(view: View, villager: Villager, job: str, config: AgentConfig) -> float | None:
     """`w_stock * demand + w_skill * skill - w_distance * distance` of a gather or craft
     job; None where nothing is wanted or no node of it is in reach."""
@@ -82,9 +77,18 @@ def _job_score(view: View, villager: Villager, job: str, config: AgentConfig) ->
         demand = max(
             wants.get(item, 0.0) / (1 + view.workers(item, villager.id)) for item in recipe.outputs
         )
-        skill = _craft_skill(view, villager, recipe.skill)
-        places = [b.origin for b in view.state.buildings.values() if b.kind == recipe.building]
-        distance = min((villager.pos.manhattan(p) for p in places), default=0)
+        # a recipe names its skill like an action does, so it is scored as one
+        skill = rules.skill_score(
+            view, villager, ActionDef(id=recipe.id, duration_ticks=1, skill=recipe.skill)
+        )
+        places = [
+            b.origin
+            for b in view.state.buildings.values()
+            if b.kind == recipe.building and b.complete
+        ]
+        if not places:
+            return None
+        distance = min(villager.pos.manhattan(p) for p in places)
     if demand <= 0:
         return None
     return weights.w_stock * demand + weights.w_skill * skill - weights.w_distance * distance
@@ -132,15 +136,19 @@ def _candidates(
 
 
 def _acts(view: View, villager: Villager, plan: Plan) -> Iterable[tuple[str, str | None]]:
-    """The (core act, store id) each step of `plan` does. Eating from a store is a take
-    first. Acts at a node or a building the step does not name carry no store."""
+    """The (core act, store id) each step of `plan` does, the store being the step's target.
+    Eating from a store is a take first. A store step names no store, so it gives one act
+    for every store it may use; acts at a node or a building the step does not name carry
+    no store."""
     for step in plan.steps:
         if step.action == "eat" and step.target is not None:
             yield "take", step.target
         if step.action == "take":
             yield "take", step.target
         elif step.action == "store":
-            yield "deposit", next((b.id for b in view.stores(villager) if view.room(b) > 0), None)
+            # the step names no store: the executor picks one with room, so judge each
+            rooms: list[str | None] = [b.id for b in view.stores(villager) if view.room(b) > 0]
+            yield from (("deposit", room) for room in rooms or [None])
         else:
             yield step.action, None
 

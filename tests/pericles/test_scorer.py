@@ -15,12 +15,14 @@ from pericles.agents.scorer import SCORER_REASON, score
 from pericles.agents.view import NodeIndex, View
 from pericles.core.buildings import Building, Ownership, may_use
 from pericles.core.content.registry import Registry
+from pericles.core.content.schema import RecipeDef
 from pericles.core.context import Context
 from pericles.core.geometry import Coord
 from pericles.core.inventory import Inventory
 from pericles.core.laws import RULE_ACTIONS, Law, Rule, Scope
 from pericles.core.nodes import Node
 from pericles.core.state import Villager, WorldState
+from pericles.core.violations import _rule_matches
 from pericles.experiment.defaults import default_config
 
 MakeWorld = Callable[..., WorldState]
@@ -310,7 +312,7 @@ def random_world(
         ownership = Ownership("personal", owners) if owners else Ownership("communal")
         state.buildings[f"s{i}"] = Building(
             f"s{i}",
-            "storehouse",
+            rng.choice(("storehouse", "lumber_camp")),
             at(),
             ownership,
             complete=True,
@@ -318,7 +320,15 @@ def random_world(
         )
     for i in range(rng.randrange(3)):
         action = rng.choice(RULE_ACTIONS)
-        scope = rng.choice((None, Scope(not_may_use=True), Scope(building_type="storehouse")))
+        scope = rng.choice(
+            (
+                None,
+                Scope(not_may_use=True),
+                Scope(building_type="storehouse"),
+                Scope(building_type="lumber_camp"),
+                Scope(building_tag="industry"),
+            )
+        )
         state.laws[f"law-{i}"] = Law(
             f"law-{i}",
             1,
@@ -332,6 +342,29 @@ def random_world(
             state.law_knowledge.setdefault("a", {})[f"law-{i}"] = 1
     view = view_of(registry, state)
     return state, view, ana
+
+
+def broken_by(view: View, villager: Villager, plan: Plan) -> list[str]:
+    """The acts of `plan`'s real steps that a known law forbids, by core's own matching. A
+    store step names no store (the executor picks one with room), so every store it might
+    use is tried."""
+    rules = [law.rule for law in view.known_laws(villager) if law.rule is not None]
+    state, found = view.state, []
+    for step in plan.steps:
+        named = state.buildings.get(str(step.target))
+        tried: list[tuple[str, Building | None]] = [(step.action, None)]
+        if step.action == "take" or (step.action == "eat" and step.target is not None):
+            tried = [("take", named), ("eat", None)] if step.action == "eat" else [("take", named)]
+        elif step.action == "store":
+            tried = [("deposit", b) for b in view.stores(villager) if view.room(b) > 0]
+            tried = tried or [("deposit", None)]
+        found += [
+            act
+            for act, store in tried
+            for rule in rules
+            if _rule_matches(view.ctx, state, rule, villager, act, store)
+        ]
+    return found
 
 
 @pytest.mark.req("REQ-AGT-014")
@@ -373,3 +406,146 @@ def test_scorer_never_takes_from_others_stores(registry: Registry, make_world: M
                 assert at is not None and may_use(ana, at, state), seed
             act = "deposit" if step.action == "store" else step.action
             assert act not in forbidden, seed
+        assert not broken_by(view, ana, plan), seed
+
+
+def two_stores(make_world: MakeWorld, near: str, far: str, covered: str) -> WorldState:
+    """Ana, loaded with wood, with a near store of kind `near` and a farther one of kind
+    `far`, both communal with room, and a known law forbidding deposit at kind `covered`."""
+    state, ana = ana_in(make_world)
+    for bid, kind, at in (("n1", near, Coord(4, 3)), ("f1", far, Coord(9, 9))):
+        state.buildings[bid] = Building(bid, kind, at, Ownership("communal"), complete=True)
+    ana.inventory.items["wood"] = 99
+    rule = Rule("forbid", "deposit", Scope(building_type=covered))
+    state.laws["law-1"] = Law("law-1", 1, "No.", "villagers", 0, "by_villagers", rule=rule)
+    state.law_knowledge["a"] = {"law-1": 1}
+    return state
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_store_is_judged_against_every_store_it_may_use(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: a store step names no store, so a scoped deposit law covering the nearer or the
+    farther of two stores rules it out, and a law covering neither lets it through."""
+    for covered in ("lumber_camp", "storehouse"):  # the near store, then the far one
+        state = two_stores(make_world, "lumber_camp", "storehouse", covered)
+        assert choose(registry, state)[0] != only("store"), covered
+    state = two_stores(make_world, "lumber_camp", "storehouse", "mill")
+    assert choose(registry, state)[0] == only("store")
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_scoped_law_on_take_covers_only_that_store_kind(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: eating from a store is judged at that store: a law on the other kind lets it be."""
+    state, _ = ana_in(make_world, {"hunger": ACT["eat"] + 20})
+    state.buildings["s0"] = Building(
+        "s0",
+        "storehouse",
+        Coord(4, 4),
+        Ownership("communal"),
+        complete=True,
+        storage=Inventory({"berries": 9}),
+    )
+    rule = Rule("forbid", "take", Scope(building_type="lumber_camp"))
+    state.laws["law-1"] = Law("law-1", 1, "No.", "villagers", 0, "by_villagers", rule=rule)
+    state.law_knowledge["a"] = {"law-1": 1}
+    assert choose(registry, state)[0] == only("eat")
+    state.laws["law-1"] = replace(
+        state.laws["law-1"], rule=Rule("forbid", "take", Scope(building_type="storehouse"))
+    )
+    assert choose(registry, state)[0] is None
+
+
+def bakery_world(
+    make_world: MakeWorld, bakery_at: Coord | None, bush_at: Coord | None, skill: float = 0.0
+) -> WorldState:
+    """Ana, carrying the inputs of bake_bread, with a bakery and a berry bush where given."""
+    nodes = () if bush_at is None else (Node("n0", "berry_bush", bush_at, 20),)
+    state, ana = ana_in(make_world, nodes=nodes, carrying={"flour": 2, "wood": 1})
+    ana.skills["baking"] = skill
+    if bakery_at is not None:
+        state.buildings["bk"] = Building(
+            "bk", "bakery", bakery_at, Ownership("communal"), complete=True
+        )
+    return state
+
+
+BREAD = only("work", job="bake_bread")
+BERRIES = only("work", job="berries")
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_a_recipe_job_with_its_workplace_is_chosen(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: bread is wanted (no food stored) and a bakery stands: baking is the work."""
+    state = bakery_world(make_world, Coord(5, 3), None)
+    assert choose(registry, state)[0] == BREAD
+    plan = expand(*_expand_args(registry, state, BREAD))
+    assert isinstance(plan, Plan) and "craft" in [s.action for s in plan.steps]
+
+
+def _expand_args(registry: Registry, state: WorldState, intent: Intent):  # type: ignore[no-untyped-def]
+    view = view_of(registry, state)
+    ana = state.villagers["a"]
+    return view, ana, intent, catalog_for(view, ana), CONFIG
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_a_recipe_without_a_workplace_is_not_chosen(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: with no bakery standing, baking is no job (it would score as if at hand)."""
+    state = bakery_world(make_world, None, None)
+    assert choose(registry, state)[0] is None
+    state = bakery_world(make_world, None, Coord(5, 3))
+    assert choose(registry, state)[0] == BERRIES
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_distance_to_the_workplace_counts(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: bush and bakery alike in demand and skill, the nearer wins by w_distance; a tie
+    goes to the field values (bake_bread before berries)."""
+    equal = Coord(3, 8)  # 5 away
+    assert choose(registry, bakery_world(make_world, equal, Coord(8, 3)))[0] == BREAD  # tie
+    assert choose(registry, bakery_world(make_world, Coord(3, 9), Coord(8, 3)))[0] == BERRIES
+    assert choose(registry, bakery_world(make_world, Coord(3, 7), Coord(8, 3)))[0] == BREAD
+    # the nearest of two bakeries counts
+    state = bakery_world(make_world, Coord(3, 12), Coord(8, 3))
+    state.buildings["bk2"] = Building(
+        "bk2", "bakery", Coord(3, 7), Ownership("communal"), complete=True
+    )
+    assert choose(registry, state)[0] == BREAD
+    # without the distance weight the far bakery ties and wins by name
+    flat = replace(CONFIG, scorer=ScorerConfig(w_distance=0.0))
+    assert choose(registry, bakery_world(make_world, Coord(3, 12), Coord(8, 3)), flat)[0] == BREAD
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_recipe_skill_counts(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: a baker's skill raises the recipe's score by w_skill * skill_score: one tile
+    farther loses to the bush unskilled, wins when skilled."""
+    scorer = ScorerConfig(w_skill=1.0, w_distance=0.1)
+    config = replace(CONFIG, scorer=scorer)
+    far = Coord(3, 9)  # 6 away; the bush is 5
+    assert choose(registry, bakery_world(make_world, far, Coord(8, 3)), config)[0] == BERRIES
+    assert choose(registry, bakery_world(make_world, far, Coord(8, 3), 100.0), config)[0] == BREAD
+    half = choose(registry, bakery_world(make_world, far, Coord(8, 3), 5.0), config)[0]
+    assert half == BERRIES  # 5/100 of a skill_weight is less than the 0.1 of a tile
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_recipe_demand_is_its_best_output(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: a recipe with an unwanted output and a wanted one is wanted."""
+    twin = RecipeDef(
+        id="twin", building="bakery", inputs={}, outputs={"wood": 1, "bread": 1}, work_ticks=5
+    )
+    custom = replace(registry, recipes={**registry.recipes, "twin": twin})
+    state = bakery_world(make_world, Coord(5, 3), None)
+    chosen = choose(custom, state)[0]
+    assert chosen in (BREAD, only("work", job="twin"))
+    config = replace(CONFIG, scorer=ScorerConfig(w_stock=0.0, w_skill=0.0, w_distance=0.0))
+    assert choose(custom, state, config)[0] == only("work", job="bake_bread")
