@@ -136,6 +136,8 @@ ROUTINE_KINDS = frozenset(
         "couple_failed",
         "estate_stored",
         "office_pay",  # a holder's pay; a shortfall is told (`office_pay_short`)
+        "intent_chosen",  # M3e: counted until the chronicle tells intentions
+        "intent_failed",
     }
 )
 # M3b: thefts, losses, interventions, guarding (kind `crime`) and board posts (kind `board`).
@@ -216,6 +218,7 @@ IGNORED_KINDS = frozenset(
         "office_learned",
         "contract_paid",  # restated by the period's `contract_fulfilled`
         "outcome_rejected",  # a dialogue outcome dropped for a bad speaker: nothing happened
+        "intent_expanded",  # the steps of an intention, told by its `plan_step` events
     }
 )
 GUARD_VERBS: Mapping[str, str] = {"guard": "guarded", "patrol": "patrolled"}

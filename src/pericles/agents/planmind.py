@@ -16,11 +16,13 @@ from pericles.agents.config import (
 )
 from pericles.agents.controller import WATCHED, Mind, failed_event
 from pericles.agents.executor import Progress, advance, begin
+from pericles.agents.intents import Intent
 from pericles.agents.memories import Embed, recall
 from pericles.agents.plan import (
     WATCH_ACTIONS,
     Catalog,
     Plan,
+    Step,
     catalog_for,
     check_plan,
     normalised,
@@ -87,6 +89,14 @@ def _dump(plan: Plan) -> dict[str, Any]:
     return {**plan.model_dump(mode="json"), "steps": [step_payload(s) for s in plan.steps]}
 
 
+def _intent(data: Any) -> Intent | None:
+    return None if data is None else Intent.model_validate(data)
+
+
+def _dump_intent(intent: Intent | None) -> dict[str, Any] | None:
+    return None if intent is None else intent.model_dump(mode="json")
+
+
 @dataclass
 class Record:
     """One villager's plan state; everything but `decision` is saved (ADR-0018 §7).
@@ -98,6 +108,10 @@ class Record:
     `last_llm_plan` is the plan the LLM last made (what a standing job repeats) and
     `routine_in_row` counts the routine plans since (REQ-AGT-012).
     `meetings_soon` holds the pending meetings `meeting_soon` has fired for (ADR-0025).
+    Intent mode only (ADR-0026): `intent` is the intention the plan expands, `interrupted` one
+    a need cut short, `failed_intent` the last that failed ('<kind>: <reason>', for the next
+    prompt), `rest_until` the end of a rest after an LLM failure, and `involved` whether an
+    act of another reached this villager since its last LLM decision.
     """
 
     plan: Plan | None = None
@@ -116,6 +130,11 @@ class Record:
     last_llm_plan: Plan | None = None
     routine_in_row: int = 0
     meetings_soon: list[str] = field(default_factory=list)
+    intent: Intent | None = None
+    interrupted: Intent | None = None
+    failed_intent: str | None = None
+    rest_until: int = 0
+    involved: bool = False
     decision: Decision | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -136,6 +155,11 @@ class Record:
             "last_llm_plan": None if self.last_llm_plan is None else _dump(self.last_llm_plan),
             "routine_in_row": self.routine_in_row,
             "meetings_soon": list(self.meetings_soon),
+            "intent": _dump_intent(self.intent),
+            "interrupted": _dump_intent(self.interrupted),
+            "failed_intent": self.failed_intent,
+            "rest_until": self.rest_until,
+            "involved": self.involved,
         }
 
     @classmethod
@@ -158,6 +182,11 @@ class Record:
             last_llm_plan=None if last is None else Plan.model_validate(last),
             routine_in_row=int(data.get("routine_in_row", 0)),  # absent before M3b
             meetings_soon=[str(m) for m in data.get("meetings_soon", [])],  # absent before M3d
+            intent=_intent(data.get("intent")),  # the intent fields are absent before M3e
+            interrupted=_intent(data.get("interrupted")),
+            failed_intent=_optional(data.get("failed_intent")),
+            rest_until=int(data.get("rest_until", 0)),
+            involved=bool(data.get("involved", False)),
         )
 
 
@@ -389,7 +418,7 @@ class PlanMind:
 
     # -- Steps -------------------------------------------------------------------------
 
-    def _note(self, kind: str, **data: Any) -> None:
+    def _note(self, kind: str, /, **data: Any) -> None:
         call_kind = REFLECT_KIND if kind in REFLECTION_NOTES else KIND
         model = self.roles.get(call_kind, self.model)
         self._events.append((kind, {"model": model, **data}))
@@ -446,7 +475,11 @@ class PlanMind:
                 record.index += 1
                 self._start(view.tick, villager, record)
                 continue
-            failed = record.rejected if record.rejected is not None else outcome.failed
+            failed = record.rejected
+            if failed is None:
+                failed = self._step_problem(view, villager, record, step)
+            if failed is None:
+                failed = outcome.failed
             limit, started = self.config.dialogues_per_day, self._started_today(view, record)
             if failed is None and outcome.talk is not None and started >= limit:
                 failed = talk_limit(limit, started)
@@ -458,6 +491,13 @@ class PlanMind:
                 assert record.plan is not None  # the loop runs only while there is a plan
                 self._talks[villager.id] = (outcome.talk, record.plan.goal)
             return
+
+    def _step_problem(
+        self, view: View, villager: Villager, record: Record, step: Step
+    ) -> str | None:
+        """Why the current, unfinished step cannot go on, found before it is issued; None to
+        leave it to the executor. A plan mind finds nothing: an intention mind re-checks."""
+        return None
 
     def _stalled(self, view: View, record: Record) -> bool:
         """A step failed, none completed, and the plan is younger than stall_hours."""
