@@ -264,8 +264,13 @@ agents:
   intent_reason_max_chars: 120          # the reason of an intention is cut to this
   intent_give_max_qty: 10               # the most items one give intention hands over
   intent_office_max_seats: 3            # the most seats an office intention may ask for
-  intent_period_max_days: 7             # the longest pay or contract period an intention may name
-  intent_name_max_chars: 40             # an office name in an intention is cut to this
+  intent_office_pay_max_days: 7         # the longest pay period an office intention may name
+  intent_office_detain_hours: 8.0       # longest one detention of a proposed detain power
+  intent_office_spend_limit: 5          # most items per period of a proposed spend_communal power
+  intent_office_spend_every_days: 1     # the period, in days, of that limit
+  intent_contract_duration_days: null   # a proposed contract's length in days; null: until ended
+  intent_contract_notice_days: null     # a proposed contract's notice in days; null: none
+  intent_contract_auto_pay: true        # whether a proposed contract pays by itself
 
 # LLM gateway (ADR-0017 §9). An experiment adds backends, models and assign.
 llm:

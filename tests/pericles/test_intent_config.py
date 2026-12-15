@@ -65,8 +65,13 @@ def test_scorer_night_hours_are_hours_of_day(hour: int) -> None:
         ({"intent_reason_max_chars": 0}, "intent_reason_max_chars"),
         ({"intent_give_max_qty": 0}, "intent_give_max_qty"),
         ({"intent_office_max_seats": 0}, "intent_office_max_seats"),
-        ({"intent_period_max_days": 0}, "intent_period_max_days"),
-        ({"intent_name_max_chars": 0}, "intent_name_max_chars"),
+        ({"intent_office_pay_max_days": 0}, "intent_office_pay_max_days"),
+        ({"intent_office_detain_hours": 0.0}, "intent_office_detain_hours"),
+        ({"intent_office_detain_hours": float("inf")}, "intent_office_detain_hours"),
+        ({"intent_office_spend_limit": 0}, "intent_office_spend_limit"),
+        ({"intent_office_spend_every_days": 0}, "intent_office_spend_every_days"),
+        ({"intent_contract_duration_days": 0}, "intent_contract_duration_days"),
+        ({"intent_contract_notice_days": -1}, "intent_contract_notice_days"),
         ({"intent_template": ""}, "intent_template"),
     ],
 )
@@ -74,3 +79,24 @@ def test_watch_hours_and_fallback_rest_must_be_positive(data: dict[str, Any], fi
     """AC3: fallback_rest_hours, the watch limit and the text limits are positive."""
     with pytest.raises(SettingsError, match=field.replace(".", r"\.")):
         agent_config_from_mapping(data)
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_civic_defaults_are_neutral_and_the_shipped_yaml_agrees() -> None:
+    """AC1: the defaults no intention names; null is open-ended and 0 notice days is valid."""
+    from pericles.experiment.defaults import default_agent_config
+
+    c = AgentConfig()
+    got = (
+        c.intent_office_detain_hours,
+        c.intent_office_spend_limit,
+        c.intent_office_spend_every_days,
+    )
+    assert got == (8.0, 5, 1)
+    assert (c.intent_contract_duration_days, c.intent_contract_notice_days) == (None, None)
+    assert c.intent_contract_auto_pay is True and c.intent_office_pay_max_days == 7
+    assert default_agent_config() == c
+    set_ = agent_config_from_mapping(
+        {"intent_contract_duration_days": 3, "intent_contract_notice_days": 0}
+    )
+    assert (set_.intent_contract_duration_days, set_.intent_contract_notice_days) == (3, 0)

@@ -114,7 +114,9 @@ class Intent(BaseModel, frozen=True, extra="forbid"):
     reason: str = ""
 
 
-def _fields_of(kind: str, catalog: Catalog, config: AgentConfig) -> tuple[Field, ...]:
+def _fields_of(
+    kind: str, catalog: Catalog, config: AgentConfig, view: View | None
+) -> tuple[Field, ...]:
     """The fields `kind` takes, each with its valid values from `catalog`."""
     t = catalog.targets
     hours = _enum("hours", hour_values(config))
@@ -141,8 +143,8 @@ def _fields_of(kind: str, catalog: Catalog, config: AgentConfig) -> tuple[Field,
             _enum("law", (*catalog.laws, NONE_VALUE)),
         ),
     }
-    if kind in CIVIC_KINDS:
-        return civic_fields(kind, catalog, config)
+    if view is not None and kind in CIVIC_KINDS:
+        return civic_fields(kind, catalog, config, view.ctx.config)
     return by_kind.get(kind, ())
 
 
@@ -183,9 +185,9 @@ def menu_for(
         if reason is not None:
             unavailable[kind] = f"{kind} is not possible now: {reason}"
             continue
-        if topic_missing(kind, catalog):
-            continue
-        fields = tuple(_capped(f, max_values) for f in _fields_of(kind, catalog, config))
+        if topic_missing(kind, catalog) or (kind in CIVIC_KINDS and view is None):
+            continue  # a civic limit is core's, and without a view there is no core config
+        fields = tuple(_capped(f, max_values) for f in _fields_of(kind, catalog, config, view))
         needs_build = kind == "build_my_house" and not catalog.targets["build"]
         if not needs_build and all(f.values is None or f.values for f in fields):
             options.append(Option(kind, f"{kind}: {TEXT[kind]}", fields))

@@ -17,6 +17,7 @@ from pericles.agents.intents_base import (
     hour_values,
 )
 from pericles.agents.plan import CLAIM_ACTS, Catalog
+from pericles.core.config import EngineConfig
 from pericles.core.laws import AUTHORS, BENEFICIARIES, MODES, PENALTY_KINDS, RULE_ACTIONS
 from pericles.core.offices import PERMISSION_KINDS
 
@@ -106,24 +107,28 @@ def _plus_none(values: tuple[str, ...]) -> tuple[str, ...]:
     return (*values, NONE_VALUE)
 
 
-def civic_fields(kind: str, catalog: Catalog, config: AgentConfig) -> tuple[Field, ...]:
-    """The fields of civic `kind`, each with its valid values (see `intents._fields_of`)."""
+def civic_fields(
+    kind: str, catalog: Catalog, config: AgentConfig, core: EngineConfig
+) -> tuple[Field, ...]:
+    """The fields of civic `kind`, each with its valid values (see `intents._fields_of`). Text
+    and period limits are core's (`core`), so a proposal the menu allows passes core's check."""
     t = catalog.targets
-    text = config.intent_text_max_chars
     qty = count_values(config.intent_give_max_qty)
-    days = count_values(config.intent_period_max_days)
+    pay_days = count_values(config.intent_office_pay_max_days)
+    period_days = count_values(core.max_contract_period_days)
     where = enum_field("where", venues(catalog))
     person = enum_field("person", catalog.villagers)
     law = enum_field("law", catalog.laws)
     items = enum_field("item", catalog.items)
-    free = Field("text", None, text)
+    resolution = Field("text", None, core.proposal_text_max_chars)
+    law_text = Field("text", None, core.law_text_max_chars)
     acts = tuple(a for a in CLAIM_ACTS if a != "broke_law" or catalog.laws)
     by_kind: dict[str, tuple[Field, ...]] = {
         "attend": (enum_field("meeting", t["attend"]),),
-        "propose_resolution": (where, free),
+        "propose_resolution": (where, resolution),
         "propose_law": (
             where,
-            free,
+            law_text,
             enum_field("forbid", _plus_none(RULE_ACTIONS)),
             enum_field("mode", LAW_MODES),
             enum_field("penalty", _plus_none(PENALTY_KINDS)),
@@ -131,20 +136,26 @@ def civic_fields(kind: str, catalog: Catalog, config: AgentConfig) -> tuple[Fiel
             enum_field("penalty_qty", qty),
             enum_field("beneficiary", BENEFICIARY_VALUES),
         ),
-        "amend_law": (where, law, free),
+        "amend_law": (where, law, law_text),
         "repeal_law": (where, law),
         "propose_office": (
             where,
-            Field("name", None, config.intent_name_max_chars),
-            Field("duties", None, text),
+            Field("name", None, core.office_name_max_chars),
+            Field("duties", None, core.office_duties_max_chars),
             enum_field("seats", count_values(config.intent_office_max_seats)),
             enum_field("pay_item", _plus_none(catalog.items)),
             enum_field("pay_qty", qty),
-            enum_field("pay_every_days", days),
+            enum_field("pay_every_days", pay_days),
             enum_field("permissions", PERMISSION_KINDS, many=True),
+            enum_field("spend_item", _plus_none(catalog.items)),  # for spend_communal
         ),
-        "elect": (where, enum_field("office", catalog.offices), person),
-        "propose_project": (where, enum_field("building", t["build"]), free),
+        "elect": (
+            where,
+            enum_field("office", catalog.offices),
+            enum_field("person", catalog.candidates),
+            enum_field("replaces", _plus_none(catalog.holders)),
+        ),
+        "propose_project": (where, enum_field("building", t["build"]), resolution),
         "propose_sanction": (
             where,
             person,
@@ -154,15 +165,15 @@ def civic_fields(kind: str, catalog: Catalog, config: AgentConfig) -> tuple[Fiel
             enum_field("penalty", PENALTY_KINDS),
             enum_field("penalty_item", catalog.items),
             enum_field("penalty_qty", qty),
+            enum_field("beneficiary", BENEFICIARY_VALUES),
         ),
         "propose_contract": (
             where,
-            person,
             enum_field("give_item", _plus_none(catalog.items)),
             enum_field("give_qty", qty),
             enum_field("get_item", _plus_none(catalog.items)),
             enum_field("get_qty", qty),
-            enum_field("every_days", days),
+            enum_field("every_days", period_days),
         ),
         "fine": (enum_field("person", t["fine"]), items, enum_field("qty", qty)),
         "confiscate": (enum_field("person", t["confiscate"]), items, enum_field("qty", qty)),

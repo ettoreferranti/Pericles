@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -22,11 +23,20 @@ from pericles.core.content.registry import Registry
 from pericles.core.context import Context
 from pericles.core.geometry import Coord
 from pericles.core.laws import RULE_ACTIONS
-from pericles.core.offices import Office
+from pericles.core.offices import Office, Seat
 from pericles.core.state import Villager, WorldState
 from pericles.experiment.defaults import default_config
 
 CONFIG = AgentConfig()
+# distinct core limits, so a field cannot take one for another
+CORE = default_config(
+    proposal_text_max_chars=111,
+    law_text_max_chars=122,
+    office_name_max_chars=13,
+    office_duties_max_chars=44,
+    max_contract_period_days=4,
+)
+VIEW: Any = SimpleNamespace(ctx=SimpleNamespace(config=CORE))
 HOURS = tuple(str(h) for h in range(1, 9))
 QTY = tuple(str(q) for q in range(1, 11))
 
@@ -39,7 +49,7 @@ def catalog(targets: dict[str, tuple[str, ...]] | None = None, **kw: Any) -> Cat
 
 def menu_of(cat: Catalog, *, config: AgentConfig = CONFIG, **kw: Any) -> Menu:
     ada = Villager("ada", "Ada", Coord(1, 1))
-    return menu_for(None, ada, cat, carry_on=False, config=config, **kw)  # type: ignore[arg-type]
+    return menu_for(VIEW, ada, cat, carry_on=False, config=config, **kw)
 
 
 def fields_of(menu: Menu, kind: str) -> dict[str, Field]:
@@ -67,6 +77,8 @@ CIVIC = catalog(
     contracts=("contract-1",),
     places=("barn", "hall"),
     offices=("office-1", "office-2"),
+    candidates=("bram", "dora"),
+    holders=("bram",),
 )
 
 
@@ -81,13 +93,15 @@ def test_every_civic_kind_has_exactly_these_fields() -> None:
     where = ("meeting", "assembly")
     pen = ("fine", "confiscate")
     items = ("berries", "wood")
-    free = ("text", None, 200, False)
+    proposal = ("text", None, 111, False)
+    law_text = ("text", None, 122, False)
+    pay_days = tuple(str(d) for d in range(1, 8))
     assert got == {
         "attend": [("meeting", ("meeting-1",), None, False)],
-        "propose_resolution": [("where", where, None, False), free],
+        "propose_resolution": [("where", where, None, False), proposal],
         "propose_law": [
             ("where", where, None, False),
-            free,
+            law_text,
             ("forbid", (*RULE_ACTIONS, NONE_VALUE), None, False),
             ("mode", ("by_villagers", "on_detection", "certain"), None, False),
             ("penalty", (*pen, NONE_VALUE), None, False),
@@ -95,27 +109,29 @@ def test_every_civic_kind_has_exactly_these_fields() -> None:
             ("penalty_qty", QTY, None, False),
             ("beneficiary", ("victim", "village"), None, False),
         ],
-        "amend_law": [("where", where, None, False), ("law", ("law-1",), None, False), free],
+        "amend_law": [("where", where, None, False), ("law", ("law-1",), None, False), law_text],
         "repeal_law": [("where", where, None, False), ("law", ("law-1",), None, False)],
         "propose_office": [
             ("where", where, None, False),
-            ("name", None, 40, False),
-            ("duties", None, 200, False),
+            ("name", None, 13, False),
+            ("duties", None, 44, False),
             ("seats", ("1", "2", "3"), None, False),
             ("pay_item", (*items, NONE_VALUE), None, False),
             ("pay_qty", QTY, None, False),
-            ("pay_every_days", tuple(str(d) for d in range(1, 8)), None, False),
+            ("pay_every_days", pay_days, None, False),
             ("permissions", ("fine", "confiscate", "detain", "spend_communal"), None, True),
+            ("spend_item", (*items, NONE_VALUE), None, False),
         ],
         "elect": [
             ("where", where, None, False),
             ("office", ("office-1", "office-2"), None, False),
-            ("person", ("bram", "cora"), None, False),
+            ("person", ("bram", "dora"), None, False),
+            ("replaces", ("bram", NONE_VALUE), None, False),
         ],
         "propose_project": [
             ("where", where, None, False),
             ("building", ("house", "hall"), None, False),
-            free,
+            proposal,
         ],
         "propose_sanction": [
             ("where", where, None, False),
@@ -126,15 +142,15 @@ def test_every_civic_kind_has_exactly_these_fields() -> None:
             ("penalty", pen, None, False),
             ("penalty_item", items, None, False),
             ("penalty_qty", QTY, None, False),
+            ("beneficiary", ("victim", "village"), None, False),
         ],
         "propose_contract": [
             ("where", where, None, False),
-            ("person", ("bram", "cora"), None, False),
             ("give_item", (*items, NONE_VALUE), None, False),
             ("give_qty", QTY, None, False),
             ("get_item", (*items, NONE_VALUE), None, False),
             ("get_qty", QTY, None, False),
-            ("every_days", tuple(str(d) for d in range(1, 8)), None, False),
+            ("every_days", ("1", "2", "3", "4"), None, False),
         ],
         "fine": [
             ("person", ("bram",), None, False),
@@ -286,11 +302,10 @@ def test_no_steering_in_civic_options() -> None:
 
 @pytest.mark.req("REQ-AGT-013")
 def test_limits_follow_the_config() -> None:
-    """AC1: seats, pay period, name length, qty and hours come from the AgentConfig."""
+    """AC1: seats, pay period, qty and hours come from the AgentConfig."""
     cfg = AgentConfig(
         intent_office_max_seats=2,
-        intent_period_max_days=3,
-        intent_name_max_chars=15,
+        intent_office_pay_max_days=3,
         intent_give_max_qty=4,
         intent_watch_max_hours=2.0,
     )
@@ -298,12 +313,45 @@ def test_limits_follow_the_config() -> None:
     office = fields_of(menu, "propose_office")
     assert office["seats"].values == ("1", "2")
     assert office["pay_every_days"].values == ("1", "2", "3")
-    assert office["name"].max_chars == 15
     assert office["pay_qty"].values == ("1", "2", "3", "4")
     assert fields_of(menu, "detain")["hours"].values == ("1", "2")
     short = menu_of(CIVIC, config=AgentConfig(intent_watch_max_hours=0.5))
     assert fields_of(short, "detain")["hours"].values == ("1",)
-    assert fields_of(menu, "propose_contract")["every_days"].values == ("1", "2", "3")
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_text_and_period_limits_come_from_core_through_the_view() -> None:
+    """AC1: a civic text is cut at core's cap for its topic, not at intent_text_max_chars."""
+    cfg = AgentConfig(intent_text_max_chars=7)
+    menu = menu_of(CIVIC, config=cfg)
+    for kind, cap in (
+        ("propose_resolution", 111),
+        ("propose_project", 111),
+        ("propose_law", 122),
+        ("amend_law", 122),
+    ):
+        assert fields_of(menu, kind)["text"].max_chars == cap, kind
+    office = fields_of(menu, "propose_office")
+    assert (office["name"].max_chars, office["duties"].max_chars) == (13, 44)
+    assert fields_of(menu, "propose_contract")["every_days"].values == ("1", "2", "3", "4")
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_without_a_view_there_is_no_core_config_and_no_civic_kind() -> None:
+    """AC1: civic limits are core's, so a menu built with no view offers no civic kind."""
+    ada = Villager("ada", "Ada", Coord(1, 1))
+    menu = menu_for(None, ada, CIVIC, carry_on=False, config=CONFIG)  # type: ignore[arg-type]
+    assert not [o for o in menu.options if o.kind in CIVIC_KINDS]
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_a_contract_needs_no_other_villager() -> None:
+    """AC1: the party is the proposer, so propose_contract has no person and needs no one else."""
+    alone = catalog({**CIVIC.targets}, items=("wood",))
+    menu = menu_of(alone)
+    option = menu.option("propose_contract")
+    assert option is not None
+    assert "person" not in [f.name for f in option.fields]
 
 
 @pytest.mark.req("REQ-AGT-013")
@@ -330,6 +378,7 @@ def test_parse_civic_intents() -> None:
         "pay_qty": "1",
         "pay_every_days": "1",
         "permissions": ["fine", "detain"],
+        "spend_item": NONE_VALUE,
     }
     parsed = parse_intent(office, menu)
     assert isinstance(parsed, Intent) and parsed.fields["permissions"] == ["fine", "detain"]
@@ -352,7 +401,11 @@ def test_elect_lists_the_offices_the_villager_knows(
     state.buildings["t1"] = Building(
         "t1", "town_hall", Coord(8, 0), Ownership("communal"), complete=True
     )
-    state.offices["office-2"] = Office("office-2", "Guard", "watch")
+    state.villagers["cora"] = Villager("cora", "Cora", Coord(5, 1), model=None)
+    state.villagers["dan"] = Villager("dan", "Dan", Coord(6, 1), model="m", adult=False)
+    state.offices["office-2"] = Office(
+        "office-2", "Guard", "watch", holders=(Seat("bram", 0, None),)
+    )
     state.offices["office-10"] = Office("office-10", "Cook", "cook")
     state.offices["office-3"] = Office("office-3", "Unknown", "unseen")
     state.office_knowledge["ada"] = ["office-10", "office-2"]
@@ -360,6 +413,8 @@ def test_elect_lists_the_offices_the_villager_knows(
     view = View(ctx, state, CONFIG, NodeIndex(state.nodes.values(), CONFIG.index_cell), {})
     cat = catalog_for(view, ada)
     assert cat.offices == ("office-2", "office-10")
+    assert cat.holders == ("bram",)
+    assert cat.candidates == ("ada", "bram")  # adults with a model: not the child, not cora
     menu = menu_for(view, ada, cat, carry_on=False, config=CONFIG)
     elect = menu.option("elect")
     assert elect is not None and elect.fields[1].values == ("office-2", "office-10")

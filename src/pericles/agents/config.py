@@ -373,8 +373,14 @@ class AgentConfig:
     intent_reason_max_chars: int = 120  # the reason of an intention is cut to this
     intent_give_max_qty: int = 10  # the most items one give intention hands over
     intent_office_max_seats: int = 3  # the most seats an office intention may ask for
-    intent_period_max_days: int = 7  # the longest pay or contract period an intention may name
-    intent_name_max_chars: int = 40  # an office name in an intention is cut to this
+    intent_office_pay_max_days: int = 7  # the longest pay period an office intention may name
+    # what an office, a contract or a law needs that no intention field names (core has no default)
+    intent_office_detain_hours: float = 8.0  # longest one detention of a proposed detain power
+    intent_office_spend_limit: int = 5  # most items per period of a proposed spend_communal power
+    intent_office_spend_every_days: int = 1  # the period, in days, of that limit
+    intent_contract_duration_days: int | None = None  # a proposed contract's length; None: open
+    intent_contract_notice_days: int | None = None  # a proposed contract's notice; None: none
+    intent_contract_auto_pay: bool = True  # whether a proposed contract pays by itself
 
     def __post_init__(self) -> None:
         problems = _problems(self)
@@ -433,8 +439,24 @@ def _intent_checks(c: AgentConfig) -> list[tuple[bool, str]]:
         (c.intent_reason_max_chars >= 1, "intent_reason_max_chars must be at least 1"),
         (c.intent_give_max_qty >= 1, "intent_give_max_qty must be at least 1"),
         (c.intent_office_max_seats >= 1, "intent_office_max_seats must be at least 1"),
-        (c.intent_period_max_days >= 1, "intent_period_max_days must be at least 1"),
-        (c.intent_name_max_chars >= 1, "intent_name_max_chars must be at least 1"),
+        (c.intent_office_pay_max_days >= 1, "intent_office_pay_max_days must be at least 1"),
+        (
+            math.isfinite(c.intent_office_detain_hours) and c.intent_office_detain_hours > 0,
+            "intent_office_detain_hours must be positive",
+        ),
+        (c.intent_office_spend_limit >= 1, "intent_office_spend_limit must be at least 1"),
+        (
+            c.intent_office_spend_every_days >= 1,
+            "intent_office_spend_every_days must be at least 1",
+        ),
+        (
+            c.intent_contract_duration_days is None or c.intent_contract_duration_days >= 1,
+            "intent_contract_duration_days must be at least 1 when set",
+        ),
+        (
+            c.intent_contract_notice_days is None or c.intent_contract_notice_days >= 0,
+            "intent_contract_notice_days must not be negative",
+        ),
         (0 <= s.night_from < HOURS_PER_DAY, f"scorer.night_from must be in 0..{HOURS_PER_DAY - 1}"),
         (0 <= s.night_to < HOURS_PER_DAY, f"scorer.night_to must be in 0..{HOURS_PER_DAY - 1}"),
     ]

@@ -271,6 +271,8 @@ class Catalog:
     contracts: tuple[str, ...] = ()  # the contracts the villager is a party to
     places: tuple[str, ...] = ()  # the complete buildings, where `detain` may hold someone
     offices: tuple[str, ...] = ()  # the offices in force the villager knows, for an election
+    holders: tuple[str, ...] = ()  # who holds a seat of those offices, whom an election may replace
+    candidates: tuple[str, ...] = ()  # the living adults with a model, whom an election may seat
     # False for a plan.v6 or earlier prompt, which has no institutions (see for_template)
     institutions: bool = True
 
@@ -450,6 +452,7 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
     elif not contracts:
         unavailable["terminate_contract"] = "your contracts are ending already"
     known = {*state.villagers, *state.dead}
+    known_offices = view.known_offices(villager)
     return Catalog(
         targets,
         unavailable,
@@ -462,7 +465,9 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
         seats=seats,
         contracts=contracts,
         places=tuple(sorted(b.id for b in state.buildings.values() if b.complete)),
-        offices=tuple(o.id for o in view.known_offices(villager)),
+        offices=tuple(o.id for o in known_offices),
+        holders=tuple(sorted({h for o in known_offices for h in o.holder_ids()})),
+        candidates=tuple(sorted(v.id for v in state.villagers.values() if v.adult and v.model)),
     )
 
 
