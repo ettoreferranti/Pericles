@@ -1,0 +1,232 @@
+"""The step planner: an intention becomes today's plan (REQ-AGT-013; M3e spec §3).
+
+Each kind has a recipe, a fixed list of the executor's actions (`RECIPES`). A recipe re-checks
+its preconditions against the world now and, when one fails, says why in plain words
+(`Unexpandable`). A plan it gives passes `check_plan` and core's payload check, so the
+executor never meets a mechanical error of the planner's making. Where a field leaves a
+choice (a store, a town hall), the nearest wins, then the lowest id.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Mapping
+from functools import partial
+
+from pericles.agents.config import AgentConfig
+from pericles.agents.expand_civic import CIVIC_RECIPES
+from pericles.agents.expand_job import Job, Missing, Unexpandable, notice
+from pericles.agents.intents import CARRY_ON, Intent
+from pericles.agents.plan import Catalog, Plan, Step, check_plan
+from pericles.agents.view import View
+from pericles.core.buildings import remaining_cost
+from pericles.core.inventory import capacity_for
+from pericles.core.life import MINUTES_PER_HOUR
+from pericles.core.penalties import BROKE_LAW
+from pericles.core.state import Villager
+
+__all__ = ["RECIPES", "Unexpandable", "expand", "still_possible"]
+
+NO_FOOD = "no food you may use within reach"
+# what an accusation says, when the villager gave no reason to pin up
+CLAIM_WORDS = {
+    "took_from": "took what was not theirs",
+    "broke_promise": "broke a promise",
+    BROKE_LAW: "broke a law",
+    "other": "did wrong",
+}
+
+
+def _fetch(job: Job, needs: Mapping[str, int], *, whole: bool) -> list[Step] | Unexpandable:
+    """The steps that bring what `needs` lacks into the villager's hands: taken from the
+    stores the villager may use when they hold enough, else gathered. With `whole`, all of it
+    or nothing; else as much as fits (a build delivers what is carried and goes on later)."""
+    view, villager = job.view, job.villager
+    registry, limit = view.ctx.registry, view.ctx.config.carry_limit
+    steps: list[Step] = []
+    added = 0.0  # the weight the steps so far will add
+    for item, qty in sorted(needs.items()):
+        missing = qty - villager.inventory.count(item)
+        amount = min(missing, capacity_for(registry, villager.inventory, item, limit, -added))
+        if amount < missing and whole:
+            return Unexpandable(f"no room to carry {missing} {item}")
+        if amount <= 0:
+            continue
+        stocked = sum(view.held(b).get(item, 0) for b in view.stores(villager))
+        if stocked >= amount:
+            steps.append(Step(action="take", target=item, qty=amount))
+        elif item in job.catalog.targets["gather"]:
+            steps.append(Step(action="gather", target=item, qty=amount))
+        else:
+            return Unexpandable(f"no {item} to take or gather")
+        added += registry.items[item].weight * amount
+    return steps
+
+
+def _eat(job: Job) -> Plan | Unexpandable:
+    view, villager = job.view, job.villager
+    if any(villager.inventory.count(food) for food in view.foods):
+        return job.plan(Step(action="eat"))
+    seen = set(job.catalog.stores)
+    for building in view.stores(villager):  # nearest first, then by id
+        held = view.held(building)
+        food = next((f for f in view.foods if held.get(f, 0) > 0), None)
+        if building.id in seen and food is not None:
+            return job.plan(Step(action="eat", target=building.id, item=food))
+    return Unexpandable(NO_FOOD)
+
+
+def _shelter(job: Job) -> Plan | Unexpandable:
+    view, villager = job.view, job.villager
+    if view.home(villager) is not None:
+        return job.plan(Step(action="go_home"))
+    if view.house_for(villager) is None:  # the partner's home comes first, as move_in's does
+        return Unexpandable("no house with a free bed")
+    return job.plan(Step(action="move_in"), Step(action="go_home"))
+
+
+def _go_home(job: Job) -> Plan | Unexpandable:
+    if job.view.home(job.villager) is None:
+        return Unexpandable("you have no home")
+    return job.plan(Step(action="go_home"))
+
+
+def _work(job: Job) -> Plan | Unexpandable:
+    view, name = job.view, job.value("job")
+    if name in job.catalog.targets["gather"]:
+        steps, outputs = [Step(action="gather", target=name)], [name]
+    else:
+        recipe = view.ctx.registry.recipes.get(name)
+        if recipe is None:
+            return Unexpandable(f"{name} cannot be gathered or crafted now")
+        fetched = _fetch(job, recipe.inputs, whole=True)
+        if isinstance(fetched, Unexpandable):
+            return fetched
+        steps, outputs = [*fetched, Step(action="craft", target=name)], sorted(recipe.outputs)
+    if view.stores(job.villager):
+        steps += [Step(action="store", target=item) for item in outputs]
+    return job.plan(*steps)
+
+
+def _build_my_house(job: Job) -> Plan | Unexpandable:
+    """Place or join the house site, as the executor's `build` does, with its materials."""
+    view, villager, kind = job.view, job.villager, job.config.house_building
+    if kind not in job.catalog.targets["build"]:
+        return Unexpandable(f"you cannot build a {kind} now")
+    registry = view.ctx.registry
+    site = next(
+        (b for b in view.sites() if b.kind == kind and not view.avoided(villager, b.id)), None
+    )
+    cost = registry.buildings[kind].cost if site is None else remaining_cost(site, registry)
+    fetched = _fetch(job, cost, whole=False)
+    if isinstance(fetched, Unexpandable):
+        return fetched
+    return job.plan(*fetched, Step(action="build", target=kind))
+
+
+def _take(job: Job) -> Plan | Unexpandable:
+    store, item = job.value("store"), job.value("item")
+    building = job.view.state.buildings.get(store)
+    if building is None or job.view.held(building).get(item, 0) <= 0:
+        return Unexpandable(f"{store} holds no {item}")
+    return job.plan(Step(action="take", target=store, item=item))
+
+
+def _give(job: Job) -> Plan | Unexpandable:
+    item, qty = job.value("item"), job.number("qty")
+    fetched = _fetch(job, {item: qty}, whole=True)
+    if isinstance(fetched, Unexpandable):
+        return fetched
+    give = Step(action="give", target=job.value("person"), item=item, qty=qty)
+    return job.plan(*fetched, give)
+
+
+def _watch(action: str, target: str | None, job: Job) -> Plan | Unexpandable:
+    """A watch for `hours`: one watch step per `watch_minutes`, at most a plan's steps."""
+    minutes = float(job.value("hours")) * MINUTES_PER_HOUR
+    count = min(math.ceil(minutes / job.config.watch_minutes), job.config.max_plan_steps)
+    aim = None if target is None else job.value(target)
+    return job.plan(*[Step(action=action, target=aim)] * count)
+
+
+def _post(job: Job) -> Plan | Unexpandable:
+    text = job.value("text").strip()
+    if not text:
+        return Unexpandable("the notice is empty")
+    return job.plan(Step(action="post", text=text))
+
+
+def _accuse(job: Job) -> Plan | Unexpandable:
+    person, act, law = job.value("person"), job.value("act"), job.chosen("law")
+    if act == BROKE_LAW and law is None:
+        return Unexpandable("an accusation of a broken law needs the law")
+    claim = Step(
+        action="post",
+        text=notice(job, f"{job.name(person)} {CLAIM_WORDS[act]}"),
+        accusation=True,
+        about=person,
+        act=act,
+        victim=job.chosen("victim"),
+        law_id=law if act == BROKE_LAW else None,
+    )
+    return job.plan(claim)
+
+
+def _carry_on(job: Job) -> Plan | Unexpandable:
+    return Unexpandable("carry on")  # the scorer's moment (Task 10)
+
+
+def _one(action: str, target: str | None, job: Job) -> Plan | Unexpandable:
+    """One step of `action`, its target the field `target` names."""
+    return job.plan(Step(action=action, target=None if target is None else job.value(target)))
+
+
+RECIPES: Mapping[str, Callable[[Job], Plan | Unexpandable]] = {
+    "eat": _eat,
+    "sleep": partial(_one, "sleep", None),
+    "shelter": _shelter,
+    "go_home": _go_home,
+    "work": _work,
+    "build_my_house": _build_my_house,
+    "store": partial(_one, "store", None),
+    CARRY_ON: _carry_on,
+    "talk": partial(_one, "talk", "person"),
+    "give": _give,
+    "court": partial(_one, "court", "person"),
+    "take": _take,
+    "inspect": partial(_one, "inspect", "store"),
+    "guard": partial(_watch, "guard", "building"),
+    "patrol": partial(_watch, "patrol", "building"),
+    "follow": partial(_watch, "follow", "person"),
+    "keep_watch": partial(_watch, "keep_watch", None),
+    "intervene": partial(_one, "intervene", "person"),
+    "post": _post,
+    "accuse": _accuse,
+    **CIVIC_RECIPES,
+}
+
+
+def expand(
+    view: View, villager: Villager, intent: Intent, catalog: Catalog, config: AgentConfig
+) -> Plan | Unexpandable:
+    """Today's plan for `intent`, or why it cannot be done now. The plan's goal is the kind
+    and its reason the intention's. A recipe's plan is checked as a model's would be, so a
+    world the recipe did not foresee gives `check_plan`'s reason, never a bad plan."""
+    recipe = RECIPES.get(intent.kind)
+    if recipe is None:
+        return Unexpandable(f"there is no intention {intent.kind!r}")
+    try:
+        found = recipe(Job(view, villager, intent, catalog, config))
+    except Missing as missing:
+        return Unexpandable(f"{intent.kind} needs {missing.args[0]}")
+    if isinstance(found, Unexpandable):
+        return found
+    problem = check_plan(found, catalog, config.max_plan_steps)
+    return found if problem is None else Unexpandable(problem)
+
+
+def still_possible(view: View, villager: Villager, intent: Intent, catalog: Catalog) -> str | None:
+    """None while `intent` can still be expanded; else the reason it cannot (Task 10 resumes
+    an interrupted intention with this)."""
+    found = expand(view, villager, intent, catalog, view.config)
+    return found.reason if isinstance(found, Unexpandable) else None

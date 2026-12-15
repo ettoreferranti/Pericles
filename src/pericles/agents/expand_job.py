@@ -1,0 +1,66 @@
+"""What every step-planner recipe shares: the job in hand and the plain failure (REQ-AGT-013)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from pericles.agents.config import AgentConfig
+from pericles.agents.intents import NONE_VALUE, Intent
+from pericles.agents.plan import Catalog, Plan, Step
+from pericles.agents.view import View
+from pericles.core.state import Villager
+
+
+@dataclass(frozen=True)
+class Unexpandable:
+    """Why an intention cannot be turned into steps now, in plain words."""
+
+    reason: str
+
+
+class Missing(Exception):
+    """An intention lacks the field a recipe needs (its name is the only argument)."""
+
+
+@dataclass(frozen=True)
+class Job:
+    """One intention to expand, with the world and catalog it is expanded in."""
+
+    view: View
+    villager: Villager
+    intent: Intent
+    catalog: Catalog
+    config: AgentConfig
+
+    def value(self, name: str) -> Any:
+        """The intention's field `name`; `Missing` if it has none."""
+        found = self.intent.fields.get(name)
+        if found is None:
+            raise Missing(name)
+        return found
+
+    def chosen(self, name: str) -> str | None:
+        """The field `name`, or None where it names nothing (`NONE_VALUE`)."""
+        found = self.value(name)
+        return None if found == NONE_VALUE else str(found)
+
+    def number(self, name: str) -> int:
+        return int(self.value(name))
+
+    def name(self, villager: str) -> str:
+        """A villager's display name, or the id of one no longer living."""
+        found = self.view.state.villagers.get(villager)
+        return villager if found is None else found.name
+
+    def plan(self, *steps: Step) -> Plan:
+        return Plan(goal=self.intent.kind, steps=steps, reason=self.intent.reason)
+
+
+Recipe = Callable[[Job], Plan | Unexpandable]
+
+
+def notice(job: Job, fallback: str) -> str:
+    """The words to pin up or put to a meeting: the villager's own reason, else `fallback`."""
+    return job.intent.reason.strip() or fallback
