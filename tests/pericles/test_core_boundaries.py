@@ -192,7 +192,6 @@ AGENT_ALLOWED_NUMBERS[("memories.py", "score", 2)] = "maps cosine in [-1, 1] ont
 AGENT_ALLOWED_NUMBERS[("dialogue.py", "<module>", 400)] = "longest line a turn schema accepts"
 AGENT_ALLOWED_NUMBERS[("dialogue.py", "<module>", 4)] = "first dialogue version with laws"
 AGENT_ALLOWED_NUMBERS[("dialogue.py", "<module>", 5)] = "first dialogue version with contracts"
-AGENT_ALLOWED_NUMBERS[("intents.py", "<module>", 10)] = "largest qty a give intention offers"
 AGENT_PARAMETER_MODULES = {"config.py"}
 
 

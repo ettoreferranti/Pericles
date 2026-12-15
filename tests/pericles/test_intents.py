@@ -39,9 +39,11 @@ def catalog(targets: dict[str, tuple[str, ...]] | None = None, **kw: Any) -> Cat
     return Catalog(full, **kw)
 
 
-def menu_of(cat: Catalog, *, carry_on: bool = False) -> Menu:
+def menu_of(
+    cat: Catalog, *, carry_on: bool = False, config: AgentConfig = CONFIG, **kw: Any
+) -> Menu:
     ada = Villager("ada", "Ada", Coord(1, 1))
-    return menu_for(None, ada, cat, carry_on=carry_on, config=CONFIG)  # type: ignore[arg-type]
+    return menu_for(None, ada, cat, carry_on=carry_on, config=config, **kw)  # type: ignore[arg-type]
 
 
 def kinds(menu: Menu) -> list[str]:
@@ -170,17 +172,98 @@ def test_schema_branch_has_only_its_fields() -> None:
 
 
 @pytest.mark.req("REQ-AGT-013")
-def test_schema_enums_are_capped_and_kind_schema_lists_kinds() -> None:
-    """AC2: max_enum cuts an enum; kind_schema is the first call of the two-call shape."""
+def test_schema_enums_equal_the_menu_values_and_kind_schema_lists_kinds() -> None:
+    """AC2: every schema enum is its menu field's values, so no valid choice is unlistable."""
     menu = menu_of(FULL)
+    for option in menu.options:
+        props = branch_schema(option, 64, config=CONFIG)["properties"]
+        for f in option.fields:
+            if f.values is not None:
+                assert props[f.name]["enum"] == list(f.values)
     take = menu.option("take")
     assert take is not None
-    branch = branch_schema(take, 1, config=CONFIG)
-    assert branch["properties"]["item"]["enum"] == ["berries"]
-    assert branch["properties"]["kind"] == {"const": "take"}
+    assert branch_schema(take, 64, config=CONFIG)["properties"]["kind"] == {"const": "take"}
     ks = kind_schema(menu)
     assert ks["properties"]["kind"]["enum"] == kinds(menu)
     assert ks["required"] == ["kind"] and ks["additionalProperties"] is False
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_menu_caps_values_but_keeps_the_none_sentinel() -> None:
+    """AC2: past max_values a field keeps its first values and none; parser and schema agree."""
+    many = tuple(f"v{i}" for i in range(5))
+    cat = catalog(villagers=many, victims=many, laws=many, items=many, stores=("barn",))
+    menu = menu_of(cat, config=CONFIG, max_values=2)
+    accuse = menu.option("accuse")
+    assert accuse is not None
+    assert [f.values for f in accuse.fields] == [
+        ("v0", "v1"),
+        ("took_from", "broke_promise"),
+        ("v0", "v1", "none"),
+        ("v0", "v1", "none"),
+    ]
+    props = branch_schema(accuse, 3, config=CONFIG)["properties"]
+    assert props["victim"]["enum"] == ["v0", "v1", "none"]
+    assert props["act"] == {"type": "string", "enum": ["took_from", "broke_promise"]}
+    ok = {"kind": "accuse", "person": "v1", "act": "other", "victim": "none", "law": "none"}
+    assert isinstance(parse_intent(ok | {"act": "took_from"}, menu), Intent)
+    assert isinstance(parse_intent(ok | {"person": "v4"}, menu), str)
+    with pytest.raises(ValueError, match="max_values"):
+        menu_of(cat, config=CONFIG, max_values=0)
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_an_enum_longer_than_max_enum_is_plain_text_in_the_schema() -> None:
+    """AC2: a long enum is not truncated: the field is plain text and the parser checks it."""
+    menu = menu_of(FULL)
+    give = menu.option("give")
+    assert give is not None
+    props = branch_schema(give, 1, config=CONFIG)["properties"]
+    assert props["person"] == {"type": "string"}
+    assert props["qty"] == {"type": "string"}
+    assert branch_schema(give, 10, config=CONFIG)["properties"]["qty"]["enum"][-1] == "10"
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_give_qty_follows_the_config() -> None:
+    """AC1: the qty enum runs 1 to intent_give_max_qty."""
+    cfg = AgentConfig(intent_give_max_qty=3)
+    menu = menu_of(FULL, config=cfg)
+    give = menu.option("give")
+    assert give is not None and give.fields[2].values == ("1", "2", "3")
+
+
+@pytest.mark.req("REQ-AGT-013")
+@pytest.mark.parametrize(
+    ("kind", "actions"),
+    [
+        ("eat", ["eat"]),
+        ("sleep", ["sleep"]),
+        ("shelter", ["go_home"]),
+        ("go_home", ["go_home"]),
+        ("work", ["gather", "craft"]),
+        ("build_my_house", ["build"]),
+        ("store", ["store"]),
+    ],
+)
+def test_self_kind_is_left_out_when_its_actions_are_unavailable(
+    kind: str, actions: list[str]
+) -> None:
+    """AC1: a self kind follows the catalog's reason for the plan actions it expands to."""
+    cat = FULL
+    assert kind in kinds(menu_of(cat))
+    gone = Catalog(cat.targets, {a: f"no {a}" for a in actions}, cat.items, cat.stores)
+    menu = menu_of(gone)
+    assert kind not in kinds(menu)
+    assert menu.unavailable[kind] == f"{kind} is not possible now: no {actions[0]}"
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_work_stays_while_one_of_its_actions_is_possible() -> None:
+    """AC1: work is offered if gathering or crafting is."""
+    gone = Catalog(FULL.targets, {"gather": "no node"}, FULL.items, FULL.stores)
+    menu = menu_of(gone)
+    assert "work" in kinds(menu) and "work" not in menu.unavailable
 
 
 @pytest.mark.req("REQ-AGT-013")
@@ -269,3 +352,80 @@ def test_menu_is_deterministic(registry: Registry, make_world: Callable[..., Wor
         view = view_of(registry, make_world(ROWS, [ada, bram]))
         menus.append(menu_for(view, ada, catalog_for(view, ada), carry_on=True, config=CONFIG))
     assert menus[0] == menus[1]
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_every_option_has_exactly_these_fields() -> None:
+    """AC1: each kind's fields, their values and their caps, from the catalog."""
+    menu = menu_of(FULL, carry_on=True)
+    hours = tuple(str(h) for h in range(1, 9))
+    qty = tuple(str(q) for q in range(1, 11))
+    got = {
+        o.kind: [(f.name, f.values, f.max_chars, f.many) for f in o.fields] for o in menu.options
+    }
+    assert got == {
+        "eat": [],
+        "sleep": [],
+        "shelter": [],
+        "go_home": [],
+        "work": [("job", ("berries", "plank"), None, False)],
+        "build_my_house": [],
+        "store": [],
+        "carry_on": [],
+        "talk": [("person", ("bram",), None, False), ("about", None, 200, False)],
+        "give": [
+            ("person", ("bram", "cora"), None, False),
+            ("item", ("berries", "wood"), None, False),
+            ("qty", qty, None, False),
+        ],
+        "court": [("person", ("bram",), None, False)],
+        "take": [
+            ("store", ("barn", "granary"), None, False),
+            ("item", ("berries", "wood"), None, False),
+        ],
+        "inspect": [("store", ("barn",), None, False)],
+        "guard": [("building", ("barn", "well"), None, False), ("hours", hours, None, False)],
+        "patrol": [("building", ("barn",), None, False), ("hours", hours, None, False)],
+        "follow": [("person", ("bram",), None, False), ("hours", hours, None, False)],
+        "keep_watch": [("hours", hours, None, False)],
+        "intervene": [("person", ("bram",), None, False)],
+        "post": [("text", None, 200, False)],
+        "accuse": [
+            ("person", ("bram", "cora"), None, False),
+            ("act", ("took_from", "broke_promise", "broke_law", "other"), None, False),
+            ("victim", ("ada", "bram", "cora", "none"), None, False),
+            ("law", ("law1", "none"), None, False),
+        ],
+    }
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_schema_shapes_are_exact() -> None:
+    """AC2: the exact schema of a branch, a free-text field, and the kind call."""
+    menu = menu_of(FULL)
+    eat = menu.option("eat")
+    assert eat is not None
+    assert branch_schema(eat, 64, config=CONFIG) == {
+        "type": "object",
+        "properties": {
+            "kind": {"const": "eat"},
+            "reason": {"type": "string", "maxLength": 120},
+        },
+        "required": ["kind", "reason"],
+        "additionalProperties": False,
+    }
+    assert menu_schema(menu, 64, config=CONFIG)["oneOf"][0] == branch_schema(eat, 64, config=CONFIG)
+    assert kind_schema(Menu((eat,), {})) == {
+        "type": "object",
+        "properties": {"kind": {"type": "string", "enum": ["eat"]}},
+        "required": ["kind"],
+        "additionalProperties": False,
+    }
+    assert parse_intent({"kind": "eat", "reason": 1}, menu) == "reason: must be text"
+    assert parse_intent({"kind": "talk", "person": "bram", "about": "a"}, menu) == Intent(
+        kind="talk", fields={"person": "bram", "about": "a"}
+    )
+    assert parse_intent({"kind": "guard", "building": "barn", "hours": "8"}, menu) == Intent(
+        kind="guard", fields={"building": "barn", "hours": "8"}
+    )
+    assert isinstance(parse_intent({"kind": "guard", "building": "barn", "hours": "9"}, menu), str)

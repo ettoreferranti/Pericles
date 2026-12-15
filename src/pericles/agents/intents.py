@@ -8,7 +8,7 @@ states what an act is, never whether it is allowed.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from pydantic import BaseModel
@@ -17,13 +17,13 @@ from pericles.agents.config import AgentConfig
 from pericles.agents.plan import CLAIM_ACTS, Catalog
 from pericles.agents.view import View
 from pericles.core.state import Villager
+from pericles.llm.config import LLMConfig
 
 CARRY_ON = "carry_on"
 SELF_INTENTS = frozenset(
     {"eat", "sleep", "shelter", "go_home", "work", "build_my_house", "store", CARRY_ON}
 )
 NONE_VALUE = "none"  # what an accusation's victim or law says when there is none
-MAX_QTY = 10
 # the kinds of this module, in menu order
 INTENT_KINDS: tuple[str, ...] = (
     "eat",
@@ -69,8 +69,14 @@ TEXT = {
     "post": "pin a short notice on the town-square board",
     "accuse": "pin a notice on the town-square board saying a villager did something",
 }
-# the catalog action whose availability a kind follows, where the names differ
-ACTION_OF = {"accuse": "post"}
+# The plan actions a kind expands to: it is possible if any is, and the first one's reason is
+# given otherwise. Kinds not listed use their own name. `shelter` is the relief of being at home.
+ACTIONS_OF = {
+    "accuse": ("post",),
+    "work": ("gather", "craft"),
+    "shelter": ("go_home",),
+    "build_my_house": ("build",),
+}
 
 
 @dataclass(frozen=True)
@@ -119,7 +125,7 @@ def _fields_of(kind: str, catalog: Catalog, config: AgentConfig) -> tuple[Field,
     t = catalog.targets
     hours = _enum("hours", _hours(config))
     text = config.intent_text_max_chars
-    qty = tuple(str(q) for q in range(1, MAX_QTY + 1))
+    qty = tuple(str(q) for q in range(1, config.intent_give_max_qty + 1))
     acts = tuple(a for a in CLAIM_ACTS if a != "broke_law" or catalog.laws)
     by_kind: dict[str, tuple[Field, ...]] = {
         "work": (_enum("job", (*t["gather"], *t["craft"])),),
@@ -144,13 +150,30 @@ def _fields_of(kind: str, catalog: Catalog, config: AgentConfig) -> tuple[Field,
     return by_kind.get(kind, ())
 
 
+def _capped(field: Field, limit: int) -> Field:
+    """`field` with at most `limit` real values; the `none` sentinel is never cut."""
+    if field.values is None or len(field.values) <= limit:
+        return field
+    real = [v for v in field.values if v != NONE_VALUE][:limit]
+    return replace(field, values=tuple(real + [v for v in field.values if v == NONE_VALUE]))
+
+
 def menu_for(
-    view: View, villager: Villager, catalog: Catalog, *, carry_on: bool, config: AgentConfig
+    view: View,
+    villager: Villager,
+    catalog: Catalog,
+    *,
+    carry_on: bool,
+    config: AgentConfig,
+    max_values: int = LLMConfig.max_enum_values,
 ) -> Menu:
     """What `villager` may choose now. Fields list only values in `catalog`; a kind with a
     required field that has none is left out, and a kind whose catalog action is unavailable
     goes to `Menu.unavailable` with the catalog's reason. The menu reads only the catalog
-    (built from `view` and `villager`), so it agrees with `check_plan`."""
+    (built from `view` and `villager`), so it agrees with `check_plan`. A field lists at most
+    `max_values` values, so the menu, its schema and the parser share one list."""
+    if max_values < 1:
+        raise ValueError("max_values must be at least 1")
     options: list[Option] = []
     unavailable: dict[str, str] = {}
     for kind in INTENT_KINDS:
@@ -158,11 +181,13 @@ def menu_for(
             if carry_on:
                 options.append(Option(kind, f"{kind}: {TEXT[kind]}", ()))
             continue
-        reason = catalog.unavailable.get(ACTION_OF.get(kind, kind))
+        actions = ACTIONS_OF.get(kind, (kind,))
+        reasons = [catalog.unavailable[a] for a in actions if a in catalog.unavailable]
+        reason = reasons[0] if len(reasons) == len(actions) else None
         if reason is not None:
             unavailable[kind] = f"{kind} is not possible now: {reason}"
             continue
-        fields = _fields_of(kind, catalog, config)
+        fields = tuple(_capped(f, max_values) for f in _fields_of(kind, catalog, config))
         needs_build = kind == "build_my_house" and not catalog.targets["build"]
         if not needs_build and all(f.values is None or f.values for f in fields):
             options.append(Option(kind, f"{kind}: {TEXT[kind]}", fields))
@@ -172,7 +197,9 @@ def menu_for(
 def _field_schema(field: Field, max_enum: int) -> dict[str, Any]:
     if field.values is None:
         return {"type": "string", "maxLength": field.max_chars}
-    item = {"type": "string", "enum": list(field.values[:max_enum])}
+    if len(field.values) > max_enum:  # too long to list: plain text, the parser still checks it
+        return {"type": "array", "items": {"type": "string"}} if field.many else {"type": "string"}
+    item = {"type": "string", "enum": list(field.values)}
     return {"type": "array", "items": item} if field.many else item
 
 

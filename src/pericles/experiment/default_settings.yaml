@@ -262,6 +262,7 @@ agents:
   intent_watch_max_hours: 8.0           # longest a guard, patrol or follow intention may last
   intent_text_max_chars: 200            # a free-text field of an intention is cut to this
   intent_reason_max_chars: 120          # the reason of an intention is cut to this
+  intent_give_max_qty: 10               # the most items one give intention hands over
 
 # LLM gateway (ADR-0017 §9). An experiment adds backends, models and assign.
 llm:

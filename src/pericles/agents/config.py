@@ -371,6 +371,7 @@ class AgentConfig:
     intent_watch_max_hours: float = 8.0  # longest a guard, patrol or follow intention may last
     intent_text_max_chars: int = 200  # a free-text field of an intention is cut to this
     intent_reason_max_chars: int = 120  # the reason of an intention is cut to this
+    intent_give_max_qty: int = 10  # the most items one give intention hands over
 
     def __post_init__(self) -> None:
         problems = _problems(self)
@@ -427,6 +428,7 @@ def _intent_checks(c: AgentConfig) -> list[tuple[bool, str]]:
         ),
         (c.intent_text_max_chars >= 1, "intent_text_max_chars must be at least 1"),
         (c.intent_reason_max_chars >= 1, "intent_reason_max_chars must be at least 1"),
+        (c.intent_give_max_qty >= 1, "intent_give_max_qty must be at least 1"),
         (0 <= s.night_from < HOURS_PER_DAY, f"scorer.night_from must be in 0..{HOURS_PER_DAY - 1}"),
         (0 <= s.night_to < HOURS_PER_DAY, f"scorer.night_to must be in 0..{HOURS_PER_DAY - 1}"),
     ]
