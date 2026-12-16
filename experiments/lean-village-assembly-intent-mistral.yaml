@@ -1,5 +1,5 @@
-# The lean assembly demo (M3d, REQ-EXP-012): the lean law village (town hall from tick 0) plus a
-# standing daily assembly and a stocked communal storehouse; it differs from lean-village-law-mistral.yaml only there.
+# The M3e intent twin (REQ-EXP-013) of lean-village-assembly-mistral.yaml (the M3d lean assembly demo, REQ-EXP-012):
+# identical but for agents.mind_mode: intent, so the two compare like for like.
 # Needs `ollama serve`, `ollama pull mistral-small3.2:24b` and `ollama pull nomic-embed-text`.
 # Replay a recorded run with llm: {cache: replay, cache_from: ../runs/<name>}
 # (paths resolve against this file).
@@ -49,7 +49,7 @@ engine:
   assembly_every_days: 1
   village_store_building: storehouse
 agents:
-  # keeps its M2-M3d comparability: plan mode, not the intent default of M3e
+  # the M3e intent twin (REQ-EXP-013): the M3d assembly config with only mind_mode changed
   mind_mode: intent
   drawn_traits: 2
   house_ownership: personal

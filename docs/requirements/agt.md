@@ -73,15 +73,17 @@ Must · M3 · Implemented
 - Note (M3e): Plan mode only; intent mode uses REQ-AGT-014 (M3e).
 
 ### REQ-AGT-013: Intentions and step planner
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: The LLM decision in intent mode is one intention from a menu of currently possible intentions, each with only its own fields and valid values.
 - AC2: A deterministic planner expands the intention into steps, and every expansion passes the plan checks.
 - AC3: When an intention cannot be expanded or continued, the villager gets `intent_failed` with a reason, and the next prompt states it.
 - AC4: Every intention chosen, its expansion and any failure is an event, with `decided_by`.
+- Note (M3e live check): the menu still offers some intentions that are not possible (`go_home` without a home, `store` with nothing to store, `eat` without room to carry); see ADR-0026 Consequences.
 
 ### REQ-AGT-014: Router and scorer
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: Intent mode routes each decision to the LLM on the configured triggers, on the configured events involving the villager, at the periodic re-plan, and when a pressing need has no relief the scorer may choose. Otherwise the decision goes to the scorer.
 - AC2: The scorer chooses only self-directed intentions. It never chooses taking from a store the villager may not use, an act involving another villager, or an act a known law forbids.
 - AC3: On LLM failure the villager rests `fallback_rest_hours` and is not asked again within it.
 - AC4: With `mind_mode: plan`, decisions equal those of a run without this requirement.
+- Note (M3e live check): `no relief` routing fires only when the scorer has no choice at all, so a hungry villager whose scorer can still work never reaches the LLM; see ADR-0026 Consequences.
