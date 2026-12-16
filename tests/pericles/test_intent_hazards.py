@@ -181,6 +181,32 @@ def test_eat_stores_the_heaviest_first_and_only_what_is_needed(
 
 
 @pytest.mark.req("REQ-AGT-013")
+@pytest.mark.parametrize(
+    ("carried", "food", "stored"),
+    [
+        ({"hide": 6, "stone": 8}, "meat", (("stone", 1),)),  # 3 a stone before 1 a hide
+        ({"wood": 5, "iron": 10}, "meat", (("iron", 1),)),  # same weight: by id
+        ({"wood": 1, "hide": 28}, "fish", (("wood", 1), ("hide", 1))),  # 2.4 = 2 + 0.4
+    ],
+)
+def test_eat_makes_room_heaviest_first_then_by_id(
+    registry: Registry,
+    make_world: MakeWorld,
+    carried: dict[str, int],
+    food: str,
+    stored: tuple[tuple[str, int], ...],
+) -> None:
+    """AC2: room for a portion is made from the heaviest item first, items of one weight by
+    id; when the first item runs out, the next stores only what is still short."""
+    state = ana_in(make_world, HUNGRY, carrying=carried)
+    storehouse(state, {food: 9})
+    plan = eat_plan(registry, state)
+    assert isinstance(plan, Plan)
+    steps = tuple(Step(action="store", target=item, qty=qty) for item, qty in stored)
+    assert plan.steps == (*steps, Step(action="eat", target="s0", item=food))
+
+
+@pytest.mark.req("REQ-AGT-013")
 def test_eat_with_a_full_load_and_no_room_to_store_is_unexpandable(
     registry: Registry, make_world: MakeWorld
 ) -> None:
@@ -529,6 +555,7 @@ def sleep_plan(registry: Registry, state: WorldState) -> Plan | Unexpandable:
     ("tick", "fatigue", "pos", "steps"),
     [
         (NOON, 30.0, (3, 3), (Step(action="sleep"),)),
+        (NIGHT, 0.5, (3, 3), (Step(action="sleep"),)),
         (NIGHT, 30.0, (3, 3), (Step(action="sleep"),)),
         (NIGHT, 0.0, (3, 3), (Step(action="go_home"), Step(action="rest", qty=8))),
         (NIGHT, 0.0, (10, 1), (Step(action="rest", qty=8),)),
