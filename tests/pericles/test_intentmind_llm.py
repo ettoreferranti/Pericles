@@ -1002,11 +1002,11 @@ def test_plan_invalid_payload(registry: Registry, make_world: MakeWorld) -> None
 
 @pytest.mark.req("REQ-AGT-014")
 def test_intention_done_at_once_rests(registry: Registry, make_world: MakeWorld) -> None:
-    """AC3: an LLM intention whose plan is over at once (going home while home) gives nothing
+    """AC3: an LLM intention whose plan is over at once (shelter while home) gives nothing
     to do: the villager rests rather than being asked again next tick."""
     state = ana_in(make_world)
     state.villagers["a"].pos = Coord(10, 1)  # at home
-    mind = intent_mind(replies(intent("go_home")))
+    mind = intent_mind(replies(intent("shelter")))
     events = prepared(mind, view_of(registry, state))
     assert of_kind(events, "mind_fallback") == [
         {

@@ -83,7 +83,8 @@ def test_menu_replaces_action_list(registry: Registry, make_world: MakeWorld) ->
     assert "Actions you can use" not in user.content
     lines = menu_lines(menu)
     assert lines and all(line in user.content for line in lines)
-    assert any(o.kind == "eat" for o in menu.options)
+    assert any(o.kind == "work" for o in menu.options)
+    assert "eat" in menu.unavailable  # no food within reach: shown with the reason
     text = user.content
     assert text.index("## Needs") < text.index("## Nearby") < text.index("## What you can do")
     assert text.rstrip().endswith("What do you do next?")

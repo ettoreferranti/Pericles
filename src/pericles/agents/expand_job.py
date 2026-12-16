@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from pericles.agents.config import AgentConfig
-from pericles.agents.intents import NONE_VALUE, Intent
+from pericles.agents.intents_base import NONE_VALUE, Intent
 from pericles.agents.plan import Catalog, Plan, Step
 from pericles.agents.view import View
 from pericles.core.state import Villager

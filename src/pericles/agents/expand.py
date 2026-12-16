@@ -13,10 +13,11 @@ import math
 from collections.abc import Callable, Mapping
 from functools import partial
 
+from pericles.agents import rules
 from pericles.agents.config import AgentConfig
 from pericles.agents.expand_civic import CIVIC_RECIPES
 from pericles.agents.expand_job import Job, Missing, Unexpandable, notice
-from pericles.agents.intents import CARRY_ON, Intent
+from pericles.agents.intents_base import CARRY_ON, Intent
 from pericles.agents.plan import Catalog, Plan, Step, check_plan
 from pericles.agents.view import View
 from pericles.core.buildings import remaining_cost
@@ -28,6 +29,11 @@ from pericles.core.state import Villager
 __all__ = ["RECIPES", "Unexpandable", "expand", "house_need", "still_possible"]
 
 NO_FOOD = "no food you may use within reach"
+# what store says when the executor would store nothing: it keeps a day's food, tools and
+# what sites need (`rules.surplus`)
+NOTHING_TO_STORE = (
+    "you carry nothing to store; food for the day, tools and what sites need are kept"
+)
 # what an accusation says, when the villager gave no reason to pin up
 CLAIM_WORDS = {
     "took_from": "took what was not theirs",
@@ -119,8 +125,11 @@ def _shelter(job: Job) -> Plan | Unexpandable:
 
 
 def _store(job: Job) -> Plan | Unexpandable:
-    """Put the load away: possible only while a store the villager may use has room."""
+    """Put the load away: possible only with something to store (as the executor's untargeted
+    store judges it) and while a store the villager may use has room."""
     view = job.view
+    if not rules.surplus(view, job.villager):
+        return Unexpandable(NOTHING_TO_STORE)
     if not any(view.room(b) > 0 for b in view.stores(job.villager)):
         return Unexpandable("no store with room")
     return _one("store", None, job)
@@ -129,6 +138,8 @@ def _store(job: Job) -> Plan | Unexpandable:
 def _go_home(job: Job) -> Plan | Unexpandable:
     if job.view.home(job.villager) is None:
         return Unexpandable("you have no home")
+    if job.view.at_home(job.villager):
+        return Unexpandable("you are at home")
     return job.plan(Step(action="go_home"))
 
 

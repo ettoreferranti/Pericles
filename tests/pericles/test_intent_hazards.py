@@ -9,9 +9,9 @@ from typing import Any
 import pytest
 
 from pericles.agents.config import AgentConfig, ScorerConfig, ticks_for_hours
-from pericles.agents.expand import Unexpandable, expand
+from pericles.agents.expand import NOTHING_TO_STORE, Unexpandable, expand
 from pericles.agents.intentmind import IntentMind
-from pericles.agents.intents import Intent
+from pericles.agents.intents import Intent, Menu, menu_for
 from pericles.agents.plan import Plan, Step, catalog_for
 from pericles.agents.planmind import Record
 from pericles.agents.prompt import load_template
@@ -308,3 +308,116 @@ def test_failures_survive_a_snapshot(registry: Registry, make_world: MakeWorld) 
     old.pop("failures")
     other.restore(other.parse(old))  # a snapshot from before Task 14
     assert other.failures == {}
+
+
+# -- Fix 1: the menu offers only possible intentions -----------------------------------------
+
+
+def menu_of(registry: Registry, state: WorldState, carry_on: bool = False) -> Menu:
+    view = view_of(registry, state)
+    ana = state.villagers["a"]
+    return menu_for(view, ana, catalog_for(view, ana), carry_on=carry_on, config=CONFIG)
+
+
+def kinds(menu: Menu) -> list[str]:
+    return [o.kind for o in menu.options]
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_menu_leaves_out_go_home_without_a_home(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: the live case "Home: none" with go_home listed. Without a home, go_home is not on
+    the menu and says why; at home already, it is not either; away from home, it is."""
+    state = ana_in(make_world, home=None)
+    menu = menu_of(registry, state)
+    assert "go_home" not in kinds(menu)
+    assert menu.unavailable["go_home"] == "go_home is not possible now: you have no home"
+    state = ana_in(make_world)
+    state.villagers["a"].pos = Coord(10, 1)  # at the house h0
+    menu = menu_of(registry, state)
+    assert "go_home" not in kinds(menu)
+    assert menu.unavailable["go_home"] == "go_home is not possible now: you are at home"
+    assert "go_home" in kinds(menu_of(registry, ana_in(make_world)))
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_menu_leaves_out_store_with_nothing_to_store(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: the live case "Carrying: nothing" with store listed. Store is on the menu only
+    when something carried would be stored; what sites need is kept, as the executor keeps it."""
+    state = ana_in(make_world)
+    storehouse(state, {})
+    menu = menu_of(registry, state)
+    assert "store" not in kinds(menu)
+    assert menu.unavailable["store"] == f"store is not possible now: {NOTHING_TO_STORE}"
+    state = ana_in(make_world, carrying={"wood": 4})
+    storehouse(state, {})
+    assert "store" in kinds(menu_of(registry, state))
+    wood_site(state)
+    assert "store" not in kinds(menu_of(registry, state))
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_menu_leaves_out_eat_that_cannot_be_done(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: the live case of eat listed with no room to carry food: with a full load and no
+    store with room, eat is not on the menu and says why; with room to put the load down, it
+    is."""
+    state = ana_in(make_world, HUNGRY, carrying=FULL_OF_WOOD)
+    storehouse(state, {"berries": 300})
+    state.buildings["h0"].storage = Inventory({"stone": 20})
+    menu = menu_of(registry, state)
+    assert "eat" not in kinds(menu)
+    reason = "no room to carry berries, and no store with room to put down"
+    assert menu.unavailable["eat"] == f"eat is not possible now: {reason}"
+    state.buildings["h0"].storage = Inventory({"stone": 19})
+    assert "eat" in kinds(menu_of(registry, state))
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_menu_lists_only_the_jobs_that_can_be_done(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: a field's values are filtered as its option is: a craft job whose inputs can be
+    neither taken nor gathered is not listed, while one that can be fetched is."""
+    state = ana_in(make_world, nodes=BUSHES)
+    view = view_of(registry, state)
+    ana = state.villagers["a"]
+    catalog = catalog_for(view, ana)
+    work = menu_of(registry, state).option("work")
+    assert work is not None and work.fields[0].values is not None
+    jobs = work.fields[0].values
+    for job in (*catalog.targets["gather"], *catalog.targets["craft"]):
+        found = expand(view, ana, Intent(kind="work", fields={"job": job}), catalog, CONFIG)
+        assert (job in jobs) == isinstance(found, Plan), job
+    assert set(jobs) < {*catalog.targets["gather"], *catalog.targets["craft"]}
+
+
+@pytest.mark.req("REQ-AGT-013")
+@pytest.mark.parametrize("seed", range(12))
+def test_every_menu_option_expands(registry: Registry, make_world: MakeWorld, seed: int) -> None:
+    """AC1: whatever the villager carries, needs and has nearby, each option with no field
+    expands, and so does each value of an option with one field."""
+    import random
+
+    rng = random.Random(seed)
+    needs = {n: float(rng.choice([0, 55, 80, 99])) for n in DAY}
+    carried = {i: rng.randint(1, 8) for i in rng.sample(["wood", "stone", "berries", "fish"], 2)}
+    state = ana_in(make_world, needs, carrying=carried, nodes=BUSHES, home=rng.choice(["h0", None]))
+    if rng.random() < 0.5:
+        storehouse(state, {"berries": rng.randint(0, 300)})
+    if rng.random() < 0.5:
+        wood_site(state)
+    view = view_of(registry, state)
+    ana = state.villagers["a"]
+    catalog = catalog_for(view, ana)
+    menu = menu_for(view, ana, catalog, carry_on=False, config=CONFIG)
+    for option in menu.options:
+        if not option.fields:
+            found = expand(view, ana, Intent(kind=option.kind), catalog, CONFIG)
+            assert isinstance(found, Plan), (option.kind, found)
+        elif len(option.fields) == 1 and option.fields[0].values is not None:
+            name = option.fields[0].name
+            for value in option.fields[0].values:
+                one = Intent(kind=option.kind, fields={name: value})
+                found = expand(view, ana, one, catalog, CONFIG)
+                assert isinstance(found, Plan), (option.kind, value, found)

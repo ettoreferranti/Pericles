@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 
+from pericles.agents import intents
 from pericles.agents.config import STEERING, AgentConfig
 from pericles.agents.intents import (
     NONE_VALUE,
@@ -37,6 +38,15 @@ CORE = default_config(
     max_contract_period_days=4,
 )
 VIEW: Any = SimpleNamespace(ctx=SimpleNamespace(config=CORE))
+
+
+@pytest.fixture(autouse=True)
+def vocabulary_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about the vocabulary, on a view holding only core's config: what the
+    step planner can expand is tested with a whole world (test_intent_hazards)."""
+    monkeypatch.setattr(intents, "_possible", lambda *args: (args[-1], None))
+
+
 HOURS = tuple(str(h) for h in range(1, 9))
 QTY = tuple(str(q) for q in range(1, 11))
 

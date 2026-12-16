@@ -1,12 +1,23 @@
-"""What every intention module shares: the none sentinel and the shape of a field (REQ-AGT-013)."""
+"""What every intention module shares: an intention, the none sentinel and the shape of a
+field (REQ-AGT-013). The step planner imports these from here, so the menu can ask it."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
+
+from pydantic import BaseModel
 
 from pericles.agents.config import AgentConfig
 
 NONE_VALUE = "none"  # what an optional enum field says when it names nothing
+CARRY_ON = "carry_on"
+
+
+class Intent(BaseModel, frozen=True, extra="forbid"):
+    kind: str
+    fields: dict[str, Any] = {}
+    reason: str = ""
 
 
 @dataclass(frozen=True)

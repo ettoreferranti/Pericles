@@ -11,11 +11,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from pydantic import BaseModel
-
 from pericles.agents.config import AgentConfig
+from pericles.agents.expand import Unexpandable, expand
+from pericles.agents.intents_base import CARRY_ON as CARRY_ON
 from pericles.agents.intents_base import NONE_VALUE as NONE_VALUE
 from pericles.agents.intents_base import Field as Field
+from pericles.agents.intents_base import Intent as Intent
 from pericles.agents.intents_base import count_values, hour_values
 from pericles.agents.intents_base import enum_field as _enum
 from pericles.agents.intents_civic import (
@@ -25,12 +26,11 @@ from pericles.agents.intents_civic import (
     civic_fields,
     topic_missing,
 )
-from pericles.agents.plan import CLAIM_ACTS, Catalog
+from pericles.agents.plan import CLAIM_ACTS, Catalog, Plan
 from pericles.agents.view import View
 from pericles.core.state import Villager
 from pericles.llm.config import LLMConfig
 
-CARRY_ON = "carry_on"
 SELF_INTENTS = frozenset(
     {"eat", "sleep", "shelter", "go_home", "work", "build_my_house", "store", CARRY_ON}
 )
@@ -108,12 +108,6 @@ class Menu:
         return next((o for o in self.options if o.kind == kind), None)
 
 
-class Intent(BaseModel, frozen=True, extra="forbid"):
-    kind: str
-    fields: dict[str, Any] = {}
-    reason: str = ""
-
-
 def _fields_of(
     kind: str, catalog: Catalog, config: AgentConfig, view: View | None
 ) -> tuple[Field, ...]:
@@ -156,6 +150,36 @@ def _capped(field: Field, limit: int) -> Field:
     return replace(field, values=tuple(real + [v for v in field.values if v == NONE_VALUE]))
 
 
+def _possible(
+    view: View,
+    villager: Villager,
+    kind: str,
+    catalog: Catalog,
+    config: AgentConfig,
+    fields: tuple[Field, ...],
+) -> tuple[tuple[Field, ...], str | None]:
+    """`fields` as far as the step planner can expand `kind` now, or why it cannot: a kind
+    with no field must expand, and a kind with one enum field keeps the values that do. The
+    planner is the one judge, so the menu, the scorer and the plan cannot disagree. Kinds
+    with more fields or free text are left to the planner when chosen: their combinations
+    are too many to try at every decision."""
+    if not fields:
+        found = expand(view, villager, Intent(kind=kind), catalog, config)
+        return fields, found.reason if isinstance(found, Unexpandable) else None
+    field = fields[0]
+    if len(fields) > 1 or field.values is None or field.many:
+        return fields, None
+    kept = tuple(
+        value
+        for value in field.values
+        if isinstance(
+            expand(view, villager, Intent(kind=kind, fields={field.name: value}), catalog, config),
+            Plan,
+        )
+    )
+    return (replace(field, values=kept),), None
+
+
 def menu_for(
     view: View,
     villager: Villager,
@@ -165,9 +189,10 @@ def menu_for(
     config: AgentConfig,
     max_values: int = LLMConfig.max_enum_values,
 ) -> Menu:
-    """What `villager` may choose now. Fields list only values in `catalog`; a kind with a
-    required field that has none is left out, and a kind whose catalog action is unavailable
-    goes to `Menu.unavailable` with the catalog's reason. The menu reads only the catalog
+    """What `villager` may choose now. Fields list only values in `catalog` that the step
+    planner can expand (`_possible`); a kind with a required field that has none is left
+    out, and a kind whose catalog action is unavailable, or that has no field and cannot be
+    expanded, goes to `Menu.unavailable` with the reason. The menu reads only the catalog
     (built from `view` and `villager`), so it agrees with `check_plan`. A field lists at most
     `max_values` values, so the menu, its schema and the parser share one list."""
     if max_values < 1:
@@ -187,7 +212,13 @@ def menu_for(
             continue
         if topic_missing(kind, catalog) or (kind in CIVIC_KINDS and view is None):
             continue  # a civic limit is core's, and without a view there is no core config
-        fields = tuple(_capped(f, max_values) for f in _fields_of(kind, catalog, config, view))
+        fields = _fields_of(kind, catalog, config, view)
+        if view is not None:  # without a view (the vocabulary's own tests) nothing expands
+            fields, reason = _possible(view, villager, kind, catalog, config, fields)
+            if reason is not None:
+                unavailable[kind] = f"{kind} is not possible now: {reason}"
+                continue
+        fields = tuple(_capped(f, max_values) for f in fields)
         needs_build = kind == "build_my_house" and not catalog.targets["build"]
         if not needs_build and all(f.values is None or f.values for f in fields):
             options.append(Option(kind, f"{kind}: {TEXT[kind]}", fields))

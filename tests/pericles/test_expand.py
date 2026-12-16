@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from pericles.agents.config import AgentConfig
-from pericles.agents.expand import RECIPES, Unexpandable, expand, still_possible
+from pericles.agents.expand import NOTHING_TO_STORE, RECIPES, Unexpandable, expand, still_possible
 from pericles.agents.intents import CARRY_ON, INTENT_KINDS, NONE_VALUE, Intent, menu_for
 from pericles.agents.intents_civic import TOPIC_OF
 from pericles.agents.plan import Catalog, Plan, Step, catalog_for, check_plan
@@ -160,6 +160,7 @@ def test_every_expansion_passes_check_plan(registry: Registry, make_world: MakeW
     first menu value of every field expands to a plan that check_plan accepts, and each civic
     payload passes core's payload check (with Ana as proposer)."""
     view, ana, catalog = setting(registry, make_world)
+    ana.inventory.add(registry, "hide", 1)  # something to store: the berries are her day's food
     chosen = first_values(view, ana, catalog)
     assert set(chosen) == set(INTENT_KINDS)
     # the first get_item equals the first give_item, which core rejects as a contract
@@ -483,7 +484,10 @@ def test_self_and_social_recipes_give_exact_steps(
         return steps_of(view, ana, catalog, kind, **fields)
 
     assert run("sleep") == (Step(action="sleep"),)
+    assert run("store") == Unexpandable(NOTHING_TO_STORE)  # 3 berries: less than a day's food
+    ana.inventory.add(registry, "hide", 1)
     assert run("store") == (Step(action="store"),)
+    ana.inventory.remove("hide", 1)
     assert run("shelter") == (Step(action="go_home"),)
     assert run("go_home") == (Step(action="go_home"),)
     assert run("work", job="berries") == (
