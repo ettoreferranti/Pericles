@@ -19,7 +19,7 @@ import json
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, cast
 
-from pericles.agents.config import RELIEFS, AgentConfig, ticks_for_hours
+from pericles.agents.config import AgentConfig, ticks_for_hours
 from pericles.agents.controller import Mind
 from pericles.agents.expand import expand, house_need, still_possible
 from pericles.agents.intent_prompt import intent_messages
@@ -39,7 +39,7 @@ from pericles.agents.planmind import (
 )
 from pericles.agents.prompt import Template, load_template
 from pericles.agents.router import LLM, SCORER, Route, involving, route
-from pericles.agents.scorer import Failed, intent_key, score
+from pericles.agents.scorer import Failed, intent_key, scored
 from pericles.agents.scripted import ScriptedMind
 from pericles.agents.social import Social
 from pericles.agents.view import Decision, View
@@ -201,24 +201,25 @@ class IntentMind(PlanMind):
     ) -> bool:
         """Route the decision: adopt the scorer's choice, or leave it to the LLM (False).
 
-        `pressing` is a need at or above `act_at`; the periodic re-plan is due once
+        `unrelieved` is a need at or above `act_at` with no relief the scorer may choose
+        (`scorer.scored`); the periodic re-plan is due once
         `replan_hours` have passed since the last LLM decision (`planned_tick`). While an
         LLM intention runs only an LLM trigger or an urgent need is a decision. Inside a rest
         after an LLM failure the LLM is not asked: the villager keeps resting."""
         config = self.config
         catalog = catalog_for(view, villager, self._started_today(view, record))
-        choice = score(view, villager, catalog, config, self._recent(view, villager.id))
-        pressing = any(view.level(villager, r) >= config.act_at[r] for r in RELIEFS)
+        found_choice = scored(view, villager, catalog, config, self._recent(view, villager.id))
+        choice, unrelieved = found_choice.choice, bool(found_choice.unrelieved)
         cuts = False  # whether this decision interrupts a running LLM intention
         if self._running(record):
-            found = self._mid_intention(villager, fired, choice, pressing)
+            found = self._mid_intention(villager, fired, choice, unrelieved)
             if found is None:
                 return True  # the intention goes on
             routed, cuts = found
         else:
             replan = ticks_for_hours(view.ctx.config.calendar.tick_minutes, config.replan_hours)
             due = view.tick - record.planned_tick >= replan
-            routed = route(fired, record.involved, due, choice, pressing, config.router)
+            routed = route(fired, record.involved, due, choice, unrelieved, config.router)
         if routed.by == LLM:
             if view.tick < record.rest_until:
                 self.asked.pop(villager.id, None)
@@ -240,18 +241,19 @@ class IntentMind(PlanMind):
         villager: Villager,
         fired: tuple[str, ...],
         choice: Intent | None,
-        pressing: bool,
+        unrelieved: bool,
     ) -> tuple[Route, bool] | None:
         """Who decides a moment that fires while an LLM intention runs, and whether it
         interrupts the intention; None lets it go on. A need newly at urgent_at interrupts
-        it: the scorer's relief, else the LLM's answer."""
+        it: the scorer's relief, else (a pressing need with no relief it may choose, or no
+        choice at all) the LLM's answer."""
         router = self.config.router
         if any(t in router.llm_triggers for t in fired):
-            return route(fired, False, False, choice, pressing, router), False
+            return route(fired, False, False, choice, unrelieved, router), False
         if villager.id not in self._urgent:
             return None
-        if choice is None:
-            return route((), False, False, None, pressing, router), True
+        if choice is None or unrelieved:
+            return route((), False, False, choice, unrelieved, router), True
         return Route(SCORER, URGENT), True
 
     def _by_scorer(

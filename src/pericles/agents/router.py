@@ -13,6 +13,7 @@ from pericles.core.events import Event
 
 LLM = "llm"
 SCORER = "scorer"
+NO_RELIEF = "no relief"  # why: a pressing need has no relief the scorer may choose
 # Event payload fields (schema labels, not tunables) that name a villager an act reaches: a
 # single id, or `parties`, a list of ids.
 AFFECTED_FIELDS = (
@@ -69,10 +70,12 @@ def route(
     involved: bool,
     periodic_due: bool,
     scorer_choice: Intent | None,
-    pressing: bool,
+    unrelieved: bool,
     config: RouterConfig,
 ) -> Route:
-    """Who decides this moment: the first row of the precedence table that holds."""
+    """Who decides this moment: the first row of the precedence table that holds.
+    `unrelieved` says a pressing need has no relief the scorer may choose: the LLM decides,
+    though the scorer would choose something else (REQ-AGT-014 AC1)."""
     for name in fired:
         if name in config.llm_triggers:
             return Route(LLM, f"trigger:{name}")
@@ -80,6 +83,8 @@ def route(
         return Route(LLM, "involved")
     if periodic_due:
         return Route(LLM, "periodic")
+    if unrelieved:
+        return Route(LLM, NO_RELIEF)
     if scorer_choice is None:
-        return Route(LLM, "no relief" if pressing else "nothing to do")
+        return Route(LLM, "nothing to do")
     return Route(SCORER, "self")

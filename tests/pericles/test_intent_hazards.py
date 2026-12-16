@@ -15,7 +15,7 @@ from pericles.agents.intents import Intent, Menu, menu_for
 from pericles.agents.plan import Plan, Step, catalog_for
 from pericles.agents.planmind import Record
 from pericles.agents.prompt import load_template
-from pericles.agents.scorer import SCORER_REASON, Failed, intent_key, score
+from pericles.agents.scorer import SCORER_REASON, Failed, intent_key, score, scored
 from pericles.agents.scripted import ScriptedMind
 from pericles.agents.social import Social
 from pericles.agents.view import NodeIndex, View
@@ -24,6 +24,7 @@ from pericles.core.content.registry import Registry
 from pericles.core.context import Context
 from pericles.core.geometry import Coord
 from pericles.core.inventory import Inventory
+from pericles.core.laws import Law, Rule
 from pericles.core.nodes import Node
 from pericles.core.state import Villager, WorldState
 from pericles.experiment.defaults import default_config
@@ -421,3 +422,90 @@ def test_every_menu_option_expands(registry: Registry, make_world: MakeWorld, se
                 one = Intent(kind=option.kind, fields={name: value})
                 found = expand(view, ana, one, catalog, CONFIG)
                 assert isinstance(found, Plan), (option.kind, value, found)
+
+
+# -- Fix 3: the `no relief` route -------------------------------------------------------------
+
+
+def take_banned(state: WorldState) -> None:
+    """Mistral's law-2: every take is forbidden, and Ana knows it."""
+    state.laws["law-2"] = Law(
+        "law-2",
+        1,
+        "Contribute to take.",
+        "villagers",
+        0,
+        "by_villagers",
+        rule=Rule("forbid", "take"),
+    )
+    state.law_knowledge["a"] = {"law-2": 1}
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_scorer_names_the_pressing_needs_it_cannot_relieve(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1/AC2: hungry with food only in a store a known law forbids taking from, the scorer
+    still chooses (work), but names hunger as a pressing need it may not relieve; without the
+    law it eats, and nothing is unrelieved."""
+    state = ana_in(make_world, HUNGRY, nodes=BUSHES)
+    storehouse(state, {"berries": 5})
+    view = view_of(registry, state)
+    ana = state.villagers["a"]
+    found = scored(view, ana, catalog_for(view, ana), CONFIG)
+    assert found.choice == Intent(kind="eat", fields={}, reason=SCORER_REASON)
+    assert found.unrelieved == ()
+    take_banned(state)
+    view = view_of(registry, state)
+    found = scored(view, ana, catalog_for(view, ana), CONFIG)
+    assert found.choice is not None and found.choice.kind == "work"
+    assert found.unrelieved == ("eat",)
+    assert score(view, ana, catalog_for(view, ana), CONFIG) == found.choice
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_hunger_under_a_take_ban_goes_to_the_llm(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: the mistral case. A law forbids every take, so the scorer may not eat from the
+    store; it could work, but the decision goes to the LLM with `no relief`: whether to take
+    is a moral choice. Not hungry, the same villager works by the scorer."""
+    state = ana_in(make_world, HUNGRY, nodes=BUSHES)
+    storehouse(state, {"berries": 5})
+    take_banned(state)
+    mind = routing_mind()
+    assert of_kind(prepared(mind, view_of(registry, state)), "intent_chosen") == []
+    assert mind.asked["a"].why == "no relief"
+    assert mind.asks == [{"a": ("idle", "need")}]
+    state = ana_in(make_world, nodes=BUSHES)
+    storehouse(state, {"berries": 5})
+    take_banned(state)
+    mind = routing_mind()
+    chosen = of_kind(prepared(mind, view_of(registry, state)), "intent_chosen")
+    assert [(c["kind"], c["why"]) for c in chosen] == [("work", "self")]
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_urgent_need_with_no_relief_during_an_llm_intention_asks_the_llm(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: a need newly urgent while an LLM intention runs, with no relief the scorer may
+    choose, goes to the LLM (the intention waits as interrupted), and the scorer's other
+    choice (work) does not take over."""
+    state = ana_in(make_world, {"hunger": ACT["eat"] + 20}, nodes=BUSHES)
+    storehouse(state, {"berries": 5})
+    take_banned(state)
+    mind = routing_mind()
+    watch = Intent(kind="keep_watch", fields={"hours": "2"}, reason="r")
+    plan = Plan(goal="keep_watch", steps=(Step(action="keep_watch"),) * 4, reason="r")
+    record = Record(
+        planned_tick=NOON - 1,
+        intent=watch,
+        plan=plan,
+        llm_intent=True,
+        above=["eat"],
+    )
+    mind.records["a"] = record
+    state.villagers["a"].needs["hunger"] = CONFIG.urgent_at["eat"] + 1
+    events = prepared(mind, view_of(registry, state))
+    assert of_kind(events, "intent_chosen") == []
+    assert mind.asked["a"].why == "no relief"
+    assert record.interrupted == watch

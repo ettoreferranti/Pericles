@@ -194,6 +194,46 @@ def forbidden(view: View, villager: Villager, plan: Plan) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class Scored:
+    """The scorer's choice, and the pressing needs (`RELIEFS` at or past `act_at`) with no
+    relief it may choose: the router sends those decisions to the LLM (REQ-AGT-014 AC1)."""
+
+    choice: Intent | None
+    unrelieved: tuple[str, ...]
+
+
+def scored(
+    view: View,
+    villager: Villager,
+    catalog: Catalog,
+    config: AgentConfig,
+    failed: Mapping[str, Failed] | None = None,
+) -> Scored:
+    """The highest-scoring self-directed intention that expands today, breaks no known law
+    and is not one that `failed` with the same plan within `retry_after_hours`; None when
+    nothing qualifies. Ties go to the kind earlier in `INTENT_KINDS`, then to the field
+    values. A pressing need is unrelieved when no intention relieving it qualifies."""
+    best: tuple[tuple[float, int, str], Intent] | None = None
+    allowed: set[str] = set()
+    for value, intent in _candidates(view, villager, catalog, config):
+        plan = expand(view, villager, intent, catalog, config)
+        if isinstance(plan, Unexpandable) or forbidden(view, villager, plan):
+            continue
+        if _retrying(view, intent, plan, failed or {}, config):
+            continue
+        allowed.add(intent.kind)
+        key = (-value, INTENT_KINDS.index(intent.kind), repr(sorted(intent.fields.items())))
+        if best is None or key < best[0]:
+            best = (key, intent)
+    unrelieved = tuple(
+        relief
+        for kind, relief in NEED_KINDS.items()
+        if view.level(villager, relief) >= config.act_at[relief] and kind not in allowed
+    )
+    return Scored(None if best is None else best[1], unrelieved)
+
+
 def score(
     view: View,
     villager: Villager,
@@ -201,18 +241,5 @@ def score(
     config: AgentConfig,
     failed: Mapping[str, Failed] | None = None,
 ) -> Intent | None:
-    """The highest-scoring self-directed intention that expands today, breaks no known law
-    and is not one that `failed` with the same plan within `retry_after_hours`; None when
-    nothing qualifies (the router then asks the LLM). Ties go to the kind earlier in
-    `INTENT_KINDS`, then to the field values."""
-    best: tuple[tuple[float, int, str], Intent] | None = None
-    for value, intent in _candidates(view, villager, catalog, config):
-        plan = expand(view, villager, intent, catalog, config)
-        if isinstance(plan, Unexpandable) or forbidden(view, villager, plan):
-            continue
-        if _retrying(view, intent, plan, failed or {}, config):
-            continue
-        key = (-value, INTENT_KINDS.index(intent.kind), repr(sorted(intent.fields.items())))
-        if best is None or key < best[0]:
-            best = (key, intent)
-    return None if best is None else best[1]
+    """The scorer's choice (`scored`), or None when nothing qualifies."""
+    return scored(view, villager, catalog, config, failed).choice
