@@ -80,12 +80,14 @@ Must · M3 · Accepted
 - AC4: Every intention chosen, its expansion and any failure is an event, with `decided_by`.
 - Note (M3e live check): the menu still offers some intentions that are not possible (`go_home` without a home, `store` with nothing to store, `eat` without room to carry); see ADR-0026 Consequences.
 - Note (M3e Task 14): the menu now asks the step planner; `eat` makes room under a full load. Accepted until the second live check confirms AC1.
+- Note (M3e second live check): AC1 still does not hold in practice. `go_home`, `store` and `eat` gaps are gone, but the menu offers meeting proposals the engine refuses (`meeting_pending`, `daily_limit`, `cooldown`), gather jobs with no source in reach, and unfiltered multi-field values (`give` items). Stays Accepted until the menu checks these; see ADR-0026 "Second live check".
 
 ### REQ-AGT-014: Router and scorer
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: Intent mode routes each decision to the LLM on the configured triggers, on the configured events involving the villager, at the periodic re-plan, and when a pressing need has no relief the scorer may choose. Otherwise the decision goes to the scorer.
 - AC2: The scorer chooses only self-directed intentions. It never chooses taking from a store the villager may not use, an act involving another villager, or an act a known law forbids.
 - AC3: On LLM failure the villager rests `fallback_rest_hours` and is not asked again within it.
 - AC4: With `mind_mode: plan`, decisions equal those of a run without this requirement.
 - Note (M3e live check): `no relief` routing fires only when the scorer has no choice at all, so a hungry villager whose scorer can still work never reaches the LLM; see ADR-0026 Consequences.
 - Note (M3e Task 14): `no relief` now fires whenever a pressing need has no relief the scorer may choose. Accepted until the second live check confirms AC1.
+- Note (M3e second live check): AC1 holds in practice. Every pressing need with no relief the scorer may choose went to the LLM (46 `no relief: eat` decisions), except as Settled 2 and 3 allow; no villager starved. See ADR-0026 "Second live check".

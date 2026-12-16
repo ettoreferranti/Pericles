@@ -13,4 +13,5 @@ The traceability check (REQ-NFR-007) treats every requirement in a milestone mar
 
 Notes:
 - M3e (intention minds: REQ-AGT-013, REQ-AGT-014, REQ-EXP-013, ADR-0026) is part of M3 and is done when those requirements have passing tests.
+  After the second live check (ADR-0026) REQ-AGT-014 and REQ-EXP-013 are Implemented; REQ-AGT-013 stays Accepted until the menu leaves out meeting proposals the engine refuses and gather jobs out of reach, so M3e is not yet done.
 - M3f is the remaining society work (ban and exile, tax and quota hooks, the LLM judge, the full society prompt), moved from the old M3e.

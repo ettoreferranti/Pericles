@@ -76,3 +76,4 @@ Should · M3 · Implemented
 ### REQ-EXP-013: Intent live check
 Should · M3 · Implemented
 - AC1: Intent twins of the M3d assembly configs exist, differing only in `mind_mode`.
+- Note (M3e second live check): the twins were run again after Task 14 (`runs/m3e-intent2-*`); results in ADR-0026 "Second live check".
