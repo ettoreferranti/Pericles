@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from pericles.core.content.registry import base_pack_path
 from pericles.core.geometry import Coord
@@ -431,3 +432,19 @@ def test_engine_and_agent_witness_radii_must_agree(field: str) -> None:
         "agents": {field: base[field] + 3},
     }
     assert experiment_from_mapping(both, Path(".")).engine is not None
+
+
+@pytest.mark.req("REQ-EXP-013")
+@pytest.mark.parametrize("suffix", ["", "-mistral"])
+def test_intent_twins_differ_only_in_mind_mode(suffix: str) -> None:
+    """AC1: each intent twin is its M3d assembly config with `agents.mind_mode: intent` and
+    nothing else changed."""
+    experiments = Path(__file__).parents[2] / "experiments"
+    base = yaml.safe_load((experiments / f"lean-village-assembly{suffix}.yaml").read_text("utf-8"))
+    twin = yaml.safe_load(
+        (experiments / f"lean-village-assembly-intent{suffix}.yaml").read_text("utf-8")
+    )
+    assert base["agents"]["mind_mode"] == "plan"
+    assert twin["agents"]["mind_mode"] == "intent"
+    del base["agents"]["mind_mode"], twin["agents"]["mind_mode"]
+    assert twin == base
