@@ -587,3 +587,72 @@ def test_recipe_demand_is_its_best_output(registry: Registry, make_world: MakeWo
     assert wants["bread"] == pytest.approx(0.4)
     assert (wants["plank"], wants["wood"]) == (0.0, 1.0)
     assert choose(custom, state, config)[0] == only("work", job="twin")
+
+
+NEAR_STORE = Coord(4, 4)
+
+
+def stocked_store(state: WorldState, held: dict[str, int], at: Coord = NEAR_STORE) -> None:
+    """A communal storehouse `s0` at `at`, holding `held`."""
+    state.buildings["s0"] = Building(
+        "s0", "storehouse", at, Ownership("communal"), complete=True, storage=Inventory(held)
+    )
+
+
+def take_law(state: WorldState, building_type: str) -> None:
+    """Ana knows a law forbidding take at buildings of `building_type`."""
+    rule = Rule("forbid", "take", Scope(building_type=building_type))
+    state.laws["law-1"] = Law("law-1", 1, "No.", "villagers", 0, "by_villagers", rule=rule)
+    state.law_knowledge["a"] = {"law-1": 1}
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_a_craft_whose_inputs_a_known_law_forbids_taking_is_not_chosen(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: baking fetches flour and wood with a take step naming the item, not a store, so it
+    is judged at every store Ana may use that holds them: a known law forbidding take at
+    storehouses rules it out; a law on another kind lets her bake."""
+    state = bakery_world(make_world, Coord(5, 3), None)
+    state.villagers["a"].inventory.items.clear()
+    stocked_store(state, {"flour": 2, "wood": 1})
+    assert choose(registry, state)[0] == BREAD
+    take_law(state, "storehouse")
+    assert choose(registry, state)[0] != BREAD
+    take_law(state, "lumber_camp")
+    assert choose(registry, state)[0] == BREAD
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_a_take_forbidden_at_any_store_holding_the_item_rules_the_work_out(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: the executor takes from the nearest store holding the item and goes on to the
+    next when it runs short, so a fetch is forbidden when any usable store holding the item
+    is covered: here the nearer house is free to take from, the farther storehouse is not."""
+    state = bakery_world(make_world, Coord(5, 3), None)
+    state.villagers["a"].inventory.items.clear()
+    state.buildings["h0"].storage = Inventory({"flour": 2, "wood": 1})  # 14 away
+    stocked_store(state, {"flour": 2, "wood": 1}, Coord(12, 12))  # 18 away
+    assert choose(registry, state)[0] == BREAD
+    take_law(state, "storehouse")
+    assert choose(registry, state)[0] != BREAD
+    state.buildings["s0"].storage = Inventory({"stone": 1})  # holds none of the inputs
+    assert choose(registry, state)[0] == BREAD
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_a_house_whose_materials_a_known_law_forbids_taking_is_not_built(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: building her house fetches wood and stone from the storehouse; a known law
+    forbidding take at storehouses rules it out, a law on another kind does not."""
+    state, _ = ana_in(make_world, home=None)
+    state.buildings["h0"].ownership = Ownership("personal", ("zz",))  # no free bed for Ana
+    stocked_store(state, {"wood": 10, "stone": 4})
+    build = replace(CONFIG, scorer=ScorerConfig(w_build=50.0))
+    assert choose(registry, state, build)[0] == only("build_my_house")
+    take_law(state, "storehouse")
+    assert choose(registry, state, build)[0] != only("build_my_house")
+    take_law(state, "lumber_camp")
+    assert choose(registry, state, build)[0] == only("build_my_house")

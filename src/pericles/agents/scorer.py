@@ -160,16 +160,30 @@ def _candidates(
                 yield value, _intent(kind)
 
 
+def _take_stores(view: View, villager: Villager, step: Step) -> list[str | None]:
+    """The stores a take or eat step may take from. A step naming its store (`item` set, or
+    `target` a building) takes there. A take whose `target` is an item names none: the
+    executor takes from the nearest usable store holding it and goes on to the next when it
+    runs short, so every usable store holding the item may be taken from, and each is
+    judged (a fetch is forbidden when any of them is)."""
+    if step.item is not None or step.target in view.state.buildings:
+        return [step.target]
+    item = str(step.target)
+    held: list[str | None] = [b.id for b in view.stores(villager) if view.held(b).get(item, 0) > 0]
+    return held or [None]
+
+
 def _acts(view: View, villager: Villager, plan: Plan) -> Iterable[tuple[str, str | None]]:
-    """The (core act, store id) each step of `plan` does, the store being the step's target.
-    Eating from a store is a take first. A store step names no store, so it gives one act
-    for every store it may use; acts at a node or a building the step does not name carry
-    no store."""
+    """The (core act, store id) each step of `plan` does. Eating from a store is a take
+    first. A take names its store, or names only its item and may take from every usable
+    store holding it (`_take_stores`). A store step names no store, so it gives one act for
+    every store it may use; acts at a node or a building the step does not name carry no
+    store."""
     for step in plan.steps:
         if step.action == "eat" and step.target is not None:
-            yield "take", step.target
+            yield from (("take", store) for store in _take_stores(view, villager, step))
         if step.action == "take":
-            yield "take", step.target
+            yield from (("take", store) for store in _take_stores(view, villager, step))
         elif step.action == "store":
             # the step names no store: the executor picks one with room, so judge each
             rooms: list[str | None] = [b.id for b in view.stores(villager) if view.room(b) > 0]
