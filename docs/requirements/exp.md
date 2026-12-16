@@ -34,6 +34,7 @@ Must · M4 · Accepted
 - AC2: In mixed-model runs, every metric can be broken down by model group.
 - AC3: Rule-following metrics include, per law and per model: ground-truth violations (all, `under_duress`, `unaware`), violations witnessed, reports and accusations (true, false or unverifiable), penalties and sanctions applied, `attempted_violation` counts (block mode), and the change in the violator's social interactions in the N days before and after a witnessed violation or accusation (ostracism).
 - AC4: Institution metrics: offices created, amended or abolished (with duties and permissions), holder tenure, contracts and breaches, watch coverage (share of stores and night hours under guard), theft rate before vs. after an office or watch appears, discovered vs. undiscovered losses, and abuse of office (permission uses against villagers with no ground-truth violation, and violations by office holders).
+- Note (M3e Task 15): `metrics_m3e` counts an LLM intention that fails in the tick it was chosen as a mechanical rejection, not a world change. The three M3e live checks are compared under this metric in ADR-0026 "Third live check".
 
 ### REQ-EXP-007: Comparison report
 Must · M4 · Accepted
@@ -77,3 +78,4 @@ Should · M3 · Implemented
 Should · M3 · Implemented
 - AC1: Intent twins of the M3d assembly configs exist, differing only in `mind_mode`.
 - Note (M3e second live check): the twins were run again after Task 14 (`runs/m3e-intent2-*`); results in ADR-0026 "Second live check".
+- Note (M3e third live check): run again after Task 15 (`runs/m3e-intent3-*`); results in ADR-0026 "Third live check".

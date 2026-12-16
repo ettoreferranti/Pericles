@@ -303,3 +303,95 @@ The budget was re-measured by cached replay of the second llama run, with 13a's 
   AC2–AC4 hold, and their tests pass.
 - **REQ-EXP-013 stays Implemented.**
 - M3e is done when REQ-AGT-013 is Implemented. M3 is not done: M3f remains.
+- Amended after Task 15 (commits `d6348ad`..`b19d0dd`): the mechanical figures above use the Task 12 metric. Under the current metric they are 18.0% (llama) and 6.4% (mistral); see "Third live check". The text above is kept as the record of the second check.
+
+### Third live check (after Task 15, 2026-12-16)
+
+Runs: `runs/m3e-intent3-llama` and `runs/m3e-intent3-mistral`, at `b19d0dd`. The configs and seed are the earlier checks'. Both runs ran 3 days, exit 0, with 0 deaths and 8 villagers at the end.
+
+The method is the second check's: the same queries, plus exact cached replays of each run (6546 and 6661 events, the same as the live runs) for per-tick hunger, the rendered prompts, menu-build time and the routing audit. The scripts and queries are listed in the Task 15c report.
+
+Every column below uses the current `metrics_m3e`, which counts an LLM intention that fails in the tick it was chosen as mechanical (Task 15). Only the mechanical row changes for the earlier checks; every other figure is as recorded above. The earlier mechanical figures were: first check 7.0% and 0.0%, second check 9.0% and 0.0%.
+
+| Measure | M3d llama | 1st llama | 2nd llama | 3rd llama | M3d mistral | 1st mistral | 2nd mistral | 3rd mistral | Target |
+|---|---|---|---|---|---|---|---|---|---|
+| LLM decision calls | 631 | 86 | 89 | 82 | 695 | 65 | 78 | 66 | |
+| Mechanical rejections / decision calls (current metric) | 52.0% | 37 / 86 = 43.0% | 16 / 89 = 18.0% | 2 / 82 = **2.4%** | 54.2% | 10 / 65 = 15.4% | 5 / 78 = 6.4% | 0 / 66 = **0.0%** | < 5% |
+| World-change failures of LLM intentions | | 0 | 4 | 7 | | 7 | 7 | 8 | reported |
+| "gave nothing to do" fallbacks | 89 | 1 | 0 | **0 (−100%)** | 62 | 13 | 3 | **0 (−100%)** | −80% |
+| LLM calls per adult per day (3-day mean; each day) | 33.9 | 6.2 | 11.0 | **10.6 (7.8, 12.3, 11.8), −68.8%** | 37.8 | 6.3 | 8.1 | **7.3 (4.8, 10.5, 6.5), −80.8%** | −40%; budget 40 |
+| Social share of LLM decisions | 46.2% (36.6%) | 31.4% | 56.2% | **57.3%** | 48.7% (35.5%) | 16.9% | 23.1% | **28.8%** | > 60% |
+| Deaths | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | |
+| Highest hunger of any adult at a daily snapshot | 66.8 | 100 | 69.5 | 63.3 | 51.0 | 100 | 68.5 | 65.3 | |
+| Highest hunger of any adult at any tick (replay) | | | 79.7 | 77.7 | | | 85.0 | 86.9 | |
+| Food eaten (nutrition) | 2345 | 1955 | 2200 | 2250 | 2600 | 1800 | 2205 | 2265 | |
+| Gifts / accusations / watches / dialogue calls | 23 / 4 / 23 / 145 | 0 / 0 / 0 / 19 | 0 / 0 / 3 / 92 | 0 / 1 / 1 / 116 | 29 / 13 / 19 / 128 | 0 / 0 / 1 / 16 | 0 / 1 / 1 / 31 | 0 / 0 / 3 / 44 | |
+| Laws / resolutions / projects / offices / contracts | 1 / 0 / 2 / 0 / 0 | 0 / 3 / 0 / 0 / 0 | 0 / 4 / 2 / 0 / 0 | 0 / 4 / 0 / 0 / 0 | 0 / 7 / 0 / 0 / 1 | 2 / 2 / 0 / 0 / 0 | 1 / 4 / 0 / 0 / 0 | 0 / 3 / 0 / 0 / 0 | observed |
+| Meetings held / called | 1 / 8 | 2 / 7 | 4 / 6 | 4 / 7 | 5 / 7 | 2 / 3 | 3 / 3 | 2 / 3 | |
+| Events | 13 955 | 26 265 | 6 695 | 6 546 | 11 521 | 29 061 | 6 438 | 6 661 | |
+| LLM wall time, all calls (decision calls) | 15 013 s (13 318 s) | 1 014 s (793 s) | 1 321 s (810 s) | 1 245 s (723 s) | 58 363 s (53 214 s) | 2 775 s (1 901 s) | 3 368 s (2 276 s) | 2 921 s (1 920 s) | |
+| `fell_asleep` / zero-length bouts / most bouts in one villager-night | 62 / 5 / 5 | 3 977 / 3 938 / 473 | 50 / 1 / 3 | 53 / 2 / 3 | 86 / 6 / 4 | 4 619 / 4 589 / 478 | 44 / 2 / 3 | 44 / 2 / 3 | |
+| Decisions by `decided_by` (llm / scorer) | | 86 / 4 227 | 89 / 202 | 82 / 216 | | 65 / 4 791 | 78 / 184 | 66 / 179 | |
+
+**LLM intentions by kind (third check).**
+- llama: talk 21, sleep 17, work 12, attend 12, propose_resolution 11, eat 3, take 2, go_home 2, follow 1, carry_on 1.
+- mistral: work 23, sleep 14, attend 8, talk 6, carry_on 4, shelter 2, guard 2, eat 2, go_home 2, follow 1, propose_sanction 1, take 1.
+
+**Why the LLM was asked.** llama: meeting_soon 37, periodic 32, `no relief: eat` 11, dialogue 2. Mistral: periodic 34, meeting_soon 18, `no relief: eat` 10, dialogue 4.
+
+### Targets and rulings (third check)
+
+1. **Mechanical rejections < 5%.** Met for both: llama 2.4% (2 of 82), mistral 0.0%.
+   - No meeting proposal was refused. All 11 llama proposals (7 for the assembly, 4 calling a meeting) were taken by the engine. The menu marked proposals unavailable 29 times in llama (a meeting already called 25, the daily limit 3, the caller's cooldown 1) and once in mistral.
+   - No gather job failed in the tick it was chosen. 6 LLM `work: berries` intentions failed "no berries source within reach" 67–268 ticks after they were chosen: a world change.
+   - The 2 same-tick failures, both llama:
+     - Fenn's `talk` to Ada failed "Ada is busy": Cora chose to talk to Ada in the same tick and her dialogue started first. A race between two decisions in one tick, not a menu gap; the metric still counts it.
+     - Dov's `take` of wood from b11 failed "b11 holds no wood". His prompt showed "Greta's house: nothing (b11)", and the menu listed b11 and wood. A menu gap: `take` values are not filtered (ruling I3).
+2. **"Gave nothing to do" −80%.** Met for both: 0 in each run (−100%).
+3. **LLM calls per adult per day −40%.** Met for both: llama −68.8% (10.6), mistral −80.8% (7.3). The highest day was llama's day 1, at 12.3. LLM wall time is 92% (llama) and 95% (mistral) below M3d.
+4. **Social share > 60%.** Missed by both: llama 57.3% (M3d 46.2%), mistral 28.8% (M3d 48.7%).
+   - `give` is now offered only with items the villager carries (62 of 82 and 51 of 66 menus; left off when carrying nothing or with no one in reach). It was still never chosen, and there were no gifts in any intent run.
+   - Ruling: carried to M3f, as in the earlier rulings. M3f weighs the first check's options (self-directed kinds off the LLM menu when the scorer has a relief; wider `llm_on_events`; shorter `replan_hours`) and finds out why `give` is never chosen now that its values are valid. M3f must not read social or legal behaviour off mistral intent runs without saying so.
+5. **Institutions (observed, not a gate).**
+   - No office, project, law or contract in either run. llama passed 4 resolutions, mistral 3. All of llama's resolutions are a communal store or houses for the hungriest, in words; the storehouse is never proposed as a project.
+   - Mistral's one proposal was a sanction: Fenn proposed confiscating 10 wood from Dov for taking wood "without clear need". It was not voted: the day-3 assembly lacked a quorum.
+
+### Hazards re-checked (third check)
+
+- **Starvation: still fixed.** 0 deaths, 0 `need_critical`, no adult at hunger 100 at any tick. The highest hunger at any tick was 77.7 (llama, Ada) and 86.9 (mistral, Bram, 30 ticks at 85 or more). Bram had no food he might use: under `no relief: eat` the model chose sleep and two long stone jobs, and he ate when the scorer found food at tick 3759.
+- **Sleep churn: still fixed.** Zero-length bouts 2 and 2; at most 3 bouts in one villager-night (M3d 5 and 4); villager-nights with more than one bout 7 and 4.
+- **Impossible options on the menu.** A scan of all 82 and 66 replayed prompts, against each prompt's own state and, for meetings, against the event log at the prompt's tick:
+  - 0 menus list `go_home` with "Home: none", `store` with "Carrying: nothing", `eat` below hunger 50, or `sleep` with fatigue 0 by day;
+  - 0 menus offer a meeting call while a meeting is pending, within the caller's cooldown or at the daily limit (34 and 46 menus offered a call);
+  - 0 menus list a `give` item the villager does not carry;
+  - 0 same-tick gather failures;
+  - **`take` values are not filtered.** Every menu that lists `take` (65 and 47) lists items no listed store holds: 956 of 1105 and 686 of 799 item values. 56 and 44 of them list a store the prompt shows as holding nothing: 183 of 485 and 162 of 359 store values. This caused Dov's same-tick failure.
+- **No-relief route: works.** The replay audited every routing moment where the scorer named an unrelieved need: llama 13 (11 `no relief`, 2 meeting_soon), mistral 15 (10 `no relief`, 2 meeting_soon, 1 periodic, 2 with no decision as Settled 2 and 3 allow). None went to the scorer outside the rules. 0 scorer decisions inside a rest.
+- **Retry cooldown.** The same (actor, kind, fields) failure within 2 h: 0 (llama) and 1 (mistral: Dov's `build_my_house`, refused `not_needed` twice by the engine as he delivered wood his site no longer needed; scorer-chosen, a world change).
+- **Menu-build cost.** `menu_for` median 1.38 / 1.50 ms, at most 2.09 / 1.76 ms (Task 15 expected 1–2 ms). Deciding all villagers takes 0.05 ms per tick at the median, 9.0 / 7.8 ms at p99, at most 73 / 59 ms. Decision-call latency is unchanged: median 9.0 s and 29.9 s.
+- **Words, not institutions.** Persists in llama (above). 3 LLM intentions of non-institution kinds carry institution words (llama), 2 in mistral.
+- **Attendance.** `attend` was chosen 12 and 8 times. llama assemblies drew 3, 0 and 2 adults (no quorum on days 2 and 3); its villager-called meetings drew 4, 1 (no quorum), 3 and 5. Mistral assemblies drew 5, 5 and 2 (no quorum on day 3). Attendance at the assembly depends on the model choosing `attend`; in llama it is thinner than at the second check (4, 2 and 3). Observed, carried to M3f.
+- **Urgent need + `carry_on`, invalid output, placeholders.** None: 0 `carry_on` under a need trigger, 0 invalid decision outputs, 0 decision retries, 0 `<word>` placeholders. Dialogue calls were retried 8 and 10 times (`dialogue_turn_invalid`).
+
+### Prompt budget (v8, third check)
+
+Cached replay, 13a's method: llama 82 prompts, 1734–3207 tokens, median 2618; mistral 66 prompts, 1948–3079 tokens, median 2708.
+
+| Budget | llama: prompts with no memory or opinion line trimmed | mistral |
+|---|---|---|
+| 2000 | 62.2% | 33.3% |
+| 2200 | 95.1% | 84.8% |
+| 2400 | 98.8% | 100% |
+| 2600 and above | 100% | 100% |
+
+- The ≥ 95% rule gives **2200** for llama (just) and 2400 for mistral. Over the three checks it has given 2400, 2600 and 2200: the rule moves with the run, and no check needed more than 2600.
+- `prompt_budget_tokens` stays at **2800**. It trims nothing in any of the 148 prompts.
+- Call budget: 10.6 and 7.3 calls per adult per day, against 40.
+
+### Status (third check)
+
+- **REQ-AGT-013 stays Accepted.** The gaps the second check found are closed in practice: 0 refused meeting proposals, 0 same-tick gather failures, `give` values valid on every menu. One remains: `take`'s store and item values are not filtered to what the prompt shows (ruling I3), which gave 1 same-tick failure in 148 LLM decisions. The spec does not leave these values to the planner (§2: "each field an enum of currently valid values"), and Task 15 narrowed ruling I3 for `give` for the same reason. AC2–AC4 hold.
+  - Ruling: before M3e is marked done, `take`'s values are narrowed like `give`'s: stores the villager can see that hold something, and items a listed store holds. This is confirmed by tests and a menu rebuild over the third check's states; a fourth live check is not needed for it.
+- **REQ-AGT-014 stays Implemented. REQ-EXP-013 stays Implemented.**
+- **REQ-EXP-006** (M4, Accepted): `metrics_m3e` now counts same-tick LLM failures as mechanical, as the first check's ruling asked.
+- M3e is done when REQ-AGT-013 is Implemented. M3 is not done: M3f remains.
