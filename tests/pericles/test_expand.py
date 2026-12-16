@@ -22,6 +22,7 @@ from pericles.core.geometry import Coord
 from pericles.core.inventory import Inventory, Tool
 from pericles.core.laws import Law
 from pericles.core.meetings import Meeting
+from pericles.core.nodes import Node
 from pericles.core.offices import Office, Permission
 from pericles.core.permissions import Detention
 from pericles.core.state import Villager, WorldState
@@ -62,10 +63,11 @@ def view_of(
 
 def world(registry: Registry, make_world: MakeWorld) -> WorldState:
     """Ana (model, hungry, carrying berries and an axe, home hs) at (3,1) by the town hall h0,
-    which stores an axe; a board b0; a communal storehouse s0 (6 away) with berries, wood,
-    stone and an axe; Ana's own empty storehouse s1 (7 away); Bo and Cy (models) in sight.
+    which stores an axe; a berry bush, a tree and a boulder in reach; a board b0; a communal
+    storehouse s0 (6 away) with berries, wood, stone and an axe; Ana's own empty storehouse s1
+    (7 away); Bo and Cy (models) in sight.
     Ana holds the one seat of a Guard office with every power, knows law-1, is invited to
-    meeting-1, is party to contract-1, and Bo is detained."""
+    meeting-1 (at the far town hall h9), is party to contract-1, and Bo is detained."""
     ana = Villager(
         "a",
         "Ana",
@@ -78,7 +80,12 @@ def world(registry: Registry, make_world: MakeWorld) -> WorldState:
     )
     bo = Villager("b", "Bo", Coord(5, 1), model="m", sex="male")
     cy = Villager("c", "Cy", Coord(6, 2), model="m", sex="female")
-    state = make_world(ROWS, [ana, bo, cy])
+    sources = (
+        Node("n0", "berry_bush", Coord(10, 6), 20),
+        Node("t0", "tree", Coord(12, 6), 20),
+        Node("r0", "boulder", Coord(14, 6), 20),
+    )
+    state = make_world(ROWS, [ana, bo, cy], sources)
     communal = Ownership("communal")
     hall = Inventory(tools=[Tool("axe", 3)])  # the hall stores too, and is the nearest store
     state.buildings["h0"] = Building(
@@ -104,7 +111,9 @@ def world(registry: Registry, make_world: MakeWorld) -> WorldState:
     state.office_knowledge["a"] = [oid]
     state.laws["law-1"] = Law("law-1", 1, "No taking.", "villagers", 0, "by_villagers")
     state.law_knowledge["a"] = {"law-1": 1}
-    meeting = Meeting.single("meeting-1", "b", "law", "A rule.", ENACT, 120, "h0", ["a", "b"])
+    # meeting-1 is at a far town hall h9, so the engine would still take a call at h0
+    state.buildings["h9"] = Building("h9", "town_hall", Coord(20, 12), communal, complete=True)
+    meeting = Meeting.single("meeting-1", "b", "law", "A rule.", ENACT, 120, "h9", ["a", "b"])
     state.meetings.pending["meeting-1"] = meeting
     state.contracts["contract-1"] = Contract(
         id="contract-1",
@@ -830,7 +839,7 @@ def test_meeting_goes_to_the_nearest_town_hall(registry: Registry, make_world: M
     assert steps_of(fresh, ana, cat, "propose_resolution", **blank) == Unexpandable(
         "say in text what you propose"
     )
-    for hid in ("h0", "h1", "h2", "h3"):
+    for hid in ("h0", "h1", "h2", "h3", "h9"):
         del state.buildings[hid]
     fresh = view_of(registry, state)
     cat = catalog_for(fresh, ana)

@@ -24,9 +24,11 @@ from pericles.agents.intents_civic import (
     CIVIC_ACTIONS,
     CIVIC_KINDS,
     CIVIC_TEXT,
+    VENUE_ACTIONS,
     civic_fields,
     topic_missing,
 )
+from pericles.agents.meeting_call import hall_to_call
 from pericles.agents.plan import CLAIM_ACTS, Catalog, Plan
 from pericles.agents.view import View
 from pericles.core.state import Villager
@@ -114,10 +116,12 @@ class Menu:
 
 
 def _fields_of(
-    kind: str, catalog: Catalog, config: AgentConfig, view: View | None
+    kind: str, catalog: Catalog, config: AgentConfig, view: View | None, villager: Villager
 ) -> tuple[Field, ...]:
-    """The fields `kind` takes, each with its valid values from `catalog`."""
+    """The fields `kind` takes, each with its valid values from `catalog`. Give's items are
+    the ones `villager` carries (a gift is of what one has); its quantities are not filtered."""
     t = catalog.targets
+    carried = tuple(i for i in catalog.items if villager.inventory.count(i) > 0)
     hours = _enum("hours", hour_values(config))
     text = config.intent_text_max_chars
     qty = count_values(config.intent_give_max_qty)
@@ -125,7 +129,7 @@ def _fields_of(
     by_kind: dict[str, tuple[Field, ...]] = {
         "work": (_enum("job", (*t["gather"], *t["craft"])),),
         "talk": (_enum("person", t["talk"]), Field("about", None, text)),
-        "give": (_enum("person", t["give"]), _enum("item", catalog.items), _enum("qty", qty)),
+        "give": (_enum("person", t["give"]), _enum("item", carried), _enum("qty", qty)),
         "court": (_enum("person", t["court"]),),
         "take": (_enum("store", catalog.stores), _enum("item", catalog.items)),
         "inspect": (_enum("store", t["inspect"]),),
@@ -219,6 +223,19 @@ def _possible(
     return None, None
 
 
+def _with_call_refused(view: View, villager: Villager, catalog: Catalog) -> Catalog:
+    """`catalog` with `call_meeting` unavailable, for the engine's reason, when no town hall
+    would take `villager`'s call now (`meeting_call`): a meeting is then no venue."""
+    meeting = VENUE_ACTIONS[0]
+    halls = catalog.targets.get(meeting, ())
+    if not halls or meeting in catalog.unavailable:
+        return catalog
+    hall = hall_to_call(view, villager, halls)
+    if not isinstance(hall, Unexpandable):
+        return catalog
+    return replace(catalog, unavailable={**catalog.unavailable, meeting: hall.reason})
+
+
 def menu_for(
     view: View,
     villager: Villager,
@@ -233,9 +250,12 @@ def menu_for(
     out, and a kind whose catalog action is unavailable, or that has no field and cannot be
     expanded, goes to `Menu.unavailable` with the reason. The menu reads only the catalog
     (built from `view` and `villager`), so it agrees with `check_plan`. A field lists at most
-    `max_values` values, so the menu, its schema and the parser share one list."""
+    `max_values` values, so the menu, its schema and the parser share one list. A meeting is
+    a venue only while the engine would take the call now (`_with_call_refused`)."""
     if max_values < 1:
         raise ValueError("max_values must be at least 1")
+    if view is not None:
+        catalog = _with_call_refused(view, villager, catalog)
     options: list[Option] = []
     unavailable: dict[str, str] = {}
     for kind in INTENT_KINDS:
@@ -251,7 +271,7 @@ def menu_for(
             continue
         if topic_missing(kind, catalog) or (kind in CIVIC_KINDS and view is None):
             continue  # a civic limit is core's, and without a view there is no core config
-        fields = _fields_of(kind, catalog, config, view)
+        fields = _fields_of(kind, catalog, config, view, villager)
         if view is not None:  # without a view (the vocabulary's own tests) nothing expands
             possible, reason = _possible(view, villager, kind, catalog, config, fields)
             if reason is not None:

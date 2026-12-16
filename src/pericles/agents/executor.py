@@ -126,16 +126,10 @@ def _gather(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
     item = str(step.target)
     if step.qty is not None and villager.inventory.count(item) - p.base >= step.qty:
         return DONE
-    ranked = sorted(
-        rules.jobs(view, villager, [item]),
-        key=lambda a: (-rules.skill_score(view, villager, a), a.id),
-    )
-    if not ranked:
-        return fail(f"no way to gather {item} now")
-    if not any(rules.fits_output(view, villager, a) for a in ranked):
+    found = rules.gather_next(view, villager, item)
+    if found is None:
         return DONE if step.qty is None else fail(f"{FULL_CARRY} {item}")
-    decision = rules.first_reachable(view, villager, ranked)
-    return act(decision) if decision is not None else fail(f"no {item} source within reach")
+    return fail(found) if isinstance(found, str) else act(found)
 
 
 def _named_store(view: View, step: Step) -> Building | None:

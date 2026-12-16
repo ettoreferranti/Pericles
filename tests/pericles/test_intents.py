@@ -22,11 +22,13 @@ from pericles.agents.view import NodeIndex, View
 from pericles.core.content.registry import Registry
 from pericles.core.context import Context
 from pericles.core.geometry import Coord
+from pericles.core.inventory import Inventory
 from pericles.core.state import Villager, WorldState
 from pericles.experiment.defaults import default_config
 
 ROWS = ["." * 12] * 12
 CONFIG = AgentConfig()
+CARRIED = Inventory({"berries": 1, "wood": 1})  # Ada's load: give lists what she carries
 
 
 def view_of(registry: Registry, state: WorldState) -> View:
@@ -43,7 +45,7 @@ def catalog(targets: dict[str, tuple[str, ...]] | None = None, **kw: Any) -> Cat
 def menu_of(
     cat: Catalog, *, carry_on: bool = False, config: AgentConfig = CONFIG, **kw: Any
 ) -> Menu:
-    ada = Villager("ada", "Ada", Coord(1, 1))
+    ada = Villager("ada", "Ada", Coord(1, 1), inventory=CARRIED)
     return menu_for(None, ada, cat, carry_on=carry_on, config=config, **kw)  # type: ignore[arg-type]
 
 

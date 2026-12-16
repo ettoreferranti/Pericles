@@ -1,11 +1,11 @@
 """The step planner's civic recipes: proposals put to a meeting or the assembly, and the
 powers of an office (REQ-AGT-013; M3e spec §3).
 
-A proposal is one step: `call_meeting` at the nearest town hall (then the lowest id), or
-`propose_topic` for the next assembly. Its payload is core's topic format, assembled from the
-intention's flat fields (`core.meetings.payload_problem`); what no field names comes from the
-`intent_*` settings or core's defaults. A payload core would refuse is unexpandable, with the
-reason in plain words.
+A proposal is one step: `call_meeting` at the nearest town hall (then the lowest id) where
+the engine would take the call now (`meeting_call`), or `propose_topic` for the next
+assembly. Its payload is core's topic format, assembled from the intention's flat fields
+(`core.meetings.payload_problem`); what no field names comes from the `intent_*` settings or
+core's defaults. A payload core would refuse is unexpandable, with the reason in plain words.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from typing import Any
 
 from pericles.agents.expand_job import Job, Recipe, Unexpandable, notice, public_text
 from pericles.agents.intents_civic import TOPIC_OF, VENUE_ACTIONS, WHERE
+from pericles.agents.meeting_call import hall_to_call
 from pericles.agents.plan import Plan, Step
 from pericles.core.laws import HOOKS
 from pericles.core.penalties import BROKE_LAW
@@ -31,12 +32,12 @@ def _venue(job: Job, kind: str, text: str, payload: dict[str, Any]) -> Plan | Un
     topic = TOPIC_OF[kind]
     if job.value("where") == WHERE[1]:
         return job.plan(Step(action=assembly, topic=topic, text=text, payload=payload))
-    view, villager = job.view, job.villager
     halls = job.catalog.targets[meeting]
     if not halls:
         return Unexpandable(job.catalog.unavailable.get(meeting, NO_HALL))
-    buildings = view.state.buildings
-    hall = min(halls, key=lambda h: (villager.pos.manhattan(buildings[h].origin), h))
+    hall = hall_to_call(job.view, job.villager, halls)
+    if isinstance(hall, Unexpandable):
+        return hall
     return job.plan(Step(action=meeting, target=hall, topic=topic, text=text, payload=payload))
 
 

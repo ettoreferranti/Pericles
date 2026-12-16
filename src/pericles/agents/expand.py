@@ -54,11 +54,14 @@ CLAIM_WORDS = {
 
 def _fetch(job: Job, needs: Mapping[str, int], *, whole: bool) -> list[Step] | Unexpandable:
     """The steps that bring what `needs` lacks into the villager's hands: taken from the
-    stores the villager may use when they hold enough, else gathered. With `whole`, all of it
-    or nothing; else as much as fits (a build delivers what is carried and goes on later)."""
+    stores the villager may use when they hold enough, else gathered from a source in reach
+    (as the executor gathers). With `whole`, all of it or nothing; else as much as fits and can
+    be gathered (a build delivers what is carried and goes on later), unexpandable only when
+    it would bring nothing and none of it is in hand."""
     view, villager = job.view, job.villager
     registry, limit = view.ctx.registry, view.ctx.config.carry_limit
     steps: list[Step] = []
+    skipped: str | None = None  # why the first item left out cannot be gathered
     added = 0.0  # the weight the steps so far will add
     for item, qty in sorted(needs.items()):
         missing = qty - villager.inventory.count(item)
@@ -71,11 +74,26 @@ def _fetch(job: Job, needs: Mapping[str, int], *, whole: bool) -> list[Step] | U
         if stocked >= amount:
             steps.append(Step(action="take", target=item, qty=amount))
         elif item in job.catalog.targets["gather"]:
+            problem = _gather_problem(job, item)
+            if problem is not None and whole:
+                return Unexpandable(problem)
+            if problem is not None:  # a build delivers what it can; this item waits
+                skipped = skipped or problem
+                continue
             steps.append(Step(action="gather", target=item, qty=amount))
         else:
             return Unexpandable(f"no {item} to take or gather")
         added += registry.items[item].weight * amount
+    if skipped is not None and not steps and not any(villager.inventory.count(i) for i in needs):
+        return Unexpandable(skipped)  # nothing to bring and nothing in hand
     return steps
+
+
+def _gather_problem(job: Job, item: str) -> str | None:
+    """Why the executor could not start gathering `item` now (`rules.gather_next`), or None:
+    the catalog judges gathering by content only, the executor by a source in reach."""
+    found = rules.gather_next(job.view, job.villager, item)
+    return found if isinstance(found, str) else None
 
 
 def _room_for(job: Job, food: str, units: int) -> list[Step] | Unexpandable:
@@ -171,6 +189,9 @@ def _go_home(job: Job) -> Plan | Unexpandable:
 def _work(job: Job) -> Plan | Unexpandable:
     view, name = job.view, job.value("job")
     if name in job.catalog.targets["gather"]:
+        problem = _gather_problem(job, name)
+        if problem is not None:
+            return Unexpandable(problem)
         steps, outputs = [Step(action="gather", target=name)], [name]
     else:
         recipe = view.ctx.registry.recipes.get(name)

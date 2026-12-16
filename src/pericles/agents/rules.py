@@ -119,6 +119,22 @@ def gather(
     return first_reachable(view, villager, ranked, origin, radius)
 
 
+def gather_next(view: View, villager: Villager, item: str) -> Decision | str | None:
+    """How the executor gathers `item` now: the move to, or start of, the best-skilled way
+    with a usable node in reach (`first_reachable`); None when no way has room for its
+    output (a full load); else why it cannot, in plain words. The step planner asks the same,
+    so a gather it plans is one the executor can start (REQ-AGT-013)."""
+    ranked = sorted(
+        jobs(view, villager, [item]), key=lambda a: (-skill_score(view, villager, a), a.id)
+    )
+    if not ranked:
+        return f"no way to gather {item} now"
+    if not any(fits_output(view, villager, a) for a in ranked):
+        return None
+    decision = first_reachable(view, villager, ranked)
+    return decision if decision is not None else f"no {item} source within reach"
+
+
 def portion(view: View, villager: Villager, food: str) -> int:
     """How much of `food` to fetch: enough for `food_carry` nutrition, within the carry limit."""
     registry = view.ctx.registry

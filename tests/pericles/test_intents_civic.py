@@ -45,6 +45,7 @@ def vocabulary_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """These tests are about the vocabulary, on a view holding only core's config: what the
     step planner can expand is tested with a whole world (test_intent_hazards)."""
     monkeypatch.setattr(intents, "_possible", lambda *args: (args[-1], None))
+    monkeypatch.setattr(intents, "_with_call_refused", lambda view, villager, catalog: catalog)
 
 
 HOURS = tuple(str(h) for h in range(1, 9))

@@ -802,3 +802,210 @@ def test_the_existence_check_is_bounded(registry: Registry, make_world: MakeWorl
     assert "take" in kinds(menu)  # one try found nothing, so it is the planner's to judge
     menu = menu_for(view, ana, catalog_for(view, ana), carry_on=False, config=CONFIG)
     assert "take" not in kinds(menu)
+
+
+# -- Task 15: what the second live check still found offered but impossible -----------------
+
+HALLED = {"town_hall_building": "town_hall", "assembly_enabled": True}
+RESOLUTION = Intent(kind="propose_resolution", fields={"where": "meeting", "text": "Feast."})
+
+
+def hall_world(make_world: MakeWorld) -> WorldState:
+    """Ana at (3, 3), at noon, with a complete town hall b1 at (5, 5) (llama's only hall)."""
+    state = ana_in(make_world)
+    state.buildings["b1"] = Building(
+        "b1", "town_hall", Coord(5, 5), Ownership("communal"), complete=True
+    )
+    return state
+
+
+def civic_view(registry: Registry, state: WorldState, **cfg: Any) -> View:
+    ctx = Context.build(registry, default_config(**{**HALLED, **cfg}))
+    return View(ctx, state, CONFIG, NodeIndex(state.nodes.values(), CONFIG.index_cell), {})
+
+
+def venues_on(view: View, kind: str = "propose_resolution") -> tuple[str, ...] | str:
+    """The `where` values `kind` offers on Ana's menu, or why it is not possible now."""
+    ana = view.state.villagers["a"]
+    menu = menu_for(view, ana, catalog_for(view, ana), carry_on=False, config=CONFIG)
+    option = menu.option(kind)
+    if option is None:
+        return menu.unavailable.get(kind, "left out")
+    where = {f.name: f.values for f in option.fields}["where"]
+    assert where is not None
+    return where
+
+
+def refusal_of(view: View) -> Unexpandable | Plan:
+    ana = view.state.villagers["a"]
+    return expand(view, ana, RESOLUTION, catalog_for(view, ana), CONFIG)
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_a_meeting_is_offered_only_when_the_engine_would_take_the_call(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: llama's refused proposals. A meeting is a `where` value only while core's own check
+    of a call (`meetings._call_problem`, asked as if Ana stood at the hall) would accept it:
+    not while a meeting is pending at the hall (Elin, tick 1931), within the caller's cooldown
+    (Elin, tick 2328, after her call at 1930) or once the village called its meetings for the
+    day (Dov, tick 3600). The planner says the same, in plain words."""
+    from pericles.core.meetings import Meeting
+
+    state = hall_world(make_world)
+    view = civic_view(registry, state)
+    assert venues_on(view) == ("meeting", "assembly")
+    found = refusal_of(view)
+    assert isinstance(found, Plan) and found.steps[0].action == "call_meeting"
+    pending = Meeting.single("meeting-2", "b", "proposal", "Store.", {}, NOON + 120, "b1", ["a"])
+    state.meetings.pending["meeting-2"] = pending
+    assert venues_on(civic_view(registry, state)) == ("assembly",)
+    assert refusal_of(civic_view(registry, state)) == Unexpandable(
+        "a meeting is already called at b1"
+    )
+    del state.meetings.pending["meeting-2"]
+    state.meetings.last_call["a"] = NOON - 398
+    assert venues_on(civic_view(registry, state)) == ("assembly",)
+    assert refusal_of(civic_view(registry, state)) == Unexpandable(
+        "you called a meeting not long ago"
+    )
+    assert venues_on(civic_view(registry, state, meeting_cooldown_hours=6.0)) == (
+        "meeting",
+        "assembly",
+    )
+    del state.meetings.last_call["a"]
+    state.meetings.call_ticks = [NOON - 300, NOON - 60]  # two calls today, by others
+    assert venues_on(civic_view(registry, state)) == ("assembly",)
+    assert refusal_of(civic_view(registry, state)) == Unexpandable(
+        "the village has called as many meetings as it may today"
+    )
+    assert venues_on(civic_view(registry, state, max_meetings_per_day=3)) == (
+        "meeting",
+        "assembly",
+    )
+    state.meetings.call_ticks = [NOON - 24 * 60]  # yesterday's call does not count
+    assert venues_on(civic_view(registry, state)) == ("meeting", "assembly")
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_with_no_venue_the_proposals_say_why(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: with the assembly off and the call refused, no proposal or election is listed;
+    each is not possible now, for the engine's reason."""
+    state = hall_world(make_world)
+    state.meetings.last_call["a"] = NOON - 10
+    view = civic_view(registry, state, assembly_enabled=False)
+    for kind in ("propose_resolution", "propose_project", "elect"):
+        assert venues_on(view, kind) == (
+            f"{kind} is not possible now: you called a meeting not long ago"
+        )
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_the_call_check_is_core_s_own(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: the menu's verdict on a call is core's: for each refusal core gives a call made at
+    the hall, the menu leaves the meeting out, and where core accepts, it offers it."""
+    from dataclasses import replace as copy
+
+    from pericles.core.intents import CallMeeting
+    from pericles.core.meetings import Meeting, _call_problem
+
+    cases: list[Callable[[WorldState], None]] = [
+        lambda s: None,
+        lambda s: s.meetings.pending.__setitem__(
+            "m", Meeting.single("m", "b", "proposal", "x", {}, NOON + 9, "b1", ["a"])
+        ),
+        lambda s: s.meetings.last_call.__setitem__("a", NOON - 1),
+        lambda s: setattr(s.meetings, "call_ticks", [NOON - 2, NOON - 1]),
+    ]
+    for case in cases:
+        state = hall_world(make_world)
+        case(state)
+        view = civic_view(registry, state)
+        there = copy(state.villagers["a"], pos=Coord(5, 5))
+        at_hall = copy(state, villagers={**state.villagers, "a": there})
+        call = CallMeeting("a", "proposal", "Feast.", {})
+        accepted = _call_problem(view.ctx, at_hall, call) is None
+        assert ("meeting" in venues_on(view)) == accepted
+        assert isinstance(refusal_of(view), Plan) == accepted
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_a_gather_job_is_offered_only_with_a_source_in_reach(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: the `work: berries` live case ("no berries source within reach", 12 times in the
+    tick it was chosen). The planner judges a gather job as the executor does
+    (`rules.first_reachable`): with the only bush beyond `node_search_radius`, or picked bare,
+    berries is not a job on the menu, the scorer does not choose it, and work, give and craft
+    steps that would gather it are unexpandable with the executor's words."""
+    far = (Node("n0", "berry_bush", Coord(13, 13), 20),)
+    for nodes, config in (
+        (BUSHES, replace(CONFIG, node_search_radius=1)),
+        ((replace(BUSHES[0], stock=0),), CONFIG),
+        (far, replace(CONFIG, node_search_radius=5)),
+    ):
+        state = ana_in(make_world, carrying={"berries": 1}, nodes=nodes)
+        state.villagers["b"].pos = Coord(4, 3)  # Bram beside her, to give to
+        view = view_of(registry, state, config)
+        ana = state.villagers["a"]
+        catalog = catalog_for(view, ana)
+        assert "berries" in catalog.targets["gather"]  # the catalog judges content only
+        menu = menu_for(view, ana, catalog, carry_on=False, config=config)
+        work = menu.option("work")
+        assert work is None or "berries" not in (work.fields[0].values or ())
+        out = Unexpandable("no berries source within reach")
+        job = Intent(kind="work", fields={"job": "berries"})
+        assert expand(view, ana, job, catalog, config) == out
+        give = Intent(kind="give", fields={"person": "b", "item": "berries", "qty": "3"})
+        assert expand(view, ana, give, catalog, config) == out
+        choice = score(view, ana, catalog, config)
+        assert choice is None or choice.fields.get("job") != "berries"
+    state = ana_in(make_world, nodes=BUSHES)
+    view = view_of(registry, state)
+    ana = state.villagers["a"]
+    work = menu_for(view, ana, catalog_for(view, ana), carry_on=False, config=CONFIG).option("work")
+    assert work is not None and "berries" in (work.fields[0].values or ())
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_give_offers_only_items_carried(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1 (valid values): give's items are the ones Ana carries, in the catalog's order, its
+    quantities as before; carrying nothing, give is not on the menu."""
+    state = ana_in(make_world, carrying={"wood": 4, "berries": 2})
+    storehouse(state, {"stone": 9, "fish": 3})
+    state.villagers["b"].pos = Coord(4, 3)
+    give = menu_of(registry, state).option("give")
+    assert give is not None
+    values = {f.name: f.values for f in give.fields}
+    assert values["item"] == ("berries", "wood")
+    assert values["qty"] == tuple(str(n) for n in range(1, CONFIG.intent_give_max_qty + 1))
+    state.villagers["a"].inventory = Inventory()
+    assert "give" not in kinds(menu_of(registry, state))
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_a_build_brings_only_what_has_a_source_in_reach(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1/AC2: a house's materials are gathered only from a source in reach; one out of reach
+    waits for a later round while the rest is fetched. With nothing to bring and nothing in
+    hand, building is unexpandable for the first such reason; with some in hand, it delivers."""
+    build = Intent(kind="build_my_house", reason="r")
+
+    def plan_of(state: WorldState) -> Plan | Unexpandable:
+        view = view_of(registry, state)
+        ana = state.villagers["a"]
+        return expand(view, ana, build, catalog_for(view, ana), CONFIG)
+
+    trees = (Node("t0", "tree", Coord(5, 3), 20),)
+    state = ana_in(make_world, home=None, nodes=trees)
+    state.buildings.pop("h0")
+    found = plan_of(state)
+    assert isinstance(found, Plan)
+    assert [(s.action, s.target) for s in found.steps] == [("gather", "wood"), ("build", "house")]
+    state = ana_in(make_world, home=None)
+    state.buildings.pop("h0")
+    assert plan_of(state) == Unexpandable("no stone source within reach")
+    state.villagers["a"].inventory = Inventory({"wood": 2})
+    found = plan_of(state)
+    assert isinstance(found, Plan) and [s.action for s in found.steps] == ["build"]
