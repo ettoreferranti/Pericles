@@ -14,9 +14,16 @@ from collections.abc import Callable, Mapping
 from functools import partial
 
 from pericles.agents import rules
-from pericles.agents.config import AgentConfig
+from pericles.agents.config import RELIEFS, AgentConfig
 from pericles.agents.expand_civic import CIVIC_RECIPES
-from pericles.agents.expand_job import Job, Missing, Unexpandable, notice
+from pericles.agents.expand_job import (
+    Job,
+    Missing,
+    Unexpandable,
+    at_night,
+    night_hours_left,
+    notice,
+)
 from pericles.agents.intents_base import CARRY_ON, Intent
 from pericles.agents.plan import Catalog, Plan, Step, check_plan
 from pericles.agents.view import View
@@ -29,6 +36,8 @@ from pericles.core.state import Villager
 __all__ = ["RECIPES", "Unexpandable", "expand", "house_need", "still_possible"]
 
 NO_FOOD = "no food you may use within reach"
+RESTED = "you are rested"
+SLEEP = RELIEFS[1]  # the relief sleep gives
 # what store says when the executor would store nothing: it keeps a day's food, tools and
 # what sites need (`rules.surplus`)
 NOTHING_TO_STORE = (
@@ -113,6 +122,22 @@ def _eat(job: Job) -> Plan | Unexpandable:
                 return room
             return job.plan(*room, Step(action="eat", target=building.id, item=food))
     return Unexpandable(NO_FOOD)
+
+
+def _sleep(job: Job) -> Plan | Unexpandable:
+    """Sleep while tired. A villager already rested would wake at once (core wakes a sleeper
+    whose tiredness is gone), so at night they go home and rest until `night_to` instead, and
+    by day they cannot sleep."""
+    view, villager = job.view, job.villager
+    if view.level(villager, SLEEP) > 0:
+        return job.plan(Step(action="sleep"))
+    if not at_night(view, job.config):
+        return Unexpandable(RESTED)
+    home = view.home(villager)
+    rest = Step(action="rest", qty=night_hours_left(view, job.config))
+    if home is None or view.at_home(villager) or view.avoided(villager, home.id):
+        return job.plan(rest)
+    return job.plan(Step(action="go_home"), rest)
 
 
 def _shelter(job: Job) -> Plan | Unexpandable:
@@ -247,7 +272,7 @@ def _one(action: str, target: str | None, job: Job) -> Plan | Unexpandable:
 
 RECIPES: Mapping[str, Callable[[Job], Plan | Unexpandable]] = {
     "eat": _eat,
-    "sleep": partial(_one, "sleep", None),
+    "sleep": _sleep,
     "shelter": _shelter,
     "go_home": _go_home,
     "work": _work,

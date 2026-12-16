@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from pericles.agents.config import AgentConfig
+from pericles.agents.config import HOURS_PER_DAY, MINUTES_PER_HOUR, AgentConfig
 from pericles.agents.intents_base import NONE_VALUE, Intent
 from pericles.agents.plan import Catalog, Plan, Step
 from pericles.agents.view import View
@@ -59,6 +60,24 @@ class Job:
 
 
 Recipe = Callable[[Job], Plan | Unexpandable]
+
+
+def at_night(view: View, config: AgentConfig) -> bool:
+    """Whether the hour of day is from `scorer.night_from` on and before `scorer.night_to`
+    (the night may cross midnight)."""
+    hour = view.ctx.config.calendar.time_of(view.tick).minute_of_day // MINUTES_PER_HOUR
+    start, end = config.scorer.night_from, config.scorer.night_to
+    if start <= end:
+        return start <= hour < end
+    return hour >= start or hour < end
+
+
+def night_hours_left(view: View, config: AgentConfig) -> int:
+    """The whole hours, rounded up, from now to the end of the night (`scorer.night_to`)."""
+    minute = view.ctx.config.calendar.time_of(view.tick).minute_of_day
+    end = config.scorer.night_to * MINUTES_PER_HOUR
+    left = (end - minute) % (HOURS_PER_DAY * MINUTES_PER_HOUR)
+    return math.ceil(left / MINUTES_PER_HOUR)
 
 
 def public_text(job: Job, text: str, limit: int | None = None) -> str:

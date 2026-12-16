@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from pericles.agents.config import AgentConfig, ScorerConfig, ticks_for_hours
-from pericles.agents.expand import NOTHING_TO_STORE, Unexpandable, expand
+from pericles.agents.expand import NOTHING_TO_STORE, RESTED, Unexpandable, expand
 from pericles.agents.intentmind import IntentMind
 from pericles.agents.intents import Intent, Menu, menu_for
 from pericles.agents.plan import Plan, Step, catalog_for
@@ -509,3 +509,94 @@ def test_urgent_need_with_no_relief_during_an_llm_intention_asks_the_llm(
     assert of_kind(events, "intent_chosen") == []
     assert mind.asked["a"].why == "no relief"
     assert record.interrupted == watch
+
+
+# -- Fix 4: one sleep bout a night -----------------------------------------------------------
+
+NIGHT = 22 * 60  # 22:00 on day 0
+NIGHT_TICKS = 8 * 60  # until 06:00
+
+
+def sleep_plan(registry: Registry, state: WorldState) -> Plan | Unexpandable:
+    view = view_of(registry, state)
+    ana = state.villagers["a"]
+    sleep = Intent(kind="sleep", fields={}, reason="r")
+    return expand(view, ana, sleep, catalog_for(view, ana), CONFIG)
+
+
+@pytest.mark.req("REQ-AGT-013")
+@pytest.mark.parametrize(
+    ("tick", "fatigue", "pos", "steps"),
+    [
+        (NOON, 30.0, (3, 3), (Step(action="sleep"),)),
+        (NIGHT, 30.0, (3, 3), (Step(action="sleep"),)),
+        (NIGHT, 0.0, (3, 3), (Step(action="go_home"), Step(action="rest", qty=8))),
+        (NIGHT, 0.0, (10, 1), (Step(action="rest", qty=8),)),
+        (5 * 60 + 30, 0.0, (10, 1), (Step(action="rest", qty=1),)),
+        (21 * 60 + 1, 0.0, (10, 1), (Step(action="rest", qty=9),)),
+    ],
+)
+def test_a_rested_villager_rests_until_the_night_ends(
+    registry: Registry,
+    make_world: MakeWorld,
+    tick: int,
+    fatigue: float,
+    pos: tuple[int, int],
+    steps: tuple[Step, ...],
+) -> None:
+    """AC2: sleep relieves tiredness while there is some; a villager already rested (who would
+    wake at once) goes home and rests until night_to instead, in whole hours, so no sleep
+    lasts zero ticks."""
+    state = ana_in(make_world, {"fatigue": fatigue}, tick=tick)
+    state.villagers["a"].pos = Coord(*pos)
+    plan = sleep_plan(registry, state)
+    assert isinstance(plan, Plan) and plan.steps == steps
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_sleep_when_rested_by_day_is_not_possible(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1/AC3: by day a rested villager cannot sleep: the planner says so, and the menu
+    shows sleep as not possible with that reason."""
+    state = ana_in(make_world)
+    assert sleep_plan(registry, state) == Unexpandable(RESTED)
+    menu = menu_of(registry, state)
+    assert menu.unavailable["sleep"] == f"sleep is not possible now: {RESTED}"
+
+
+def night_of(registry: Registry, make_world: MakeWorld, fatigue: float) -> list[str]:
+    """Ana, idle at 22:00 with `fatigue`, through the night to 06:00: her sleep events."""
+    from pericles.core.engine import Engine
+
+    state = ana_in(make_world, {"fatigue": fatigue}, tick=NIGHT)
+    engine = Engine(registry, default_config())
+    mind = routing_mind()
+    mind.records["a"] = Record(planned_tick=NIGHT - 60)
+    kinds: list[str] = []
+    index = NodeIndex(state.nodes.values(), CONFIG.index_cell)
+    for _ in range(NIGHT_TICKS):
+        view = View(engine.context, state, CONFIG, index, {})
+        ana = state.villagers["a"]
+        mind.prepare(view, [ana])
+        mind.take_events()
+        decision = mind.decide(view, ana)
+        state, events = engine.step(state, [] if decision is None else [decision.intent])
+        mind.observe(state, events)
+        kinds += [
+            e.kind for e in events if e.kind in ("fell_asleep", "woke") and e.data["actor"] == "a"
+        ]
+    return kinds
+
+
+@pytest.mark.req("REQ-AGT-014")
+@pytest.mark.parametrize("fatigue", [0.0, 20.0, 60.0])
+def test_a_night_has_at_most_one_sleep_bout(
+    registry: Registry, make_world: MakeWorld, fatigue: float
+) -> None:
+    """AC1: the live churn (rested villagers falling asleep and waking every tick from 22:00
+    to 05:59). Rested, the villager does not sleep at all; tired, she sleeps once, until
+    rested, and then rests: at most one bout a night."""
+    kinds = night_of(registry, make_world, fatigue)
+    assert kinds.count("fell_asleep") <= 1
+    assert kinds.count("fell_asleep") == (0 if fatigue == 0.0 else 1)

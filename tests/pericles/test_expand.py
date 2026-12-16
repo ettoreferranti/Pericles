@@ -483,7 +483,9 @@ def test_self_and_social_recipes_give_exact_steps(
     def run(kind: str, **fields: Any) -> Any:
         return steps_of(view, ana, catalog, kind, **fields)
 
+    ana.needs["fatigue"] = 30.0
     assert run("sleep") == (Step(action="sleep"),)
+    ana.needs["fatigue"] = 0.0
     assert run("store") == Unexpandable(NOTHING_TO_STORE)  # 3 berries: less than a day's food
     ana.inventory.add(registry, "hide", 1)
     assert run("store") == (Step(action="store"),)

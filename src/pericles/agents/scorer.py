@@ -21,11 +21,11 @@ from dataclasses import dataclass
 from pericles.agents import rules
 from pericles.agents.config import RELIEFS, AgentConfig, ticks_for_hours
 from pericles.agents.expand import Unexpandable, expand
+from pericles.agents.expand_job import at_night
 from pericles.agents.intents import CARRY_ON, INTENT_KINDS, SELF_INTENTS, Intent, menu_for
 from pericles.agents.plan import Catalog, Plan, Step
 from pericles.agents.view import View
 from pericles.core.content.schema import ActionDef
-from pericles.core.life import MINUTES_PER_HOUR
 from pericles.core.state import Villager
 from pericles.core.violations import _rule_matches
 
@@ -61,17 +61,6 @@ def _retrying(
 
 def _intent(kind: str, **fields: object) -> Intent:
     return Intent(kind=kind, fields=fields, reason=SCORER_REASON)
-
-
-def _at_night(view: View, config: AgentConfig) -> bool:
-    """Whether the hour of day is from `night_from` on or before `night_to` (the night may
-    cross midnight)."""
-    minute = view.ctx.config.calendar.time_of(view.tick).minute_of_day
-    hour = minute // MINUTES_PER_HOUR
-    start, end = config.scorer.night_from, config.scorer.night_to
-    if start <= end:
-        return start <= hour < end
-    return hour >= start or hour < end
 
 
 def _need_score(view: View, villager: Villager, relief: str, config: AgentConfig) -> float | None:
@@ -139,7 +128,7 @@ def _candidates(
 ) -> Iterable[tuple[float, Intent]]:
     """Every self-directed intention on the menu now, with its score."""
     menu = menu_for(view, villager, catalog, carry_on=False, config=config)
-    night = _at_night(view, config)
+    night = at_night(view, config)
     for option in menu.options:
         kind = option.kind
         if kind not in SELF_INTENTS or kind == CARRY_ON:
