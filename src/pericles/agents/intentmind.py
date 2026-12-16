@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, cast
 
 from pericles.agents.config import RELIEFS, AgentConfig, ticks_for_hours
 from pericles.agents.controller import Mind
@@ -38,7 +39,7 @@ from pericles.agents.planmind import (
 )
 from pericles.agents.prompt import Template, load_template
 from pericles.agents.router import LLM, SCORER, Route, involving, route
-from pericles.agents.scorer import score
+from pericles.agents.scorer import Failed, intent_key, score
 from pericles.agents.scripted import ScriptedMind
 from pericles.agents.social import Social
 from pericles.agents.view import Decision, View
@@ -116,7 +117,37 @@ class IntentMind(PlanMind):
         self.asked: dict[str, Route] = {}
         self._choices: dict[str, Intent | None] = {}  # the scorer's choice at each LLM ask
         self._urgent: set[str] = set()  # villagers a need newly at urgent_at fired for now
-        self._builds: dict[str, str] = {}  # villagers whose build step just failed: why
+        self._builds: dict[str, tuple[str, Plan]] = {}  # a build step just failed: why, plan
+        # the intentions that failed, by villager: the scorer does not choose them again
+        # with the same plan before `retry_after_hours` (saved with the records)
+        self.failures: dict[str, dict[str, Failed]] = {}
+
+    # -- Snapshots ---------------------------------------------------------------------
+
+    def to_dict(self) -> dict[str, Any]:
+        failures = {
+            vid: {
+                key: {"tick": f.tick, "steps": [s.model_dump(mode="json") for s in f.steps]}
+                for key, f in sorted(self.failures[vid].items())
+            }
+            for vid in sorted(self.failures)
+        }
+        return {**super().to_dict(), "failures": failures}
+
+    def parse(self, data: Mapping[str, Any]) -> object:
+        failures = {
+            str(vid): {
+                str(key): Failed(int(f["tick"]), tuple(Step.model_validate(s) for s in f["steps"]))
+                for key, f in by_key.items()
+            }
+            for vid, by_key in data.get("failures", {}).items()  # absent before Task 14
+        }
+        return super().parse(data), failures
+
+    def restore(self, parsed: object) -> None:
+        records, failures = cast(tuple[object, dict[str, dict[str, Failed]]], parsed)
+        super().restore(records)
+        self.failures = failures
 
     # -- Routing -----------------------------------------------------------------------
 
@@ -135,6 +166,7 @@ class IntentMind(PlanMind):
         super().observe(state, events)
         alive = state.villagers
         self.asked = {vid: r for vid, r in self.asked.items() if vid in alive}
+        self.failures = {vid: f for vid, f in self.failures.items() if vid in alive}
         kinds = self.config.router.llm_on_events
         for vid, record in self.records.items():
             if involving(events, vid, kinds):
@@ -175,7 +207,7 @@ class IntentMind(PlanMind):
         after an LLM failure the LLM is not asked: the villager keeps resting."""
         config = self.config
         catalog = catalog_for(view, villager, self._started_today(view, record))
-        choice = score(view, villager, catalog, config)
+        choice = score(view, villager, catalog, config, self._recent(view, villager.id))
         pressing = any(view.level(villager, r) >= config.act_at[r] for r in RELIEFS)
         cuts = False  # whether this decision interrupts a running LLM intention
         if self._running(record):
@@ -409,17 +441,33 @@ class IntentMind(PlanMind):
         """A failed step of an intention's plan fails the intention: `intent_failed`, the
         reason kept for the next prompt, and the rest of its plan dropped. A build step of
         build_my_house is judged once the plan ends (`_built`): it may have delivered."""
-        intent = record.intent
-        assert record.plan is not None  # a step failed: there is a plan
-        step = record.plan.steps[record.index]
+        intent, plan = record.intent, record.plan
+        assert plan is not None  # a step failed: there is a plan
+        step = plan.steps[record.index]
         super()._failed(tick, villager, record, reason)
         if intent is None:
             return
-        record.index = len(record.plan.steps)
+        record.index = len(plan.steps)
         if intent.kind == BUILD and step.action == "build":
-            self._builds[villager.id] = reason
+            self._builds[villager.id] = (reason, plan)
             return
         self._intent_failed(villager, record, intent, reason)
+        self._remember(tick, villager.id, intent, plan)
+
+    def _remember(self, tick: int, vid: str, intent: Intent, plan: Plan) -> None:
+        """Keep the failure of `intent` with `plan` for the scorer (`_recent` forgets it)."""
+        self.failures.setdefault(vid, {})[intent_key(intent)] = Failed(tick, plan.steps)
+
+    def _recent(self, view: View, vid: str) -> dict[str, Failed]:
+        """The villager's failures the scorer still avoids: those older than
+        `retry_after_hours` are forgotten."""
+        wait = ticks_for_hours(
+            view.ctx.config.calendar.tick_minutes, self.config.scorer.retry_after_hours
+        )
+        kept = {k: f for k, f in self.failures.pop(vid, {}).items() if view.tick - f.tick < wait}
+        if kept:
+            self.failures[vid] = kept
+        return kept
 
     def _intent_failed(
         self, villager: Villager, record: Record, intent: Intent, reason: str
@@ -442,9 +490,9 @@ class IntentMind(PlanMind):
             assert record.plan is not None
             record.index = len(record.plan.steps)  # its watch hours are over
         super()._run(view, villager, record)
-        reason = self._builds.pop(vid, None)
-        if reason is not None:
-            self._built(view, villager, record, reason)
+        built = self._builds.pop(vid, None)
+        if built is not None:
+            self._built(view, villager, record, *built)
         if record.plan is not None:
             self._topic(vid, record)
             return
@@ -454,7 +502,9 @@ class IntentMind(PlanMind):
         if record.interrupted is not None and view.tick >= record.rest_until:
             self._resume(view, villager, record)  # after any rest: the rest is in place
 
-    def _built(self, view: View, villager: Villager, record: Record, reason: str) -> None:
+    def _built(
+        self, view: View, villager: Villager, record: Record, reason: str, plan: Plan
+    ) -> None:
         """A house takes several loads: a build step that failed short of materials after a
         delivery (the site's need went down) re-expands the intention; else it fails."""
         intent = record.intent
@@ -468,6 +518,7 @@ class IntentMind(PlanMind):
                 return
             reason = found.reason
         self._intent_failed(villager, record, intent, reason)
+        self._remember(view.tick, villager.id, intent, plan)
 
     def _ended(self, view: View, vid: str, record: Record) -> None:
         """An LLM intention ended: the periodic re-plan counts from now. One that failed with

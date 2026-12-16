@@ -492,7 +492,7 @@ def test_plan_mode_unchanged(registry: Registry, make_world: MakeWorld) -> None:
         ),
         scorer=ScorerConfig(
             w_need=9.0, w_stock=0.0, w_skill=3.0, w_distance=1.0, w_build=5.0, night_from=1,
-            night_to=2,
+            night_to=2, retry_after_hours=0.5,
         ),
         intent_watch_max_hours=2.0,
         intent_text_max_chars=10,

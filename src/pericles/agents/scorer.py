@@ -6,17 +6,23 @@ among the menu's self-directed intentions that expand today and break no law the
 knows. It makes no social or moral choice: it never takes from a store the villager may not
 use (the expansion fetches only from `View.stores`), never involves another villager, and
 never ports the scripted mind's opportunist or couple rules.
+
+An intention that failed is not chosen again while it would expand to the plan that failed,
+until `retry_after_hours` have passed (`Failed`): the world it depends on has not changed, so
+it would fail again.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import json
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 
 from pericles.agents import rules
-from pericles.agents.config import RELIEFS, AgentConfig
+from pericles.agents.config import RELIEFS, AgentConfig, ticks_for_hours
 from pericles.agents.expand import Unexpandable, expand
 from pericles.agents.intents import CARRY_ON, INTENT_KINDS, SELF_INTENTS, Intent, menu_for
-from pericles.agents.plan import Catalog, Plan
+from pericles.agents.plan import Catalog, Plan, Step
 from pericles.agents.view import View
 from pericles.core.content.schema import ActionDef
 from pericles.core.life import MINUTES_PER_HOUR
@@ -27,6 +33,30 @@ SCORER_REASON = "scorer"  # the label of an intention the scorer chose, not a pa
 EAT, SLEEP, SHELTER = RELIEFS
 # the intentions a need relieves; each scores by how far its need is past `act_at`
 NEED_KINDS = {"eat": EAT, "sleep": SLEEP, "shelter": SHELTER}
+
+
+@dataclass(frozen=True)
+class Failed:
+    """An intention that failed for a villager: when, and the steps of its plan then."""
+
+    tick: int
+    steps: tuple[Step, ...]
+
+
+def intent_key(intent: Intent) -> str:
+    """What makes two intentions the same: kind and fields, not who chose them or why."""
+    return json.dumps([intent.kind, intent.fields], sort_keys=True)
+
+
+def _retrying(
+    view: View, intent: Intent, plan: Plan, failed: Mapping[str, Failed], config: AgentConfig
+) -> bool:
+    """Whether `intent` failed with this very plan less than `retry_after_hours` ago."""
+    found = failed.get(intent_key(intent))
+    if found is None or found.steps != plan.steps:
+        return False
+    wait = ticks_for_hours(view.ctx.config.calendar.tick_minutes, config.scorer.retry_after_hours)
+    return view.tick - found.tick < wait
 
 
 def _intent(kind: str, **fields: object) -> Intent:
@@ -164,14 +194,23 @@ def forbidden(view: View, villager: Villager, plan: Plan) -> bool:
     return False
 
 
-def score(view: View, villager: Villager, catalog: Catalog, config: AgentConfig) -> Intent | None:
-    """The highest-scoring self-directed intention that expands today and breaks no known
-    law, or None when nothing qualifies (the router then asks the LLM). Ties go to the
-    kind earlier in `INTENT_KINDS`, then to the field values."""
+def score(
+    view: View,
+    villager: Villager,
+    catalog: Catalog,
+    config: AgentConfig,
+    failed: Mapping[str, Failed] | None = None,
+) -> Intent | None:
+    """The highest-scoring self-directed intention that expands today, breaks no known law
+    and is not one that `failed` with the same plan within `retry_after_hours`; None when
+    nothing qualifies (the router then asks the LLM). Ties go to the kind earlier in
+    `INTENT_KINDS`, then to the field values."""
     best: tuple[tuple[float, int, str], Intent] | None = None
     for value, intent in _candidates(view, villager, catalog, config):
         plan = expand(view, villager, intent, catalog, config)
         if isinstance(plan, Unexpandable) or forbidden(view, villager, plan):
+            continue
+        if _retrying(view, intent, plan, failed or {}, config):
             continue
         key = (-value, INTENT_KINDS.index(intent.kind), repr(sorted(intent.fields.items())))
         if best is None or key < best[0]:

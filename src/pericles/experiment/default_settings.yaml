@@ -259,6 +259,7 @@ agents:
     w_build: 0.3                        # weight of building what the village lacks
     night_from: 21                      # hour of day the night starts
     night_to: 6                         # hour of day the night ends
+    retry_after_hours: 2.0              # a failed intention is not chosen again with the same plan for this long
   intent_watch_max_hours: 8.0           # longest a guard, patrol or follow intention may last
   intent_text_max_chars: 200            # a free-text field of an intention is cut to this
   intent_reason_max_chars: 120          # the reason of an intention is cut to this

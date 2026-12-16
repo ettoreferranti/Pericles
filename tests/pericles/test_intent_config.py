@@ -61,6 +61,8 @@ def test_scorer_night_hours_are_hours_of_day(hour: int) -> None:
         ({"intent_watch_max_hours": 0.0}, "intent_watch_max_hours"),
         ({"router": {"fallback_rest_hours": 0.0}}, "router.fallback_rest_hours"),
         ({"router": {"fallback_rest_hours": float("nan")}}, "router.fallback_rest_hours"),
+        ({"scorer": {"retry_after_hours": 0.0}}, "scorer.retry_after_hours"),
+        ({"scorer": {"retry_after_hours": float("inf")}}, "scorer.retry_after_hours"),
         ({"intent_text_max_chars": 0}, "intent_text_max_chars"),
         ({"intent_reason_max_chars": 0}, "intent_reason_max_chars"),
         ({"intent_give_max_qty": 0}, "intent_give_max_qty"),

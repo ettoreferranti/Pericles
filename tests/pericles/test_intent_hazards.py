@@ -1,0 +1,310 @@
+"""The M3e live-check hazards (Task 14): a menu of possible intentions only, eating with a full
+load, no repeated failure, `no relief` routing, and one sleep bout a night
+(REQ-AGT-013, REQ-AGT-014)."""
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
+from typing import Any
+
+import pytest
+
+from pericles.agents.config import AgentConfig, ScorerConfig, ticks_for_hours
+from pericles.agents.expand import Unexpandable, expand
+from pericles.agents.intentmind import IntentMind
+from pericles.agents.intents import Intent
+from pericles.agents.plan import Plan, Step, catalog_for
+from pericles.agents.planmind import Record
+from pericles.agents.prompt import load_template
+from pericles.agents.scorer import SCORER_REASON, Failed, intent_key, score
+from pericles.agents.scripted import ScriptedMind
+from pericles.agents.social import Social
+from pericles.agents.view import NodeIndex, View
+from pericles.core.buildings import Building, Ownership
+from pericles.core.content.registry import Registry
+from pericles.core.context import Context
+from pericles.core.geometry import Coord
+from pericles.core.inventory import Inventory
+from pericles.core.nodes import Node
+from pericles.core.state import Villager, WorldState
+from pericles.experiment.defaults import default_config
+from pericles.llm.cache import ResponseCache
+from pericles.llm.fake import FakeBackend
+from pericles.llm.gateway import FailurePolicy, Gateway
+from pericles.llm.types import ModelSpec, Sampling
+
+MakeWorld = Callable[..., WorldState]
+ROWS = ["." * 14] * 14
+CONFIG = AgentConfig(storage_per_capita=0.0)
+ACT = CONFIG.act_at
+NOON = 12 * 60  # a tick, with one-minute ticks
+DAY = {"hunger": 0.0, "fatigue": 0.0, "cold": 0.0}
+LAST_LLM = NOON - 2 * 60  # the last LLM decision: the periodic re-plan is not due
+HUNGRY = {"hunger": ACT["eat"] + 20}
+FULL_OF_WOOD = {"wood": 15}  # wood weighs 2: the whole carry limit of 30
+BUSHES = (Node("n0", "berry_bush", Coord(5, 3), 20),)
+
+
+def gateway(backend: FakeBackend) -> Gateway:
+    return Gateway(
+        {"m": ModelSpec("f", "fake-model", Sampling(0.7, 0.9, 256))},
+        {"f": backend},
+        ResponseCache(None, "off"),
+        FailurePolicy("wait", 0.0, 2.0, 0.0, 2),
+        sleep=lambda s: None,
+    )
+
+
+class Spy(IntentMind):
+    """An intention mind that records the asks handed to the LLM path and makes no call."""
+
+    asks: list[dict[str, tuple[str, ...]]]
+
+    def _plan(self, view: View, asks: Mapping[str, tuple[str, ...]]) -> None:
+        self.asks.append(dict(asks))
+
+
+def routing_mind(config: AgentConfig = CONFIG) -> Spy:
+    template = load_template(config.intent_template)
+    complete = gateway(FakeBackend()).complete_all
+    mind = Spy("m", complete, ScriptedMind(), config, 7, template, Social(), None)
+    mind.asks = []
+    return mind
+
+
+def view_of(registry: Registry, state: WorldState, config: AgentConfig = CONFIG) -> View:
+    ctx = Context.build(registry, default_config())
+    return View(ctx, state, config, NodeIndex(state.nodes.values(), config.index_cell), {})
+
+
+def ana_in(
+    make_world: MakeWorld,
+    needs: dict[str, float] | None = None,
+    carrying: dict[str, int] | None = None,
+    nodes: Sequence[Node] = (),
+    home: str | None = "h0",
+    tick: int = NOON,
+) -> WorldState:
+    """Ana at (3, 3), at noon, her home the communal house h0 at (10, 1); Bram far off."""
+    ana = Villager(
+        "a",
+        "Ana",
+        Coord(3, 3),
+        needs={**DAY, **(needs or {})},
+        inventory=Inventory(dict(carrying or {})),
+        home=home,
+        model="m",
+    )
+    bram = Villager("b", "Bram", Coord(12, 12), needs=dict(DAY), model="m")
+    state = make_world(ROWS, [ana, bram], nodes)
+    state.buildings["h0"] = Building(
+        "h0", "house", Coord(10, 1), Ownership("communal"), complete=True
+    )
+    state.tick = tick
+    return state
+
+
+def storehouse(state: WorldState, held: dict[str, int], bid: str = "s0") -> None:
+    state.buildings[bid] = Building(
+        bid,
+        "storehouse",
+        Coord(6, 6),
+        Ownership("communal"),
+        complete=True,
+        storage=Inventory(dict(held)),
+    )
+
+
+def wood_site(state: WorldState) -> None:
+    """An open house site: the village needs wood, so wood is no surplus to store."""
+    state.buildings["s9"] = Building("s9", "house", Coord(1, 10), Ownership("communal"))
+
+
+def prepared(mind: IntentMind, view: View, vid: str = "a") -> list[tuple[str, dict[str, Any]]]:
+    mind.records.setdefault(vid, Record(planned_tick=LAST_LLM))
+    mind.prepare(view, [view.state.villagers[vid]])
+    return mind.take_events()
+
+
+def of_kind(events: list[tuple[str, dict[str, Any]]], kind: str) -> list[dict[str, Any]]:
+    return [data for k, data in events if k == kind]
+
+
+def eat_plan(registry: Registry, state: WorldState) -> Plan | Unexpandable:
+    view = view_of(registry, state)
+    ana = state.villagers["a"]
+    intent = Intent(kind="eat", fields={}, reason="r")
+    return expand(view, ana, intent, catalog_for(view, ana), CONFIG)
+
+
+# -- Fix 2: eating with a full load ----------------------------------------------------------
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_eat_with_a_full_load_stores_enough_to_carry_a_portion(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: Ada's case. A hungry villager carrying a full load of wood the village needs, with
+    food only in a store, first stores as much wood as a portion of food weighs (4 berries of
+    0.2 = 0.8, so one wood of 2), then eats from the store. Food carried is eaten first."""
+    state = ana_in(make_world, HUNGRY, carrying=FULL_OF_WOOD)
+    storehouse(state, {"berries": 5})
+    wood_site(state)
+    plan = eat_plan(registry, state)
+    assert isinstance(plan, Plan)
+    assert plan.steps == (
+        Step(action="store", target="wood", qty=1),
+        Step(action="eat", target="s0", item="berries"),
+    )
+    state.villagers["a"].inventory = Inventory({"wood": 14, "fish": 1})  # food at hand
+    assert eat_plan(registry, state) == Plan(goal="eat", steps=(Step(action="eat"),), reason="r")
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_eat_stores_the_heaviest_first_and_only_what_is_needed(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: room is made from the heaviest item carried first, each item only as far as
+    needed; with room enough already, nothing is stored."""
+    state = ana_in(make_world, HUNGRY, carrying={"wood": 9, "stone": 4})  # 18 + 12 = 30
+    storehouse(state, {"meat": 9})  # meat: 1 a unit, ceil(60 / 30) = 2 a portion
+    plan = eat_plan(registry, state)
+    assert isinstance(plan, Plan)
+    assert plan.steps == (
+        Step(action="store", target="stone", qty=1),
+        Step(action="eat", target="s0", item="meat"),
+    )
+    state.villagers["a"].inventory = Inventory({"wood": 14})  # 28: room for 2 meat
+    plan = eat_plan(registry, state)
+    assert isinstance(plan, Plan)
+    assert plan.steps == (Step(action="eat", target="s0", item="meat"),)
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_eat_with_a_full_load_and_no_room_to_store_is_unexpandable(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2/AC3: when no store the villager may use has room for what must be put down, eat
+    cannot be done, and the planner says why instead of giving a plan that fails."""
+    state = ana_in(make_world, HUNGRY, carrying=FULL_OF_WOOD)
+    storehouse(state, {"berries": 300})  # full to its storage of 300
+    state.buildings["h0"].storage = Inventory({"stone": 20})  # the house's 20, full too
+    found = eat_plan(registry, state)
+    assert found == Unexpandable("no room to carry berries, and no store with room to put down")
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_a_full_load_does_not_stop_a_hungry_villager_eating(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: run through the executor, the scorer's eat stores the wood, takes berries and eats:
+    hunger falls and no step fails."""
+    from pericles.core.engine import Engine
+
+    state = ana_in(make_world, HUNGRY, carrying=FULL_OF_WOOD)
+    storehouse(state, {"berries": 5})
+    wood_site(state)
+    engine = Engine(registry, default_config())
+    mind = routing_mind()
+    mind.records["a"] = Record(planned_tick=LAST_LLM)
+    failed: list[dict[str, Any]] = []
+    for _ in range(60):
+        view = view_of(registry, state)
+        ana = state.villagers["a"]
+        mind.prepare(view, [ana])
+        failed += of_kind(mind.take_events(), "intent_failed")
+        decision = mind.decide(view, ana)
+        intents = [] if decision is None else [decision.intent]
+        state, events = engine.step(state, intents)
+        mind.observe(state, events)
+        if any(e.kind == "ate" for e in events):
+            break
+    else:
+        pytest.fail("Ana never ate")
+    assert failed == []
+    assert state.villagers["a"].needs["hunger"] < HUNGRY["hunger"]
+
+
+# -- Fix 2: no repeated failure --------------------------------------------------------------
+
+
+def scorer_choice(
+    registry: Registry, state: WorldState, failed: Mapping[str, Failed], config: AgentConfig
+) -> Intent | None:
+    view = view_of(registry, state, config)
+    ana = state.villagers["a"]
+    return score(view, ana, catalog_for(view, ana), config, failed)
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_scorer_does_not_rechoose_a_failed_intention_until_cooldown_or_change(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: an intention that failed with the same plan it would expand to now is not chosen
+    again before `scorer.retry_after_hours`; once they have passed, or once the plan it expands
+    to differs (the world it depends on changed), it may be chosen again."""
+    config = replace(CONFIG, scorer=ScorerConfig(retry_after_hours=2.0))
+    state = ana_in(make_world, HUNGRY, carrying={"fish": 2}, nodes=BUSHES)
+    eat = Intent(kind="eat", fields={}, reason=SCORER_REASON)
+    same = {intent_key(eat): Failed(NOON - 10, (Step(action="eat"),))}
+    chosen = scorer_choice(registry, state, same, config)
+    assert chosen is not None and chosen.kind != "eat"
+    long_ago = {intent_key(eat): Failed(NOON - 2 * 60, (Step(action="eat"),))}
+    assert scorer_choice(registry, state, long_ago, config) == eat
+    just_before = {intent_key(eat): Failed(NOON - 2 * 60 + 1, (Step(action="eat"),))}
+    assert scorer_choice(registry, state, just_before, config) != eat
+    other = {intent_key(eat): Failed(NOON - 10, (Step(action="eat", target="s0", item="fish"),))}
+    assert scorer_choice(registry, state, other, config) == eat
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_intent_key_ignores_the_reason_and_orders_fields() -> None:
+    """AC2: an intention is the same whoever chose it: its kind and fields, not its reason."""
+    one = Intent(kind="work", fields={"job": "berries"}, reason="scorer")
+    two = Intent(kind="work", fields={"job": "berries"}, reason="I want berries")
+    assert intent_key(one) == intent_key(two)
+    assert intent_key(one) != intent_key(Intent(kind="work", fields={"job": "wood"}))
+    many = Intent(kind="give", fields={"qty": "1", "person": "b"})
+    assert intent_key(many) == intent_key(Intent(kind="give", fields={"person": "b", "qty": "1"}))
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_a_failed_scorer_intention_is_not_rechosen_in_a_loop(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC2: Ada's loop. The scorer's eat is adopted and its step fails (an engine refusal the
+    planner could not foresee); at the next decision the scorer does not choose eat again, and
+    the hunger with no relief goes to the LLM. After retry_after_hours it may choose it again."""
+    state = ana_in(make_world, HUNGRY, carrying={"fish": 2})
+    mind = routing_mind()
+    view = view_of(registry, state)
+    assert [d["kind"] for d in of_kind(prepared(mind, view), "intent_chosen")] == ["eat"]
+    record = mind.records["a"]
+    mind._failed(NOON, state.villagers["a"], record, "eat_rejected: no")
+    assert of_kind(mind.take_events(), "intent_failed")[0]["kind"] == "eat"
+    state.tick = NOON + 1
+    events = prepared(mind, view_of(registry, state))
+    assert of_kind(events, "intent_chosen") == []
+    assert mind.asked["a"].why == "no relief"
+    mind.asked.clear()
+    state.tick = NOON + ticks_for_hours(1, CONFIG.scorer.retry_after_hours)
+    record.pending.append("idle")
+    events = prepared(mind, view_of(registry, state))
+    assert [d["kind"] for d in of_kind(events, "intent_chosen")] == ["eat"]
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_failures_survive_a_snapshot(registry: Registry, make_world: MakeWorld) -> None:
+    """AC2: the failed intentions the scorer avoids are mind state: saved and restored."""
+    state = ana_in(make_world, HUNGRY, carrying={"fish": 2})
+    mind = routing_mind()
+    prepared(mind, view_of(registry, state))
+    mind._failed(NOON, state.villagers["a"], mind.records["a"], "why")
+    saved = mind.to_dict()
+    other = routing_mind()
+    other.restore(other.parse(saved))
+    assert other.to_dict() == saved
+    assert other.failures == mind.failures and mind.failures["a"]
+    old = dict(saved)
+    old.pop("failures")
+    other.restore(other.parse(old))  # a snapshot from before Task 14
+    assert other.failures == {}

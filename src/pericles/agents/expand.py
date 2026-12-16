@@ -20,7 +20,7 @@ from pericles.agents.intents import CARRY_ON, Intent
 from pericles.agents.plan import Catalog, Plan, Step, check_plan
 from pericles.agents.view import View
 from pericles.core.buildings import remaining_cost
-from pericles.core.inventory import capacity_for
+from pericles.core.inventory import capacity_for, fits
 from pericles.core.life import MINUTES_PER_HOUR
 from pericles.core.penalties import BROKE_LAW
 from pericles.core.state import Villager
@@ -63,16 +63,49 @@ def _fetch(job: Job, needs: Mapping[str, int], *, whole: bool) -> list[Step] | U
     return steps
 
 
+def _room_for(job: Job, food: str, units: int) -> list[Step] | Unexpandable:
+    """The store steps that free the weight of `units` of `food` under the carry limit: the
+    heaviest item carried first (then by id), each only as many as needed. Unexpandable
+    when the stores the villager may use have no room for them."""
+    view, inventory = job.view, job.villager.inventory
+    registry, limit = view.ctx.registry, view.ctx.config.carry_limit
+    weight = registry.items[food].weight
+    steps: list[Step] = []
+    freed, put = 0.0, 0
+    carried = sorted(inventory.items.items(), key=lambda kv: (-registry.items[kv[0]].weight, kv[0]))
+    for item, count in carried:
+        if fits(registry, inventory, {food: units}, limit, freed):
+            break
+        unit = registry.items[item].weight
+        if unit <= 0:
+            continue  # putting it down frees nothing
+        short = inventory.weight(registry) - freed + units * weight - limit
+        qty = min(count, math.ceil(short / unit))
+        steps.append(Step(action="store", target=item, qty=qty))
+        freed, put = freed + qty * unit, put + qty
+    room = sum(max(0, view.room(b)) for b in view.stores(job.villager))
+    if not fits(registry, inventory, {food: units}, limit, freed) or put > room:
+        return Unexpandable(f"no room to carry {food}, and no store with room to put down")
+    return steps
+
+
 def _eat(job: Job) -> Plan | Unexpandable:
+    """Eat food carried; else fetch a portion from the nearest store holding food, first
+    storing what must be put down to carry it (the executor fetches only what fits)."""
     view, villager = job.view, job.villager
     if any(villager.inventory.count(food) for food in view.foods):
         return job.plan(Step(action="eat"))
     seen = set(job.catalog.stores)
+    registry = view.ctx.registry
     for building in view.stores(villager):  # nearest first, then by id
         held = view.held(building)
         food = next((f for f in view.foods if held.get(f, 0) > 0), None)
         if building.id in seen and food is not None:
-            return job.plan(Step(action="eat", target=building.id, item=food))
+            wanted = math.ceil(view.config.food_carry / registry.items[food].nutrition)
+            room = _room_for(job, food, min(held[food], wanted))
+            if isinstance(room, Unexpandable):
+                return room
+            return job.plan(*room, Step(action="eat", target=building.id, item=food))
     return Unexpandable(NO_FOOD)
 
 

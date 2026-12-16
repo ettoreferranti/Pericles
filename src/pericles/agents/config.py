@@ -255,6 +255,8 @@ class ScorerConfig:
     w_build: float = 0.3
     night_from: int = 21  # hour of day the night starts
     night_to: int = 6  # hour of day the night ends
+    # an intention that failed is not chosen again with the same plan for this long
+    retry_after_hours: float = 2.0
 
 
 WITNESSED_ACTS = ("take_unowned", "intervened", "gift")  # acts a witness trusts less or more for
@@ -475,6 +477,10 @@ def _intent_checks(c: AgentConfig) -> list[tuple[bool, str]]:
         ),
         (0 <= s.night_from < HOURS_PER_DAY, f"scorer.night_from must be in 0..{HOURS_PER_DAY - 1}"),
         (0 <= s.night_to < HOURS_PER_DAY, f"scorer.night_to must be in 0..{HOURS_PER_DAY - 1}"),
+        (
+            math.isfinite(s.retry_after_hours) and s.retry_after_hours > 0,
+            "scorer.retry_after_hours must be positive",
+        ),
     ]
     checks += [
         (math.isfinite(w) and w >= 0, f"scorer.{n} must be finite and non-negative")
