@@ -416,6 +416,62 @@ def test_resume_mid_plan_continues_without_a_new_call(tmp_path: Path) -> None:
     assert not [e for e in events if e.kind == "mind_fallback"]
 
 
+# Intent mode (ADR-0026): Ana keeps a six-hour watch whenever asked; Bram's replies never
+# parse, so each LLM failure rests him in place. Earlier sleep thresholds make tiredness cut
+# Ana's watch short before the day-1 snapshot.
+WATCH = json.dumps({"kind": "keep_watch", "hours": "6", "reason": "quiet"})
+INTENT_SCRIPT = [
+    {"kind": "plan", "villager": "a", "replies": [WATCH]},
+    {"kind": "plan", "villager": "b", "replies": ["not json"]},
+    *THOUGHTS,
+]
+INTENT_AGENTS = {
+    "mind_mode": "intent",
+    "act_at": {"eat": 50, "sleep": 40, "shelter": 60},
+    "urgent_at": {"eat": 85, "sleep": 62, "shelter": 85},
+}
+
+
+@pytest.mark.req("REQ-EXP-003")
+def test_resume_mid_intention_continues_as_an_uninterrupted_run(tmp_path: Path) -> None:
+    """AC3: an intent-mode run resumed from a snapshot taken mid-intention (Ana's watch cut
+    short by tiredness, with its hours still running; Bram resting after a failed ask)
+    restores every IntentMind field as the uninterrupted run had it, makes the same calls
+    and logs the same events (ADR-0018 §7, ADR-0026)."""
+    path = experiment_file(tmp_path, INTENT_SCRIPT, **EMBEDDER)
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["agents"] = INTENT_AGENTS
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    whole = start(load_experiment(path), tmp_path / "a")
+    advance(whole, days=1)
+    saved = cast(Any, whole.controller).minds["m"].to_dict()
+    advance(whole, days=2)
+    expected_rows = plan_rows(whole.gateway)
+    expected = whole.run_dir.event_log.digest()
+    whole.close()
+
+    first = start(load_experiment(path), tmp_path / "b")
+    advance(first, days=1)
+    first.close()
+    again = reopen(tmp_path / "b")
+    tick = again.state.tick
+    assert tick == 144
+    mind = cast(Any, again.controller).minds["m"]
+    assert mind.to_dict() == saved
+    ana, bram = mind.records["a"], mind.records["b"]
+    # Ana sleeps (the scorer's relief); her interrupted watch waits with its hours running
+    assert ana.intent is not None and ana.intent.kind == "sleep" and not ana.llm_intent
+    assert ana.interrupted is not None and ana.interrupted.kind == "keep_watch"
+    assert ana.until is not None and ana.until > tick
+    assert bram.rest_until > tick  # resting after a failed ask
+    advance(again, days=2)
+    rows = plan_rows(again.gateway)
+    digest = again.run_dir.event_log.digest()
+    again.close()
+    assert rows == expected_rows
+    assert digest == expected
+
+
 @pytest.mark.req("REQ-LLM-002")
 def test_a_failure_building_the_minds_closes_the_gateway_and_the_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
