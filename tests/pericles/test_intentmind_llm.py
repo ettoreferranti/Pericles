@@ -878,7 +878,7 @@ def test_urgent_flag_is_not_kept_from_an_earlier_tick(
     state = ana_in(make_world, {"fatigue": ACT["sleep"] + 1}, carrying={"fish": 2})
     mind = intent_mind(replies(intent("go_home")))
     record = watching_ana(mind, state)
-    mind._urgent.add("a")  # left from an earlier tick
+    mind._urgent["a"] = {"eat"}  # left from an earlier tick
     assert prepared(mind, view_of(registry, state)) == []
     assert record.interrupted is None and record.llm_intent is True
 
@@ -1063,7 +1063,7 @@ def test_urgent_need_with_no_relief_is_the_llms_no_relief(
     record = watching_ana(mind, state)
     events = prepared(mind, view_of(registry, state))
     assert [(c["kind"], c["why"]) for c in of_kind(events, "intent_chosen")] == [
-        ("go_home", "no relief")
+        ("go_home", "no relief: eat")
     ]
     assert record.interrupted is None and record.intent is not None
     assert record.intent.kind == "go_home"

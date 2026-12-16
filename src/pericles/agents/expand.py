@@ -216,6 +216,9 @@ def _take(job: Job) -> Plan | Unexpandable:
     building = job.view.state.buildings.get(store)
     if building is None or job.view.held(building).get(item, 0) <= 0:
         return Unexpandable(f"{store} holds no {item}")
+    view, inventory = job.view, job.villager.inventory
+    if capacity_for(view.ctx.registry, inventory, item, view.ctx.config.carry_limit) <= 0:
+        return Unexpandable(f"no room to carry {item}")
     return job.plan(Step(action="take", target=store, item=item))
 
 

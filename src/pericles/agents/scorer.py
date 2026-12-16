@@ -33,6 +33,9 @@ SCORER_REASON = "scorer"  # the label of an intention the scorer chose, not a pa
 EAT, SLEEP, SHELTER = RELIEFS
 # the intentions a need relieves; each scores by how far its need is past `act_at`
 NEED_KINDS = {"eat": EAT, "sleep": SLEEP, "shelter": SHELTER}
+# the intentions that relieve each need: cold is relieved at home, so for the homeless
+# building their house is a relief too
+RELIEF_KINDS = {EAT: ("eat",), SLEEP: ("sleep",), SHELTER: ("shelter", "build_my_house")}
 
 
 @dataclass(frozen=True)
@@ -144,10 +147,13 @@ def _candidates(
                 value = _job_score(view, villager, job, config)
                 if value is not None:
                     yield value, _intent(kind, job=job)
-        elif kind == "build_my_house":
+        elif kind == "build_my_house" and view.home(villager) is None:
             wanted = rules.wanted_building(view, villager) == config.house_building
-            if view.home(villager) is None and wanted:
-                yield config.scorer.w_build, _intent(kind)
+            values = [config.scorer.w_build] if wanted else []
+            cold = _need_score(view, villager, SHELTER, config)
+            values += [] if cold is None else [cold]
+            if values:
+                yield max(values), _intent(kind)
         elif kind == "store":
             value = _store_score(view, villager, config)
             if value is not None:
@@ -217,10 +223,15 @@ def scored(
             best = (key, intent)
     unrelieved = tuple(
         relief
-        for kind, relief in NEED_KINDS.items()
-        if view.level(villager, relief) >= config.act_at[relief] and kind not in allowed
+        for relief, kinds in RELIEF_KINDS.items()
+        if view.level(villager, relief) >= config.act_at[relief] and allowed.isdisjoint(kinds)
     )
     return Scored(None if best is None else best[1], unrelieved)
+
+
+def relieves(intent: Intent | None, needs: Iterable[str]) -> bool:
+    """Whether `intent` relieves one of `needs` (reliefs, as in `RELIEF_KINDS`)."""
+    return intent is not None and any(intent.kind in RELIEF_KINDS[n] for n in needs)
 
 
 def score(

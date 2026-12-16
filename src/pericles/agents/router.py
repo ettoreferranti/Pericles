@@ -70,12 +70,13 @@ def route(
     involved: bool,
     periodic_due: bool,
     scorer_choice: Intent | None,
-    unrelieved: bool,
+    unrelieved: Sequence[str],
     config: RouterConfig,
 ) -> Route:
     """Who decides this moment: the first row of the precedence table that holds.
-    `unrelieved` says a pressing need has no relief the scorer may choose: the LLM decides,
-    though the scorer would choose something else (REQ-AGT-014 AC1)."""
+    `unrelieved` names the pressing needs with no relief the scorer may choose: the LLM
+    decides, though the scorer would choose something else (REQ-AGT-014 AC1), and the reason
+    names them ("no relief: eat")."""
     for name in fired:
         if name in config.llm_triggers:
             return Route(LLM, f"trigger:{name}")
@@ -84,7 +85,7 @@ def route(
     if periodic_due:
         return Route(LLM, "periodic")
     if unrelieved:
-        return Route(LLM, NO_RELIEF)
+        return Route(LLM, f"{NO_RELIEF}: {', '.join(unrelieved)}")
     if scorer_choice is None:
         return Route(LLM, "nothing to do")
     return Route(SCORER, "self")

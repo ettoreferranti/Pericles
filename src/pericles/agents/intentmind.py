@@ -19,7 +19,7 @@ import json
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, cast
 
-from pericles.agents.config import AgentConfig, ticks_for_hours
+from pericles.agents.config import RELIEFS, AgentConfig, ticks_for_hours
 from pericles.agents.controller import Mind
 from pericles.agents.expand import expand, house_need, still_possible
 from pericles.agents.intent_prompt import intent_messages
@@ -38,8 +38,8 @@ from pericles.agents.planmind import (
     seed_for,
 )
 from pericles.agents.prompt import Template, load_template
-from pericles.agents.router import LLM, SCORER, Route, involving, route
-from pericles.agents.scorer import Failed, intent_key, scored
+from pericles.agents.router import LLM, NO_RELIEF, SCORER, Route, involving, route
+from pericles.agents.scorer import Failed, intent_key, relieves, scored
 from pericles.agents.scripted import ScriptedMind
 from pericles.agents.social import Social
 from pericles.agents.view import Decision, View
@@ -51,6 +51,7 @@ from pericles.llm.types import Request
 
 ANY_STORE = "every store you may use"  # where an untargeted take or eat fetches from
 MODE = "intent"  # the `mode` of an intention mind's `mind_fallback`; plan mode's has none
+RESTING = "resting"  # why the scorer decides a no-relief moment: the LLM is resting
 URGENT = "urgent"  # why a relief cuts an LLM intention short: a need newly at urgent_at
 NOTHING = "the intention gave nothing to do"
 BUILD = "build_my_house"  # the intention whose build step may need several loads
@@ -116,7 +117,7 @@ class IntentMind(PlanMind):
         # the decisions routed to the LLM, by villager: the route says why
         self.asked: dict[str, Route] = {}
         self._choices: dict[str, Intent | None] = {}  # the scorer's choice at each LLM ask
-        self._urgent: set[str] = set()  # villagers a need newly at urgent_at fired for now
+        self._urgent: dict[str, set[str]] = {}  # the needs newly at urgent_at now, by villager
         self._builds: dict[str, tuple[str, Plan]] = {}  # a build step just failed: why, plan
         # the intentions that failed, by villager: the scorer does not choose them again
         # with the same plan before `retry_after_hours` (saved with the records)
@@ -184,9 +185,9 @@ class IntentMind(PlanMind):
         relief to end; it notes a need newly at urgent_at."""
         before = set(record.urgent)
         fired = super()._fired(view, villager, record)
-        self._urgent.discard(villager.id)
+        self._urgent.pop(villager.id, None)
         if set(record.urgent) - before:
-            self._urgent.add(villager.id)
+            self._urgent[villager.id] = set(record.urgent) - before
         if self._running(record) or record.interrupted is not None:
             return tuple(t for t in fired if t != PERIODIC)
         return fired
@@ -201,15 +202,20 @@ class IntentMind(PlanMind):
     ) -> bool:
         """Route the decision: adopt the scorer's choice, or leave it to the LLM (False).
 
-        `unrelieved` is a need at or above `act_at` with no relief the scorer may choose
-        (`scorer.scored`); the periodic re-plan is due once
-        `replan_hours` have passed since the last LLM decision (`planned_tick`). While an
-        LLM intention runs only an LLM trigger or an urgent need is a decision. Inside a rest
-        after an LLM failure the LLM is not asked: the villager keeps resting."""
+        `unrelieved` are the needs at or above `act_at` with no relief the scorer may choose
+        (`scorer.scored`); none count while the scorer's choice relieves an urgent need, which
+        goes first. The periodic re-plan is due once `replan_hours` have passed since the
+        last LLM decision (`planned_tick`). While an LLM intention runs only an LLM trigger or
+        an urgent need is a decision. Inside a rest after an LLM failure the LLM is not asked:
+        a no-relief decision the scorer can make falls to it (Settled 3), any other keeps
+        the villager as it is."""
         config = self.config
         catalog = catalog_for(view, villager, self._started_today(view, record))
         found_choice = scored(view, villager, catalog, config, self._recent(view, villager.id))
-        choice, unrelieved = found_choice.choice, bool(found_choice.unrelieved)
+        choice, unrelieved = found_choice.choice, found_choice.unrelieved
+        urgent = [r for r in RELIEFS if view.level(villager, r) >= config.urgent_at[r]]
+        if relieves(choice, (r for r in urgent if r not in unrelieved)):
+            unrelieved = ()  # an urgent need the scorer relieves goes first
         cuts = False  # whether this decision interrupts a running LLM intention
         if self._running(record):
             found = self._mid_intention(villager, fired, choice, unrelieved)
@@ -220,10 +226,12 @@ class IntentMind(PlanMind):
             replan = ticks_for_hours(view.ctx.config.calendar.tick_minutes, config.replan_hours)
             due = view.tick - record.planned_tick >= replan
             routed = route(fired, record.involved, due, choice, unrelieved, config.router)
-        if routed.by == LLM:
-            if view.tick < record.rest_until:
+        if routed.by == LLM and view.tick < record.rest_until:
+            if not (routed.why.startswith(NO_RELIEF) and choice is not None):
                 self.asked.pop(villager.id, None)
                 return True  # no ask: a running intention goes on uninterrupted
+            routed = Route(SCORER, RESTING)  # the fallback is the scorer only
+        if routed.by == LLM:
             if cuts:
                 record.interrupted = record.intent
             self.asked[villager.id] = routed
@@ -241,19 +249,21 @@ class IntentMind(PlanMind):
         villager: Villager,
         fired: tuple[str, ...],
         choice: Intent | None,
-        unrelieved: bool,
+        unrelieved: tuple[str, ...],
     ) -> tuple[Route, bool] | None:
         """Who decides a moment that fires while an LLM intention runs, and whether it
         interrupts the intention; None lets it go on. A need newly at urgent_at interrupts
-        it: the scorer's relief, else (a pressing need with no relief it may choose, or no
-        choice at all) the LLM's answer."""
+        it, routed on that need: the scorer's relief, else (that need has no relief the
+        scorer may choose, or there is no choice at all) the LLM's answer."""
         router = self.config.router
         if any(t in router.llm_triggers for t in fired):
             return route(fired, False, False, choice, unrelieved, router), False
-        if villager.id not in self._urgent:
+        newly = self._urgent.get(villager.id)
+        if newly is None:
             return None
-        if choice is None or unrelieved:
-            return route((), False, False, choice, unrelieved, router), True
+        bare = tuple(r for r in unrelieved if r in newly)
+        if choice is None or bare:
+            return route((), False, False, choice, bare, router), True
         return Route(SCORER, URGENT), True
 
     def _by_scorer(

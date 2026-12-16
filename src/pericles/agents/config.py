@@ -390,6 +390,8 @@ class AgentConfig:
     intent_text_max_chars: int = 200  # a free-text field of an intention is cut to this
     intent_reason_max_chars: int = 120  # the reason of an intention is cut to this
     intent_give_max_qty: int = 10  # the most items one give intention hands over
+    # value combinations the menu tries per kind with several fields before listing it anyway
+    intent_menu_max_checks: int = 200
     intent_office_max_seats: int = 3  # the most seats an office intention may ask for
     intent_office_pay_max_days: int = 7  # the longest pay period an office intention may name
     # what an office, a contract or a law needs that no intention field names (core has no default)
@@ -456,6 +458,7 @@ def _intent_checks(c: AgentConfig) -> list[tuple[bool, str]]:
         (c.intent_text_max_chars >= 1, "intent_text_max_chars must be at least 1"),
         (c.intent_reason_max_chars >= 1, "intent_reason_max_chars must be at least 1"),
         (c.intent_give_max_qty >= 1, "intent_give_max_qty must be at least 1"),
+        (c.intent_menu_max_checks >= 1, "intent_menu_max_checks must be at least 1"),
         (c.intent_office_max_seats >= 1, "intent_office_max_seats must be at least 1"),
         (c.intent_office_pay_max_days >= 1, "intent_office_pay_max_days must be at least 1"),
         (

@@ -46,7 +46,7 @@ def decide(**over: Any) -> Route:
         "involved": False,
         "periodic_due": False,
         "scorer_choice": CHOICE,
-        "unrelieved": False,
+        "unrelieved": (),
         "config": CONFIG,
     }
     return route(**{**args, **over})
@@ -80,7 +80,7 @@ def test_involved_goes_to_llm() -> None:
 @pytest.mark.req("REQ-AGT-014")
 def test_periodic_due_goes_to_llm() -> None:
     """AC1: a due periodic reconsideration goes to the LLM."""
-    got = decide(periodic_due=True, unrelieved=True, scorer_choice=None)
+    got = decide(periodic_due=True, unrelieved=("eat",), scorer_choice=None)
     assert got == Route("llm", "periodic")
 
 
@@ -88,8 +88,9 @@ def test_periodic_due_goes_to_llm() -> None:
 def test_pressing_without_relief_goes_to_llm() -> None:
     """AC1: a pressing need with no relief the scorer may choose goes to the LLM, whether the
     scorer has nothing to choose or would choose something else (work, say)."""
-    assert decide(unrelieved=True, scorer_choice=None) == Route("llm", "no relief")
-    assert decide(unrelieved=True) == Route("llm", "no relief")
+    assert decide(unrelieved=("eat",), scorer_choice=None) == Route("llm", "no relief: eat")
+    got = decide(unrelieved=("eat", "shelter"))
+    assert got == Route("llm", "no relief: eat, shelter")  # the reason names each need
 
 
 @pytest.mark.req("REQ-AGT-014")

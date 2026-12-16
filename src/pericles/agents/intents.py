@@ -7,6 +7,7 @@ states what an act is, never whether it is allowed.
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
@@ -34,6 +35,10 @@ from pericles.llm.config import LLMConfig
 SELF_INTENTS = frozenset(
     {"eat", "sleep", "shelter", "go_home", "work", "build_my_house", "store", CARRY_ON}
 )
+# Fields whose first value asks least of the planner (one item, one hour): the menu's check
+# that a kind can be done tries only it
+LEAST_FIELDS = ("qty", "hours")
+TEXT_PROBE = "?"  # the stand-in text the menu's check gives a free-text field
 # the kinds of this module, in menu order
 INTENT_KINDS: tuple[str, ...] = (
     "eat",
@@ -150,6 +155,27 @@ def _capped(field: Field, limit: int) -> Field:
     return replace(field, values=tuple(real + [v for v in field.values if v == NONE_VALUE]))
 
 
+def _expands(
+    view: View,
+    villager: Villager,
+    kind: str,
+    fields: Mapping[str, Any],
+    catalog: Catalog,
+    config: AgentConfig,
+) -> Plan | Unexpandable:
+    return expand(view, villager, Intent(kind=kind, fields=dict(fields)), catalog, config)
+
+
+def _probes(field: Field) -> tuple[Any, ...]:
+    """The values of `field` the menu tries: a free-text field one stand-in text, a list
+    field each value alone, a `LEAST_FIELDS` field only its first (least) value."""
+    if field.values is None:
+        return (TEXT_PROBE,)
+    if field.name in LEAST_FIELDS:
+        return field.values[:1]
+    return tuple([v] for v in field.values) if field.many else field.values
+
+
 def _possible(
     view: View,
     villager: Villager,
@@ -157,27 +183,40 @@ def _possible(
     catalog: Catalog,
     config: AgentConfig,
     fields: tuple[Field, ...],
-) -> tuple[tuple[Field, ...], str | None]:
-    """`fields` as far as the step planner can expand `kind` now, or why it cannot: a kind
-    with no field must expand, and a kind with one enum field keeps the values that do. The
-    planner is the one judge, so the menu, the scorer and the plan cannot disagree. Kinds
-    with more fields or free text are left to the planner when chosen: their combinations
-    are too many to try at every decision."""
+) -> tuple[tuple[Field, ...] | None, str | None]:
+    """`fields` as far as the step planner can expand `kind` now (None: leave it out), or
+    why it cannot. The planner is the one judge, so the menu, the scorer and the plan
+    cannot disagree.
+
+    - A kind with no field must expand; else its reason is given.
+    - A kind with one enum field keeps the values that expand.
+    - Any other kind is listed only if one combination of its values expands (`_probes`);
+      its values are not filtered. The search stops at the first that does, and after
+      `intent_menu_max_checks` tries, past which the kind is listed and left to the planner:
+      the menu's cost per kind is bounded."""
     if not fields:
-        found = expand(view, villager, Intent(kind=kind), catalog, config)
+        found = _expands(view, villager, kind, {}, catalog, config)
         return fields, found.reason if isinstance(found, Unexpandable) else None
     field = fields[0]
-    if len(fields) > 1 or field.values is None or field.many:
-        return fields, None
-    kept = tuple(
-        value
-        for value in field.values
-        if isinstance(
-            expand(view, villager, Intent(kind=kind, fields={field.name: value}), catalog, config),
-            Plan,
+    if len(fields) == 1 and field.values is not None and not field.many:
+        kept = tuple(
+            value
+            for value in field.values
+            if isinstance(
+                _expands(view, villager, kind, {field.name: value}, catalog, config), Plan
+            )
         )
-    )
-    return (replace(field, values=kept),), None
+        return (replace(field, values=kept),), None
+    names = [f.name for f in fields]
+    for tried, values in enumerate(itertools.product(*(_probes(f) for f in fields))):
+        if tried >= config.intent_menu_max_checks:
+            return fields, None
+        found = _expands(
+            view, villager, kind, dict(zip(names, values, strict=True)), catalog, config
+        )
+        if isinstance(found, Plan):
+            return fields, None
+    return None, None
 
 
 def menu_for(
@@ -214,10 +253,13 @@ def menu_for(
             continue  # a civic limit is core's, and without a view there is no core config
         fields = _fields_of(kind, catalog, config, view)
         if view is not None:  # without a view (the vocabulary's own tests) nothing expands
-            fields, reason = _possible(view, villager, kind, catalog, config, fields)
+            possible, reason = _possible(view, villager, kind, catalog, config, fields)
             if reason is not None:
                 unavailable[kind] = f"{kind} is not possible now: {reason}"
                 continue
+            if possible is None:
+                continue  # no combination of its values can be done now
+            fields = possible
         fields = tuple(_capped(f, max_values) for f in fields)
         needs_build = kind == "build_my_house" and not catalog.targets["build"]
         if not needs_build and all(f.values is None or f.values for f in fields):

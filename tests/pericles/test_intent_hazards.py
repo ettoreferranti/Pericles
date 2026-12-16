@@ -29,7 +29,7 @@ from pericles.core.nodes import Node
 from pericles.core.state import Villager, WorldState
 from pericles.experiment.defaults import default_config
 from pericles.llm.cache import ResponseCache
-from pericles.llm.fake import FakeBackend
+from pericles.llm.fake import FakeBackend, FakeRule
 from pericles.llm.gateway import FailurePolicy, Gateway
 from pericles.llm.types import ModelSpec, Sampling
 
@@ -311,7 +311,7 @@ def test_a_failed_scorer_intention_is_not_rechosen_in_a_loop(
     state.tick = NOON + 1
     events = prepared(mind, view_of(registry, state))
     assert of_kind(events, "intent_chosen") == []
-    assert mind.asked["a"].why == "no relief"
+    assert mind.asked["a"].why == "no relief: eat"
     mind.asked.clear()
     state.tick = NOON + ticks_for_hours(1, CONFIG.scorer.retry_after_hours)
     record.pending.append("idle")
@@ -499,7 +499,7 @@ def test_hunger_under_a_take_ban_goes_to_the_llm(registry: Registry, make_world:
     take_banned(state)
     mind = routing_mind()
     assert of_kind(prepared(mind, view_of(registry, state)), "intent_chosen") == []
-    assert mind.asked["a"].why == "no relief"
+    assert mind.asked["a"].why == "no relief: eat"
     assert mind.asks == [{"a": ("idle", "need")}]
     state = ana_in(make_world, nodes=BUSHES)
     storehouse(state, {"berries": 5})
@@ -533,7 +533,7 @@ def test_urgent_need_with_no_relief_during_an_llm_intention_asks_the_llm(
     state.villagers["a"].needs["hunger"] = CONFIG.urgent_at["eat"] + 1
     events = prepared(mind, view_of(registry, state))
     assert of_kind(events, "intent_chosen") == []
-    assert mind.asked["a"].why == "no relief"
+    assert mind.asked["a"].why == "no relief: eat"
     assert record.interrupted == watch
 
 
@@ -627,3 +627,178 @@ def test_a_night_has_at_most_one_sleep_bout(
     kinds = night_of(registry, make_world, fatigue)
     assert kinds.count("fell_asleep") <= 1
     assert kinds.count("fell_asleep") == (0 if fatigue == 0.0 else 1)
+
+
+# -- Fix round 1 -----------------------------------------------------------------------------
+
+COLD = {"cold": ACT["shelter"] + 10}
+
+
+def llm_mind(*texts: str, config: AgentConfig = CONFIG) -> IntentMind:
+    """An intention mind whose LLM answers Ana's requests with `texts`, the last repeated."""
+    backend = FakeBackend([FakeRule(tuple(texts), kind="plan", villager="a")])
+    template = load_template(config.intent_template)
+    return IntentMind(
+        "m", gateway(backend).complete_all, ScriptedMind(), config, 7, template, Social(), None
+    )
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_homeless_and_cold_builds_a_house_by_the_scorer(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1/AC2: cold is relieved at home, so for a homeless villager building their house is
+    the relief: the scorer chooses build_my_house, and cold is not unrelieved."""
+    state = ana_in(make_world, COLD, home=None)
+    state.buildings.pop("h0")  # no house with a free bed: shelter cannot be done
+    storehouse(state, {"wood": 20, "stone": 10})
+    view = view_of(registry, state)
+    ana = state.villagers["a"]
+    found = scored(view, ana, catalog_for(view, ana), CONFIG)
+    assert found.choice == Intent(kind="build_my_house", fields={}, reason=SCORER_REASON)
+    assert found.unrelieved == ()
+    mind = routing_mind()
+    chosen = of_kind(prepared(mind, view), "intent_chosen")
+    assert [(c["kind"], c["decided_by"]) for c in chosen] == [("build_my_house", "scorer")]
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_homeless_and_cold_with_nothing_buildable_goes_to_the_llm(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: with no house to move into and none that can be built (the mint needs iron, which
+    can be neither taken nor gathered), cold has no relief: the LLM decides, and the route
+    names the need."""
+    config = replace(CONFIG, house_building="mint")
+    state = ana_in(make_world, COLD, home=None)
+    state.buildings.pop("h0")
+    view = view_of(registry, state, config)
+    ana = state.villagers["a"]
+    assert scored(view, ana, catalog_for(view, ana), config).unrelieved == ("shelter",)
+    mind = routing_mind(config)
+    prepared(mind, view)
+    assert mind.asked["a"].why == "no relief: shelter"
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_no_relief_names_every_unrelieved_need(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1/AC4: the route's reason names the needs with no relief, so analysis can count
+    them by need."""
+    state = ana_in(make_world, {**HUNGRY, **COLD}, home=None)
+    state.buildings.pop("h0")
+    config = replace(CONFIG, house_building="mint")
+    mind = routing_mind(config)
+    prepared(mind, view_of(registry, state, config))
+    assert mind.asked["a"].why == "no relief: eat, shelter"
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_an_urgent_need_the_scorer_can_relieve_goes_first(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: hunger has no relief, but tiredness is urgent and sleep relieves it: the scorer
+    sleeps; the unrelieved hunger does not send this decision to the LLM."""
+    tired = {**HUNGRY, "fatigue": CONFIG.urgent_at["sleep"] + 1}
+    state = ana_in(make_world, tired)
+    mind = routing_mind()
+    chosen = of_kind(prepared(mind, view_of(registry, state)), "intent_chosen")
+    assert [(c["kind"], c["decided_by"]) for c in chosen] == [("sleep", "scorer")]
+    assert mind.asks == []
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_urgent_need_mid_intention_routes_on_the_need_that_fired(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: while an LLM intention runs, tiredness turns urgent and sleep relieves it; hunger
+    is pressing with no relief but did not fire. The scorer's sleep cuts in, not the LLM."""
+    state = ana_in(make_world, {**HUNGRY, "fatigue": CONFIG.urgent_at["sleep"] + 1})
+    mind = routing_mind()
+    watch = Intent(kind="keep_watch", fields={"hours": "2"}, reason="r")
+    plan = Plan(goal="keep_watch", steps=(Step(action="keep_watch"),) * 4, reason="r")
+    mind.records["a"] = Record(
+        planned_tick=NOON - 1,
+        intent=watch,
+        plan=plan,
+        llm_intent=True,
+        above=["eat"],
+    )
+    events = prepared(mind, view_of(registry, state))
+    chosen = of_kind(events, "intent_chosen")
+    assert [(c["kind"], c["why"]) for c in chosen] == [("sleep", "urgent")]
+    assert mind.asks == []
+
+
+@pytest.mark.req("REQ-AGT-014")
+def test_a_failing_llm_does_not_freeze_an_unrelieved_villager(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC3: hungry under a take ban, the LLM answers nothing valid, so the villager rests and
+    is not asked again within fallback_rest_hours. Inside that rest the scorer still acts: a
+    no-relief decision with a scorer choice falls to the scorer (Settled 3), so she works."""
+    state = ana_in(make_world, HUNGRY, nodes=BUSHES)
+    storehouse(state, {"berries": 5})
+    take_banned(state)
+    mind = llm_mind("not json")
+    events = prepared(mind, view_of(registry, state))
+    assert of_kind(events, "mind_fallback")
+    record = mind.records["a"]
+    assert record.rest_until > NOON and record.plan is None
+    state.tick = NOON + 1
+    record.pending.append("idle")
+    events = prepared(mind, view_of(registry, state))
+    chosen = of_kind(events, "intent_chosen")
+    assert [(c["kind"], c["decided_by"], c["why"]) for c in chosen] == [
+        ("work", "scorer", "resting")
+    ]
+    assert record.plan is not None
+    assert mind.decide(view_of(registry, state), state.villagers["a"]) is not None
+
+
+# -- Fix round 1: kinds with several fields --------------------------------------------------
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_take_with_a_full_load_is_not_on_the_menu(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1: a kind with several fields is listed only if some combination of its values
+    expands. Under Ada's full load nothing can be taken; with room, take is listed (its values
+    are not filtered)."""
+    state = ana_in(make_world, HUNGRY, carrying=FULL_OF_WOOD)
+    storehouse(state, {"berries": 5})
+    assert "take" not in kinds(menu_of(registry, state))
+    state.villagers["a"].inventory = Inventory({"wood": 10})
+    menu = menu_of(registry, state)
+    take = menu.option("take")
+    assert take is not None
+    items = {f.name: f.values for f in take.fields}["item"]
+    assert items is not None and "fish" in items  # s0 holds no fish: values are not filtered
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_take_with_no_room_is_unexpandable(registry: Registry, make_world: MakeWorld) -> None:
+    """AC2: the planner gives no take the villager has no room to carry."""
+    state = ana_in(make_world, carrying=FULL_OF_WOOD)
+    storehouse(state, {"berries": 5})
+    view = view_of(registry, state)
+    ana = state.villagers["a"]
+    take = Intent(kind="take", fields={"store": "s0", "item": "berries"}, reason="r")
+    assert expand(view, ana, take, catalog_for(view, ana), CONFIG) == Unexpandable(
+        "no room to carry berries"
+    )
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_the_existence_check_is_bounded(registry: Registry, make_world: MakeWorld) -> None:
+    """AC1: at most `intent_menu_max_checks` combinations are tried per kind; past that the
+    kind is listed and left to the planner, so building the menu stays cheap."""
+    state = ana_in(make_world, carrying=FULL_OF_WOOD)
+    storehouse(state, {"berries": 5, "fish": 5})
+    view = view_of(registry, state)
+    ana = state.villagers["a"]
+    one = replace(CONFIG, intent_menu_max_checks=1)
+    menu = menu_for(view, ana, catalog_for(view, ana), carry_on=False, config=one)
+    assert "take" in kinds(menu)  # one try found nothing, so it is the planner's to judge
+    menu = menu_for(view, ana, catalog_for(view, ana), carry_on=False, config=CONFIG)
+    assert "take" not in kinds(menu)

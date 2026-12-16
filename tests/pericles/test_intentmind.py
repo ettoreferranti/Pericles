@@ -265,7 +265,7 @@ def test_involvement_is_kept_until_the_next_decision(
     ("needs", "planned", "why"),
     [
         ({}, LAST_LLM, "nothing to do"),
-        ({"hunger": ACT["eat"]}, LAST_LLM, "no relief"),
+        ({"hunger": ACT["eat"]}, LAST_LLM, "no relief: eat"),
         ({}, NOON - 6 * 60, "periodic"),
         ({}, NOON - 6 * 60 + 1, "nothing to do"),
     ],
