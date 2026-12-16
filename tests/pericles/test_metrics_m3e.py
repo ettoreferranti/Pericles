@@ -48,12 +48,28 @@ def test_m3e_metrics_rows() -> None:
         chosen(4, "ada", "carry_on", "llm"),
         chosen(5, "ada", "eat", "scorer"),
         chosen(6, "cora", "work", "llm"),
-        at(7, "intent_expanded", actor="ada", kind="eat", steps=[], model="m"),
-        at(8, "intent_failed", actor="ada", kind="talk", fields={}, reason="x", model="m"),
+        at(7, "intent_expanded", actor="ada", kind="talk", steps=[], model="m"),
+        at(8, "intent_rejected", actor="ada", intent="talk", reason="too_far"),
         at(9, "plan_invalid", actor="ada", attempt=0, error="bad", model="m"),
         at(10, "plan_invalid", actor="cora", attempt=0, error="bad", model="m"),
-        at(11, "plan_step", actor="ada", status="failed", reason="too far", index=0),
+        at(
+            11,
+            "plan_step",
+            actor="ada",
+            status="failed",
+            reason="intent_rejected: too_far",
+            index=0,
+        ),
         at(12, "plan_step", actor="ada", status="done", index=1),
+        at(
+            12,
+            "intent_failed",
+            actor="ada",
+            kind="talk",
+            fields={},
+            reason="intent_rejected: too_far",
+            model="m",
+        ),
         at(13, "mind_fallback", actor="bram", reason="r", flagged=False, mode="intent"),
         at(100, "moved", actor="ada"),
     ]
@@ -105,24 +121,93 @@ def test_m3e_rows_cover_unknown_groups_and_empty_logs() -> None:
     assert {r.day for r in m3e_metrics([], GROUPS, per_day=PER_DAY)} == {0}
 
 
+def step(tick: int, actor: str, reason: str, status: str = "failed") -> Event:
+    return at(tick, "plan_step", actor=actor, status=status, reason=reason, index=0)
+
+
+def expanded(tick: int, actor: str, kind: str) -> Event:
+    return at(tick, "intent_expanded", actor=actor, kind=kind, steps=[], model="m")
+
+
+def failed(tick: int, actor: str, kind: str, reason: str) -> Event:
+    return at(tick, "intent_failed", actor=actor, kind=kind, fields={}, reason=reason, model="m")
+
+
+@pytest.mark.req("REQ-EXP-006")
+def test_rejection_causes_are_told_apart() -> None:
+    """AC4 (partial): an engine-refused step of an LLM intention is a mechanical rejection; an
+    emptied store is a world-change failure; an engine-refused step of a scorer intention is a
+    scorer rejection. The engine's refusal is matched by its reason, not by wording."""
+    refusal = "intent_rejected: carry_limit"
+    events = [
+        chosen(1, "ada", "give", "llm"),
+        expanded(1, "ada", "give"),
+        at(2, "intent_rejected", actor="ada", intent="give", reason="carry_limit"),
+        step(3, "ada", refusal),
+        failed(3, "ada", "give", refusal),
+        chosen(10, "ada", "eat", "llm"),
+        expanded(10, "ada", "eat"),
+        step(11, "ada", "store-1 is now empty of berries"),
+        failed(11, "ada", "eat", "store-1 is now empty of berries"),
+        chosen(20, "bram", "eat", "scorer"),
+        expanded(20, "bram", "eat"),
+        at(21, "move_failed", actor="bram", reason="blocked"),
+        step(22, "bram", "move_failed: blocked"),
+        failed(22, "bram", "eat", "move_failed: blocked"),
+        chosen(30, "ada", "talk", "llm"),
+        failed(30, "ada", "talk", "no one to talk to"),  # expansion failed: no step
+    ]
+    found = rows(events)
+    assert of(found, "llama") == {
+        "decisions.llm": 3, "decisions.scorer": 1, "decision_calls": 3,
+        "intents.give": 1, "intents.eat": 2, "intents.talk": 1,
+        "mechanical_rejections": 1, "world_change_failures": 2, "scorer_rejections": 1,
+        "planner_failures": 4, "social_share": 2 / 3,
+    }  # fmt: skip
+
+
+@pytest.mark.req("REQ-EXP-006")
+def test_a_resumed_intention_keeps_its_first_decider() -> None:
+    """AC4 (partial): an LLM intention that the scorer interrupted and that resumes is still
+    the model's: its refused step is mechanical, not a scorer rejection."""
+    events = [
+        chosen(1, "ada", "work", "llm"),
+        chosen(2, "ada", "sleep", "scorer"),
+        expanded(2, "ada", "sleep"),
+        expanded(5, "ada", "work"),  # the resume
+        at(6, "intent_rejected", actor="ada", intent="work", reason="x"),
+        step(7, "ada", "intent_rejected: x"),
+    ]
+    assert of(rows(events), "llama")["mechanical_rejections"] == 1
+
+
 @pytest.mark.req("REQ-EXP-006")
 def test_rejections_and_failures_accumulate_and_only_failed_steps_count() -> None:
     """AC4 (partial): repeated failures add up; done steps and other statuses are no rejection;
     any intent event, or an intent-mode fallback alone, makes a run intent mode."""
     events = [
-        at(1, "intent_failed", actor="ada", kind="eat", fields={}, reason="x", model="m"),
-        at(2, "intent_failed", actor="ada", kind="eat", fields={}, reason="x", model="m"),
-        at(3, "plan_step", actor="ada", status="failed", reason="r", index=0),
-        at(4, "plan_step", actor="ada", status="failed", reason="r", index=0),
+        chosen(0, "ada", "eat", "llm"),
+        expanded(0, "ada", "eat"),
+        failed(1, "ada", "eat", "x"),
+        failed(2, "ada", "eat", "x"),
+        at(2, "intent_rejected", actor="ada", intent="eat", reason="r"),
+        at(3, "plan_step", actor="ada", status="failed", reason="intent_rejected: r", index=0),
+        at(3, "intent_rejected", actor="ada", intent="eat", reason="r"),
+        at(4, "plan_step", actor="ada", status="failed", reason="intent_rejected: r", index=0),
         at(5, "plan_step", actor="ada", status="done", index=0),
         at(6, "plan_step", actor="ada", status="done", index=1),
         at(7, "plan_step", actor="ada", status="done", index=2),
     ]
-    assert of(rows(events), "llama") == {"planner_failures": 2, "mechanical_rejections": 2}
+    assert of(rows(events), "llama") == {
+        "decisions.llm": 1, "decision_calls": 1, "intents.eat": 1,
+        "planner_failures": 2, "mechanical_rejections": 2, "world_change_failures": 2,
+    }  # fmt: skip
     fell = at(1, "mind_fallback", actor="ada", reason="r", flagged=False, mode="intent")
     bad = at(2, "plan_invalid", actor="ada", attempt=0, error="e", model="m")
     assert of(rows([fell, bad]), "llama") == {"mechanical_rejections": 1, "decision_calls": 1}
     scripted = at(1, "mind_fallback", actor="ada", reason="r", flagged=False)
     assert of(rows([scripted, bad]), "llama") == {}  # plan mode: not a rejection
-    expanded = at(1, "intent_expanded", actor="ada", kind="eat", steps=[], model="m")
-    assert of(rows([expanded, bad]), "llama") == {"mechanical_rejections": 1, "decision_calls": 1}
+    assert of(rows([expanded(1, "ada", "eat"), bad]), "llama") == {
+        "mechanical_rejections": 1,
+        "decision_calls": 1,
+    }
