@@ -46,6 +46,8 @@ def vocabulary_only(monkeypatch: pytest.MonkeyPatch) -> None:
     step planner can expand is tested with a whole world (test_intent_hazards)."""
     monkeypatch.setattr(intents, "_possible", lambda *args: (args[-1], None))
     monkeypatch.setattr(intents, "_with_call_refused", lambda view, villager, catalog: catalog)
+    stocked = intents._stocked
+    monkeypatch.setattr(intents, "_stocked", lambda catalog, view: stocked(catalog, None))
 
 
 HOURS = tuple(str(h) for h in range(1, 9))

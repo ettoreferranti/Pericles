@@ -119,9 +119,13 @@ def _fields_of(
     kind: str, catalog: Catalog, config: AgentConfig, view: View | None, villager: Villager
 ) -> tuple[Field, ...]:
     """The fields `kind` takes, each with its valid values from `catalog`. Give's items are
-    the ones `villager` carries (a gift is of what one has); its quantities are not filtered."""
+    the ones `villager` carries (a gift is of what one has); its quantities are not filtered.
+    Take's stores are the visible ones holding an item (`_stocked`), its items what they
+    hold; a store and an item it does not hold may still be paired, and the planner says so."""
     t = catalog.targets
     carried = tuple(i for i in catalog.items if villager.inventory.count(i) > 0)
+    stocked = _stocked(catalog, view)
+    held = {item for contents in stocked.values() for item in contents}
     hours = _enum("hours", hour_values(config))
     text = config.intent_text_max_chars
     qty = count_values(config.intent_give_max_qty)
@@ -131,7 +135,10 @@ def _fields_of(
         "talk": (_enum("person", t["talk"]), Field("about", None, text)),
         "give": (_enum("person", t["give"]), _enum("item", carried), _enum("qty", qty)),
         "court": (_enum("person", t["court"]),),
-        "take": (_enum("store", catalog.stores), _enum("item", catalog.items)),
+        "take": (
+            _enum("store", tuple(stocked)),
+            _enum("item", tuple(i for i in catalog.items if i in held)),
+        ),
         "inspect": (_enum("store", t["inspect"]),),
         "guard": (_enum("building", t["guard"]), hours),
         "patrol": (_enum("building", t["patrol"]), hours),
@@ -149,6 +156,21 @@ def _fields_of(
     if view is not None and kind in CIVIC_KINDS:
         return civic_fields(kind, catalog, config, view.ctx.config)
     return by_kind.get(kind, ())
+
+
+def _stocked(catalog: Catalog, view: View | None) -> dict[str, frozenset[str]]:
+    """The visible stores (`catalog.stores`, in order) that hold an item, with the items each
+    holds, as the planner and executor count a store's contents (`View.held`). Without a view
+    (the vocabulary's own tests) nothing is known of their contents: every store, every item."""
+    if view is None:
+        return {store: frozenset(catalog.items) for store in catalog.stores}
+    buildings = view.state.buildings
+    found = {}
+    for store in catalog.stores:
+        contents = frozenset(i for i, n in view.held(buildings[store]).items() if n > 0)
+        if contents:
+            found[store] = contents
+    return found
 
 
 def _capped(field: Field, limit: int) -> Field:

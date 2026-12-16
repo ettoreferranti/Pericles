@@ -763,8 +763,8 @@ def test_take_with_a_full_load_is_not_on_the_menu(
     registry: Registry, make_world: MakeWorld
 ) -> None:
     """AC1: a kind with several fields is listed only if some combination of its values
-    expands. Under Ada's full load nothing can be taken; with room, take is listed (its values
-    are not filtered)."""
+    expands. Under Ada's full load nothing can be taken; with room, take is listed, with the
+    items its stores hold (Task 15d)."""
     state = ana_in(make_world, HUNGRY, carrying=FULL_OF_WOOD)
     storehouse(state, {"berries": 5})
     assert "take" not in kinds(menu_of(registry, state))
@@ -773,7 +773,7 @@ def test_take_with_a_full_load_is_not_on_the_menu(
     take = menu.option("take")
     assert take is not None
     items = {f.name: f.values for f in take.fields}["item"]
-    assert items is not None and "fish" in items  # s0 holds no fish: values are not filtered
+    assert items == ("berries",)  # s0 holds berries only
 
 
 @pytest.mark.req("REQ-AGT-013")
@@ -1039,3 +1039,41 @@ def test_a_call_goes_to_the_nearest_hall_that_would_take_it(
     assert call_refusal(view, state.villagers["a"], "b2") == (
         "a meeting cannot be called at b2 now (no_model)"
     )
+
+
+# -- Task 15d: take lists only stores that hold something, and what they hold ----------------
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_take_offers_only_stores_that_hold_something_and_their_items(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1 (valid values): Dov's live case, `take` wood from b11 when his prompt showed "Greta's
+    house: nothing (b11)". Take's stores are the visible stores holding an item (others' stores
+    included: whether to take is the model's choice), its items those a listed store holds, as
+    `View.held` counts them; with every visible store empty, take is not on the menu."""
+    state = ana_in(make_world)
+    # the communal house h0, in sight and holding nothing, is Dov's b11
+    state.buildings["h0"] = replace(state.buildings["h0"], origin=Coord(0, 0))
+    storehouse(state, {"berries": 5, "stone": 0})
+    state.buildings["s1"] = Building(
+        "s1", "storehouse", Coord(0, 6), Ownership("communal"), complete=True
+    )
+    state.buildings["s2"] = Building(
+        "s2",
+        "storehouse",
+        Coord(9, 3),
+        Ownership("personal", ("b",)),
+        complete=True,
+        storage=Inventory({"wood": 1}),  # one is enough to take
+    )
+    view = view_of(registry, state)
+    ana = state.villagers["a"]
+    assert {"h0", "s0", "s1", "s2"} <= set(catalog_for(view, ana).stores)
+    take = menu_of(registry, state).option("take")
+    assert take is not None
+    values = {f.name: f.values for f in take.fields}
+    assert values == {"store": ("s0", "s2"), "item": ("berries", "wood")}
+    state.buildings["s0"].storage = Inventory()
+    state.buildings["s2"].storage = Inventory()
+    assert "take" not in kinds(menu_of(registry, state))

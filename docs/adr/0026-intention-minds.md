@@ -395,3 +395,17 @@ Cached replay, 13a's method: llama 82 prompts, 1734–3207 tokens, median 2618; 
 - **REQ-AGT-014 stays Implemented. REQ-EXP-013 stays Implemented.**
 - **REQ-EXP-006** (M4, Accepted): `metrics_m3e` now counts same-tick LLM failures as mechanical, as the first check's ruling asked.
 - M3e is done when REQ-AGT-013 is Implemented. M3 is not done: M3f remains.
+
+### Task 15d (take values, after the third check)
+
+- `take` now lists only the stores the villager can see that hold an item (others' stores included; whether to take is the model's choice), and only items a listed store holds, as `View.held` counts them. With every visible store empty, `take` is not on the menu. The flat schema can still pair a store with an item it does not hold; the planner rejects that pair with its reason.
+- Offline check: an exact cached replay of each third-check run (6546 and 6661 events, as live). At every LLM menu, the menu as shown and the filtered menu were both built on the same view and scanned against it:
+
+  | `take` values inconsistent with the world | llama, before → after | mistral, before → after |
+  |---|---|---|
+  | Store values holding nothing | 183 of 485 → 0 of 302 | 162 of 359 → 0 of 197 |
+  | Item values no listed store holds | 956 of 1105 → 0 of 149 | 686 of 799 → 0 of 113 |
+  | Menus with `take` | 65 of 82 → 65 of 82 | 47 of 66 → 47 of 66 |
+
+  The "before" counts equal the third check's prompt scan.
+- **REQ-AGT-013 → Implemented.** AC1 holds; AC2–AC4 held already.

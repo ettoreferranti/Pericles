@@ -73,7 +73,7 @@ Must · M3 · Implemented
 - Note (M3e): Plan mode only; intent mode uses REQ-AGT-014 (M3e).
 
 ### REQ-AGT-013: Intentions and step planner
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: The LLM decision in intent mode is one intention from a menu of currently possible intentions, each with only its own fields and valid values.
 - AC2: A deterministic planner expands the intention into steps, and every expansion passes the plan checks.
 - AC3: When an intention cannot be expanded or continued, the villager gets `intent_failed` with a reason, and the next prompt states it.
@@ -82,6 +82,7 @@ Must · M3 · Accepted
 - Note (M3e Task 14): the menu now asks the step planner; `eat` makes room under a full load. Accepted until the second live check confirms AC1.
 - Note (M3e second live check): AC1 still does not hold in practice. `go_home`, `store` and `eat` gaps are gone, but the menu offers meeting proposals the engine refuses (`meeting_pending`, `daily_limit`, `cooldown`), gather jobs with no source in reach, and unfiltered multi-field values (`give` items). Stays Accepted until the menu checks these; see ADR-0026 "Second live check".
 - Note (M3e third live check, after Task 15): meeting proposals, gather jobs and `give` values now hold live (0 refused proposals, 0 same-tick gather failures). One gap remains: `take` store and item values are not filtered to what the prompt shows (ruling I3), which gave 1 same-tick failure in 148 LLM decisions. Stays Accepted until `take`'s values are narrowed like `give`'s; see ADR-0026 "Third live check".
+- Note (M3e Task 15d): `take` now lists only the visible stores that hold an item, and only items a listed store holds. Rebuilt over exact replays of the third check, the inconsistent `take` values fall to 0 (from 183 of 485 store values and 956 of 1105 item values for llama, and 162 of 359 and 686 of 799 for mistral). AC1 holds; Implemented. See ADR-0026 "Task 15d".
 
 ### REQ-AGT-014: Router and scorer
 Must · M3 · Implemented
