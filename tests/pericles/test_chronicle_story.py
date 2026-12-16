@@ -2338,3 +2338,67 @@ def test_every_event_kind_has_one_place_in_the_chronicle() -> None:
     assert {"law_forgotten", "topic_proposed", "office_learned", "contract_paid",
             "outcome_rejected"} <= common.IGNORED_KINDS  # fmt: skip
     assert "office_pay" in common.ROUTINE_KINDS
+    assert {"intent_chosen", "intent_failed"} <= common.INTENTION_KINDS  # told, or counted
+    assert "intent_expanded" in common.IGNORED_KINDS
+
+
+def _chosen(
+    by: str, kind: str = "propose_office", reason: str = "we need a guard"
+) -> dict[str, Any]:
+    return {
+        "actor": "ada", "kind": kind, "fields": {}, "reason": reason, "decided_by": by,
+        "why": "menu", "triggers": [], "model": "llama",
+    }  # fmt: skip
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_intent_lines_in_chronicle() -> None:
+    """AC1/AC2: an LLM intention reads "<Name> decided to <kind words>: "<reason>""; a scorer's
+    is routine, counted in the daily summary; a failed one reads "<Name> could not ..."; the
+    expansion is not told; an intent-mode fallback says the villager rested."""
+    log = Log()
+    log.add(1, "intent_chosen", **_chosen("llm"))
+    log.add(1, "intent_expanded", actor="ada", kind="propose_office", steps=[], model="llama")
+    log.add(2, "intent_chosen", **_chosen("scorer", kind="eat", reason="hungry"))
+    log.add(3, "intent_chosen", **_chosen("scorer", kind="eat", reason="hungry"))
+    log.add(4, "intent_failed", actor="bram", kind="give", fields={}, reason="no stock", model="x")
+    days = log.days()
+    told = [(x.kind, x.text) for x in all_lines(days)]
+    assert told == [
+        ("mind", 'Ada decided to propose an office: "we need a guard"'),
+        ("trouble", "Bram could not give something away: no stock"),
+    ]
+    assert [x.who for x in all_lines(days)] == [("ada",), ("bram",)]
+    assert all_lines(days)[0].details == ("why: menu",)
+    assert "followed routine 2 times" in days[0].routine["ada"]
+    assert "Ada decided" not in days[0].routine["ada"]
+    assert "bram" not in days[0].routine
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_fallback_wording_follows_the_mode() -> None:
+    """AC2: a plan-mode fallback goes to the scripted mind; an intent-mode one is a rest."""
+    plan_mode, intent_mode = Log(), Log()
+    plan_mode.add(1, "mind_fallback", actor="ada", reason="backend down", flagged=False)
+    intent_mode.add(
+        1, "mind_fallback", actor="ada", reason="backend down", flagged=False, mode="intent"
+    )
+    (old,) = of_kind(plan_mode.days(), "trouble")
+    (new,) = of_kind(intent_mode.days(), "trouble")
+    assert "fallback to the scripted mind" in old.text
+    assert "scripted" not in new.text
+    assert "1 rest after a failed decision" in new.text and "backend down" in new.text
+
+
+@pytest.mark.req("REQ-EXP-009")
+def test_every_intent_kind_has_words() -> None:
+    """AC2: the kind-words table covers every intention kind, and the mirror equals the agents'."""
+    from pericles.agents.intents import INTENT_KINDS, SELF_INTENTS
+    from pericles.analysis import intent_vocab
+
+    assert intent_vocab.INTENT_KINDS == INTENT_KINDS
+    assert intent_vocab.SELF_INTENTS == SELF_INTENTS
+    odd = Log()
+    odd.add(1, "intent_failed", actor="bram", kind="new_kind", fields={}, reason="r", model="x")
+    assert of_kind(odd.days(), "trouble")[0].text == "Bram could not new kind: r"
+    assert all(words and "_" not in words for words in intent_vocab.KIND_WORDS.values())

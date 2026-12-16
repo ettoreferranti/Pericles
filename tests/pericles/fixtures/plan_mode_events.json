@@ -1,0 +1,199 @@
+[
+ [
+  0,
+  6,
+  "plan_invalid",
+  {
+   "actor": "cora",
+   "attempt": 0,
+   "error": "Invalid JSON: expected ident at line 1 column 2",
+   "model": "fake"
+  }
+ ],
+ [
+  0,
+  7,
+  "plan_made",
+  {
+   "actor": "ada",
+   "goal": "talk",
+   "model": "fake",
+   "reason": "company",
+   "retries": 0,
+   "steps": [
+    {
+     "action": "talk",
+     "item": null,
+     "qty": null,
+     "target": "bram"
+    }
+   ],
+   "template": "plan.v7",
+   "triggers": [
+    "idle"
+   ]
+  }
+ ],
+ [
+  0,
+  8,
+  "plan_made",
+  {
+   "actor": "bram",
+   "goal": "a house",
+   "model": "fake",
+   "reason": "shelter",
+   "retries": 0,
+   "steps": [
+    {
+     "action": "gather",
+     "item": null,
+     "qty": 4,
+     "target": "wood"
+    },
+    {
+     "action": "build",
+     "item": null,
+     "qty": null,
+     "target": "house"
+    }
+   ],
+   "template": "plan.v7",
+   "triggers": [
+    "idle"
+   ]
+  }
+ ],
+ [
+  0,
+  9,
+  "plan_made",
+  {
+   "actor": "cora",
+   "goal": "stock up",
+   "model": "fake",
+   "reason": "winter",
+   "retries": 1,
+   "steps": [
+    {
+     "action": "gather",
+     "item": null,
+     "qty": 6,
+     "target": "berries"
+    },
+    {
+     "action": "store",
+     "item": null,
+     "qty": null,
+     "target": "berries"
+    }
+   ],
+   "template": "plan.v7",
+   "triggers": [
+    "idle"
+   ]
+  }
+ ],
+ [
+  16,
+  0,
+  "plan_step",
+  {
+   "action": "talk",
+   "actor": "ada",
+   "index": 0,
+   "item": null,
+   "model": "fake",
+   "status": "done",
+   "target": "bram"
+  }
+ ],
+ [
+  16,
+  1,
+  "plan_step",
+  {
+   "action": "talk",
+   "actor": "dov",
+   "index": 0,
+   "item": null,
+   "model": "fake",
+   "status": "done",
+   "target": "cora"
+  }
+ ],
+ [
+  136,
+  0,
+  "plan_step",
+  {
+   "action": "rest",
+   "actor": "ada",
+   "index": 0,
+   "item": null,
+   "model": "fake",
+   "status": "done",
+   "target": null
+  }
+ ],
+ [
+  1728,
+  6,
+  "plan_step",
+  {
+   "action": "eat",
+   "actor": "ada",
+   "index": 0,
+   "item": null,
+   "model": "fake",
+   "reason": "no food to eat",
+   "status": "failed",
+   "target": null
+  }
+ ],
+ [
+  2028,
+  7,
+  "plan_step",
+  {
+   "action": "eat",
+   "actor": "dov",
+   "index": 0,
+   "item": null,
+   "model": "fake",
+   "reason": "no food to eat",
+   "status": "failed",
+   "target": null
+  }
+ ],
+ [
+  2475,
+  4,
+  "plan_step",
+  {
+   "action": "eat",
+   "actor": "bram",
+   "index": 0,
+   "item": null,
+   "model": "fake",
+   "reason": "no food to eat",
+   "status": "failed",
+   "target": null
+  }
+ ],
+ [
+  2707,
+  6,
+  "plan_step",
+  {
+   "action": "eat",
+   "actor": "cora",
+   "index": 0,
+   "item": null,
+   "model": "fake",
+   "reason": "no food to eat",
+   "status": "failed",
+   "target": null
+  }
+ ]
+]

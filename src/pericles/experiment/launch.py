@@ -21,6 +21,7 @@ from pericles.analysis.metrics import (
     m3c_metrics,
     m3d_metrics,
 )
+from pericles.analysis.metrics_m3e import m3e_metrics
 from pericles.core.engine import Engine
 from pericles.core.state import WorldState
 from pericles.experiment.config import Experiment, build_world, experiment_from_mapping
@@ -227,4 +228,5 @@ def _write_metrics(session: Session) -> None:
         tick_minutes=calendar.tick_minutes,
         adults=adults,
     )
+    rows += m3e_metrics(events, groups, per_day=calendar.ticks_per_day)
     session.run_dir.write_metrics(rows)

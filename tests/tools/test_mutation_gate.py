@@ -387,3 +387,27 @@ def test_check_judges_all_shards_together(
 
 def test_check_with_a_missing_file_fails(tmp_path: Path) -> None:
     assert main(["check", str(tmp_path / "missing.txt")]) == 1
+
+
+def test_probe_reports_peak(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """AC2 (M3e): `probe <file>` prints the peak memory of mutant generation for one file."""
+    seen: list[Sequence[str]] = []
+
+    def fake(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        seen.append(args)
+        return subprocess.CompletedProcess(list(args), 0, "noise\npeak_mib=1196.4\n", "")
+
+    assert main(["probe", "src/pericles/x.py"], runner=fake, root=tmp_path) == 0
+    assert capsys.readouterr().out == "src/pericles/x.py: 1196 MiB\n"
+    assert seen[0][-2:] == [str(tmp_path), "src/pericles/x.py"]
+    broken = subprocess.CompletedProcess([], 1, "", "boom")
+    assert main(["probe", "x.py"], runner=lambda _a: broken, root=tmp_path) == 1
+    assert "probe of x.py failed (exit 1): boom" in capsys.readouterr().out
+
+
+def test_probe_measures_a_real_file() -> None:
+    """AC2 (M3e): the real child process makes mutants for a small module and reports a size."""
+    from pericles_tools.mutation_gate import _run, probe_peak_mib
+
+    peak = probe_peak_mib("src/pericles/core/events.py", _run, Path.cwd())
+    assert 20 < peak < 3000

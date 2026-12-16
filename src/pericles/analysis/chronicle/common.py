@@ -93,11 +93,14 @@ TROUBLE_KINDS = frozenset(
     }
 )
 STEP_KIND = "plan_step"
+REST_KIND = "mind_rested"  # the trouble category of an intent-mode `mind_fallback`
 STEP_FAILED = "failed"
 # Failure kind -> (label for one, label for many).
 TROUBLE_LABELS: Mapping[str, tuple[str, str]] = {
     "plan_invalid": ("plan rejected", "plans rejected"),
     "mind_fallback": ("fallback to the scripted mind", "fallbacks to the scripted mind"),
+    # an intent-mode `mind_fallback`: no scripted mind exists, the villager rested in place
+    REST_KIND: ("rest after a failed decision", "rests after a failed decision"),
     "intent_rejected": ("action refused", "actions refused"),
     "move_failed": ("move failed", "moves failed"),
     STEP_KIND: ("plan step failed", "plan steps failed"),
@@ -136,8 +139,6 @@ ROUTINE_KINDS = frozenset(
         "couple_failed",
         "estate_stored",
         "office_pay",  # a holder's pay; a shortfall is told (`office_pay_short`)
-        "intent_chosen",  # M3e: counted until the chronicle tells intentions
-        "intent_failed",
     }
 )
 # M3b: thefts, losses, interventions, guarding (kind `crime`) and board posts (kind `board`).
@@ -203,6 +204,11 @@ INSTITUTION_KINDS = (
     | OFFICE_KINDS
     | CONTRACT_KINDS
 )
+# M3e (REQ-EXP-009): an LLM `intent_chosen` and every `intent_failed` are told by `_single`; a
+# scorer's `intent_chosen` is routine, counted in the daily summary as `SCORED_KIND`. The kinds
+# sit here, not in ROUTINE_KINDS, so each has one place; `intent_expanded` is ignored.
+INTENTION_KINDS = frozenset({"intent_chosen", "intent_failed"})
+SCORED_KIND = "intent_chosen"
 IGNORED_KINDS = frozenset(
     {
         "trust_changed",
@@ -238,6 +244,7 @@ STORY_KINDS = (
     | LEARNING_KINDS
     | PROMISE_KINDS
     | MIND_KINDS
+    | INTENTION_KINDS
     | TRADE_KINDS
     | CRIME_KINDS
     | WATCH_KINDS
@@ -254,6 +261,7 @@ ROUTINE_PHRASES: Mapping[str, str] = {
     "couple_proposed": "proposed",
     "moved_in": "moved into a home",
     "office_pay": "was paid for an office",
+    SCORED_KIND: "followed routine",
 }
 MOVE_KIND = "moved"
 WORK_KIND = "work_done"

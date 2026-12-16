@@ -6,6 +6,7 @@ import argparse
 import ast
 import re
 import subprocess
+import sys
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -24,6 +25,27 @@ NO_TESTS_FOUND = "could not find any test case for any mutant"
 RESULT_LINE = re.compile(r"^\s*(\S+__mutmut_\d+): (.+?)\s*$")
 
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
+
+# The child of `probe`: makes mutants for one file in a scratch copy of the project layout and
+# prints its peak resident memory in MiB (macOS reports bytes, Linux KiB). This is the part of
+# `mutmut run` that needs the most memory (the M3d CI fix), so it is measured alone.
+PROBE_PREFIX = "peak_mib="
+PROBE_CHILD = f"""
+import os, resource, shutil, sys, tempfile
+from pathlib import Path
+root, rel = Path(sys.argv[1]).resolve(), sys.argv[2]
+with tempfile.TemporaryDirectory() as scratch:
+    work = Path(scratch)
+    shutil.copy(root / "pyproject.toml", work / "pyproject.toml")
+    (work / rel).parent.mkdir(parents=True)
+    shutil.copy(root / rel, work / rel)
+    (work / "mutants" / rel).parent.mkdir(parents=True)
+    os.chdir(work)
+    from mutmut.__main__ import create_mutants_for_file
+    create_mutants_for_file(Path(rel), Path("mutants") / rel)
+peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+print("{PROBE_PREFIX}" + str(peak / (1048576 if sys.platform == "darwin" else 1024)))
+"""
 
 
 @dataclass(frozen=True)
@@ -149,6 +171,15 @@ def _package_files(root: Path) -> list[Path]:
     return files
 
 
+def probe_peak_mib(path: str, runner: Runner, root: Path) -> float:
+    """Peak memory (MiB) of mutmut's mutant generation for the file `path` (relative to root)."""
+    done = runner([sys.executable, "-c", PROBE_CHILD, str(root), path])
+    for line in done.stdout.splitlines():
+        if line.startswith(PROBE_PREFIX):
+            return float(line.removeprefix(PROBE_PREFIX))
+    raise ValueError(f"probe of {path} failed (exit {done.returncode}): {done.stderr[-500:]}")
+
+
 def main(argv: Sequence[str] | None = None, runner: Runner = _run, root: Path = Path(".")) -> int:
     parser = argparse.ArgumentParser(prog="pericles_tools.mutation_gate")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -161,7 +192,16 @@ def main(argv: Sequence[str] | None = None, runner: Runner = _run, root: Path = 
     )
     check = sub.add_parser("check", help="judge the scores of the results files of all shards")
     check.add_argument("files", nargs="+")
+    probe = sub.add_parser("probe", help="peak memory of mutant generation for one file")
+    probe.add_argument("file", help="a source file, relative to the project root")
     args = parser.parse_args(argv)
+    if args.command == "probe":
+        try:
+            print(f"{args.file}: {probe_peak_mib(args.file, runner, root):.0f} MiB")
+        except ValueError as error:
+            print(f"mutation gate: {error}")
+            return 1
+        return 0
     if args.command == "check":
         return _check(args.files)
     try:

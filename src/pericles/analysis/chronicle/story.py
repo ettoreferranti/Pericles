@@ -37,15 +37,18 @@ from pericles.analysis.chronicle.common import (
     HOUSE,
     IGNORED_KINDS,
     INSTITUTION_KINDS,
+    INTENTION_KINDS,
     MOVE_KIND,
     NATURAL_DEATH_CAUSES,
     NOTE_KINDS,
     OTHER,
     OUTCOME_TAGS,
     PLURAL_SUFFIX,
+    REST_KIND,
     RESTATED_VIA,
     ROUTINE_KINDS,
     ROUTINE_PHRASES,
+    SCORED_KIND,
     SITE_KIND,
     SLEEP_KIND,
     SOMEONE,
@@ -85,8 +88,10 @@ from pericles.analysis.chronicle.institutions import (
     _contract_lines,
     _office_lines,
 )
+from pericles.analysis.chronicle.intents import intention
 from pericles.analysis.chronicle.laws import _institution_lines
 from pericles.analysis.chronicle.load import MINUTES_PER_HOUR, Calendar
+from pericles.analysis.intent_vocab import INTENT_MODE
 from pericles.analysis.metrics import OPPORTUNIST
 from pericles.core.events import Event
 
@@ -459,6 +464,8 @@ def _single(
         phrase, detail = _trade_phrase(ctx, event)
         who = _who(_text(data, "a"), _text(data, "b"))
         return "trade", who, f"{phrase[0].upper()}{phrase[1:]}.", (detail,) if detail else ()
+    if kind in INTENTION_KINDS:
+        return intention(ctx, event)
     if kind == "couple_formed":
         pair = data.get("villagers")
         vids = [str(v) for v in pair] if isinstance(pair, list) else []
@@ -706,7 +713,8 @@ def _failure(ctx: _Ctx, event: Event) -> tuple[str, str, str] | None:
     if kind in ("plan_invalid", "reflection_invalid"):
         return actor, kind, str(data.get("error") or "invalid output")
     if kind == "mind_fallback":
-        return actor, kind, _text(data, "reason") or "no reason given"
+        category = REST_KIND if data.get("mode") == INTENT_MODE else kind
+        return actor, category, _text(data, "reason") or "no reason given"
     words = ctx.reason(_text(data, "reason"))
     if kind == "intent_rejected":
         return actor, kind, f"{_text(data, 'intent') or 'action'}: {words}"
@@ -1142,7 +1150,7 @@ class _Routine:
             return
         key = (self.ctx.calendar.day(event.tick), actor)
         kind = event.kind
-        if kind not in ROUTINE_KINDS:
+        if kind not in ROUTINE_KINDS and kind != SCORED_KIND:
             self.counts[key][OTHER] += 1
         elif kind == WORK_KIND:
             work = _text(event.data, "work")
@@ -1242,7 +1250,7 @@ def narrate(
             if _theft_claim(event):
                 tags += ("crime",)
             lines.append((pos, StoryLine(day, event.tick, kind, who, text, details, tags=tags)))
-        elif event.kind not in STORY_KINDS:
+        elif event.kind not in STORY_KINDS or event.kind == SCORED_KIND:
             routine.add(event)
     lines.sort(key=lambda item: (item[1].tick, item[0]))
     last = calendar.day(ordered[-1].tick)
