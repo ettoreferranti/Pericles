@@ -637,6 +637,8 @@ def test_a_take_forbidden_at_any_store_holding_the_item_rules_the_work_out(
     assert choose(registry, state)[0] == BREAD
     take_law(state, "storehouse")
     assert choose(registry, state)[0] != BREAD
+    state.buildings["s0"].storage = Inventory({"wood": 1})  # a single unit is enough
+    assert choose(registry, state)[0] != BREAD
     state.buildings["s0"].storage = Inventory({"stone": 1})  # holds none of the inputs
     assert choose(registry, state)[0] == BREAD
 
