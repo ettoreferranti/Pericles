@@ -49,11 +49,10 @@ def hall_to_call(view: View, villager: Villager, halls: Sequence[str]) -> str | 
     else the nearest one's refusal. `halls` must not be empty."""
     buildings = view.state.buildings
     ordered = sorted(halls, key=lambda h: (villager.pos.manhattan(buildings[h].origin), h))
-    first: str | None = None
+    refusals = []
     for hall in ordered:
         refusal = call_refusal(view, villager, hall)
         if refusal is None:
             return hall
-        first = first or refusal
-    assert first is not None, "no hall to call a meeting at"
-    return Unexpandable(first)
+        refusals.append(refusal)
+    return Unexpandable(refusals[0])

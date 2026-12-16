@@ -1009,3 +1009,33 @@ def test_a_build_brings_only_what_has_a_source_in_reach(
     state.villagers["a"].inventory = Inventory({"wood": 2})
     found = plan_of(state)
     assert isinstance(found, Plan) and [s.action for s in found.steps] == ["build"]
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_a_call_goes_to_the_nearest_hall_that_would_take_it(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC1/AC2: with a meeting pending at the nearest hall, the call goes to the next one that
+    would take it; with every hall refusing, the reason is the nearest hall's; a refusal core
+    gives no plain words for is named by its code."""
+    from pericles.agents.meeting_call import call_refusal
+    from pericles.core.meetings import Meeting
+
+    state = hall_world(make_world)
+    for hid, at in (("b3", Coord(2, 10)), ("b2", Coord(10, 3))):  # 8 and 7 away
+        state.buildings[hid] = Building(hid, "town_hall", at, Ownership("communal"), complete=True)
+    for hid in ("b1", "b2"):
+        meeting = Meeting.single(f"m-{hid}", "b", "proposal", "x", {}, NOON + 99, hid, ["a"])
+        state.meetings.pending[meeting.id] = meeting
+    found = refusal_of(civic_view(registry, state))
+    assert isinstance(found, Plan) and found.steps[0].target == "b3"
+    state.meetings.pending["m-b3"] = replace(state.meetings.pending["m-b2"], town_hall="b3")
+    assert refusal_of(civic_view(registry, state)) == Unexpandable(
+        "a meeting is already called at b1"
+    )
+    state.meetings.pending.clear()
+    state.villagers["a"].model = None
+    view = civic_view(registry, state)
+    assert call_refusal(view, state.villagers["a"], "b2") == (
+        "a meeting cannot be called at b2 now (no_model)"
+    )

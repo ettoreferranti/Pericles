@@ -227,8 +227,8 @@ def _with_call_refused(view: View, villager: Villager, catalog: Catalog) -> Cata
     """`catalog` with `call_meeting` unavailable, for the engine's reason, when no town hall
     would take `villager`'s call now (`meeting_call`): a meeting is then no venue."""
     meeting = VENUE_ACTIONS[0]
-    halls = catalog.targets.get(meeting, ())
-    if not halls or meeting in catalog.unavailable:
+    halls = catalog.targets.get(meeting)
+    if not halls:  # no town hall: the catalog already says why
         return catalog
     hall = hall_to_call(view, villager, halls)
     if not isinstance(hall, Unexpandable):

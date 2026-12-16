@@ -76,6 +76,20 @@ def test_gather_with_no_source_fails_with_a_reason(
 
 
 @pytest.mark.req("REQ-AGT-004")
+def test_gather_with_a_full_load_is_done_or_fails(
+    registry: Registry, make_world: MakeWorld, rows: list[str], run: Runner
+) -> None:
+    """AC2: with no room for the output, an open-ended gather is done; one with a quantity
+    fails, saying the load is full."""
+    ada = Villager("ada", "Ada", Coord(1, 1), inventory=Inventory({"wood": 15}))  # 30: full
+    state = make_world(rows, [ada], nodes=[Node("n0", "berry_bush", Coord(2, 1), 10)])
+    out, _ = run(state, "ada", Step(action="gather", target="berries"))
+    assert out.done and out.failed is None
+    out, _ = run(state, "ada", Step(action="gather", target="berries", qty=2))
+    assert out.failed == "no room to carry more berries"
+
+
+@pytest.mark.req("REQ-AGT-004")
 def test_eat_carried_food_then_done(
     registry: Registry, make_world: MakeWorld, rows: list[str], run: Runner
 ) -> None:
