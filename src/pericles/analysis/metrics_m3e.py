@@ -51,12 +51,14 @@ def m3e_metrics(events: Sequence[Event], groups: Mapping[str, str], *, per_day: 
     - `intents.<kind>`: every `intent_chosen` by kind, whoever decided;
     - `planner_failures`: `intent_failed`;
     - `mechanical_rejections` (the <5% target's numerator): `plan_invalid` (an invalid model
-      answer) plus the failed steps of LLM-decided intentions that the engine refused;
+      answer), the failed steps of LLM-decided intentions that the engine refused, and the
+      `intent_failed` of an LLM-decided intention in the tick it was chosen (it was offered
+      but impossible) that no such refusal already counted;
     - `decision_calls` (its denominator): the model's answers, valid (`decisions.llm`) or not
       (`plan_invalid`), so `mechanical_rejections / decision_calls` is the rate;
-    - `world_change_failures`: `intent_failed` of LLM-decided intentions that no engine refusal
-      caused: the agent's own re-check (an emptied store, someone gone, a resume that became
-      impossible), reported apart from the target;
+    - `world_change_failures`: `intent_failed` of LLM-decided intentions, after the tick they
+      were chosen, that no engine refusal caused: the agent's own re-check (an emptied store,
+      someone gone, a resume that became impossible), reported apart from the target;
     - `scorer_rejections`: failed steps of scorer-decided intentions that the engine refused.
     A step is an engine refusal when its failed `plan_step` reason equals the reason of an
     `intent_rejected` or `move_failed` event the engine emitted for the actor before it: the
@@ -74,6 +76,7 @@ def m3e_metrics(events: Sequence[Event], groups: Mapping[str, str], *, per_day: 
         str, str
     ] = {}  # actor -> the reason of an engine-refused step, until its intent fails
     decider: dict[tuple[str, str], str] = {}  # (actor, intent kind) -> decided_by
+    chosen_at: dict[tuple[str, str], int] = {}  # (actor, intent kind) -> tick last chosen
     owner: dict[str, str] = {}  # actor -> decider of the intention being run
     for event in events:
         d, kind = event.data, event.kind
@@ -84,6 +87,7 @@ def m3e_metrics(events: Sequence[Event], groups: Mapping[str, str], *, per_day: 
         if kind == "intent_chosen":
             by_llm = d.get("decided_by") == LLM
             decider[actor, str(d["kind"])] = str(d.get("decided_by"))
+            chosen_at[actor, str(d["kind"])] = event.tick
             value[group, "decisions.llm" if by_llm else "decisions.scorer"] += 1
             value[group, f"intents.{d['kind']}"] += 1
             if by_llm:
@@ -93,9 +97,10 @@ def m3e_metrics(events: Sequence[Event], groups: Mapping[str, str], *, per_day: 
             owner[actor] = decider.get((actor, str(d["kind"])), "")
         elif kind == "intent_failed":
             value[group, "planner_failures"] += 1
-            by = decider.get((actor, str(d["kind"])))
-            if by == LLM and caused.pop(actor, None) != d.get("reason"):
-                value[group, "world_change_failures"] += 1
+            key = (actor, str(d["kind"]))
+            if decider.get(key) == LLM and caused.pop(actor, None) != d.get("reason"):
+                offered = chosen_at.get(key) == event.tick  # offered, but impossible
+                value[group, "mechanical_rejections" if offered else "world_change_failures"] += 1
         elif intent_mode and kind == "plan_invalid":
             value[group, "mechanical_rejections"] += 1
             value[group, "decision_calls"] += 1

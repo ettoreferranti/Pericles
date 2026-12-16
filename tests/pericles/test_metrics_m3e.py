@@ -137,7 +137,9 @@ def failed(tick: int, actor: str, kind: str, reason: str) -> Event:
 def test_rejection_causes_are_told_apart() -> None:
     """AC4 (partial): an engine-refused step of an LLM intention is a mechanical rejection; an
     emptied store is a world-change failure; an engine-refused step of a scorer intention is a
-    scorer rejection. The engine's refusal is matched by its reason, not by wording."""
+    scorer rejection; an LLM intention that fails in the tick it was chosen (talk, 30) was
+    offered but impossible, a mechanical rejection. The engine's refusal is matched by its
+    reason, not by wording."""
     refusal = "intent_rejected: carry_limit"
     events = [
         chosen(1, "ada", "give", "llm"),
@@ -161,7 +163,7 @@ def test_rejection_causes_are_told_apart() -> None:
     assert of(found, "llama") == {
         "decisions.llm": 3, "decisions.scorer": 1, "decision_calls": 3,
         "intents.give": 1, "intents.eat": 2, "intents.talk": 1,
-        "mechanical_rejections": 1, "world_change_failures": 2, "scorer_rejections": 1,
+        "mechanical_rejections": 2, "world_change_failures": 1, "scorer_rejections": 1,
         "planner_failures": 4, "social_share": 2 / 3,
     }  # fmt: skip
 
@@ -211,3 +213,35 @@ def test_rejections_and_failures_accumulate_and_only_failed_steps_count() -> Non
         "mechanical_rejections": 1,
         "decision_calls": 1,
     }
+
+
+@pytest.mark.req("REQ-EXP-006")
+def test_an_llm_intention_failing_in_the_tick_it_was_chosen_is_mechanical() -> None:
+    """AC4 (partial): the live `work: berries` case. An LLM intention whose `intent_failed`
+    comes in the tick of its `intent_chosen` was on the menu but impossible: mechanical, not a
+    world change. A tick later it is a world change; a scorer's is neither; an engine refusal
+    in the same tick is counted once; a later choice of the same kind starts a new tick."""
+    out = "no berries source within reach"
+    events = [
+        chosen(5, "ada", "work", "llm"),
+        failed(5, "ada", "work", out),
+        chosen(8, "ada", "work", "llm"),
+        expanded(8, "ada", "work"),
+        failed(9, "ada", "work", out),
+        chosen(12, "bram", "work", "scorer"),
+        failed(12, "bram", "work", out),
+        chosen(20, "ada", "propose_resolution", "llm"),
+        expanded(20, "ada", "propose_resolution"),
+        at(20, "intent_rejected", actor="ada", intent="call_meeting", reason="cooldown"),
+        step(20, "ada", "intent_rejected: cooldown"),
+        failed(20, "ada", "propose_resolution", "intent_rejected: cooldown"),
+        chosen(30, "ada", "work", "scorer"),
+        chosen(31, "ada", "talk", "llm"),
+        failed(31, "ada", "work", out),  # the scorer's work, chosen at 30
+    ]
+    assert of(rows(events), "llama") == {
+        "decisions.llm": 4, "decisions.scorer": 2, "decision_calls": 4,
+        "intents.work": 4, "intents.propose_resolution": 1, "intents.talk": 1,
+        "planner_failures": 5, "mechanical_rejections": 2, "world_change_failures": 1,
+        "social_share": 0.5,
+    }  # fmt: skip
