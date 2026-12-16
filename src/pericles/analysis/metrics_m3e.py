@@ -25,7 +25,9 @@ METRICS = (
 )
 
 
-ENGINE_FAILURES = ("intent_rejected", "move_failed")  # core's refusals the agents watch for
+# core's refusals the agents watch for. `work_interrupted` is not one: by ruling, a failure
+# after it is counted as world change (another villager or the world stopped the work).
+ENGINE_FAILURES = ("intent_rejected", "move_failed")
 
 
 def _engine_reason(event: Event) -> str:

@@ -277,8 +277,8 @@ def test_no_reask_inside_fallback_rest(registry: Registry, make_world: MakeWorld
 
 @pytest.mark.req("REQ-AGT-014")
 def test_scorer_still_acts_inside_fallback_rest(registry: Registry, make_world: MakeWorld) -> None:
-    """Spec Settled 3: the rest stops LLM asks, not the scorer: a moment the scorer may take
-    inside the rest is taken (here, food found), and no scripted rule acts."""
+    """AC3: the fallback rest stops LLM asks, not the scorer (spec Settled 3): a moment the
+    scorer may take inside the rest is taken (here, food found), and no scripted rule acts."""
     state = ana_in(make_world, {"hunger": ACT["eat"] + 20})
     backend = replies("not json")
     mind = intent_mind(backend)
@@ -295,8 +295,9 @@ def test_scorer_still_acts_inside_fallback_rest(registry: Registry, make_world: 
 def test_intent_fallback_never_uses_the_scripted_mind(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """Spec Settled 3: an intent-mode villager with no plan is never handed to the scripted
-    mind (whose opportunist and couple rules would act): the fallback mind is not asked."""
+    """AC3: on LLM failure an intent-mode villager rests and is never handed to the scripted
+    mind (whose opportunist and couple rules would act; spec Settled 3): the fallback mind is
+    not asked."""
 
     class Never(ScriptedMind):
         def decide(self, view: View, villager: Villager) -> Any:
@@ -533,9 +534,9 @@ def test_periodic_waits_for_running_intent(registry: Registry, make_world: MakeW
 def test_stall_guard_does_not_hand_a_scorer_intent_to_the_scripted_mind(
     registry: Registry, make_world: MakeWorld
 ) -> None:
-    """Spec Settled 3: a scorer intention failing at once, within stall_hours of the last LLM
-    decision, gives `intent_failed` and the next decision to the router, never a scripted
-    fallback; an LLM intention that fails at once rests (mode intent)."""
+    """AC3: an LLM intention that fails at once rests (mode intent); a scorer intention
+    failing at once, within stall_hours of the last LLM decision, gives `intent_failed` and
+    the next decision to the router, never a scripted fallback (spec Settled 3)."""
     state = ana_in(make_world, {"hunger": ACT["eat"] + 20})
     state.buildings["s0"] = Building(
         "s0", "storehouse", Coord(6, 6), Ownership("communal"), complete=True,

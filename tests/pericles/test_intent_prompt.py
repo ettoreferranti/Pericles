@@ -265,6 +265,7 @@ def test_laws_and_assembly_are_shown(registry: Registry, make_world: MakeWorld) 
 
 @pytest.mark.req("REQ-AGT-002")
 def test_unknown_sections_follow_the_known_ones() -> None:
-    """A section with no place in the order goes after the known ones, in its own order."""
+    """AC4: section order is fixed, so equal inputs give equal bytes: a section with no
+    place in the order goes after the known ones, in its own order."""
     parts = [Section("Odd", ("a",), 1), Section("Needs", ("b",), 1), Section("Other", ("c",), 1)]
     assert [s.title for s in _ordered(parts)] == ["Needs", "Odd", "Other"]

@@ -216,8 +216,10 @@ def _possible(
 
     - A kind with no field must expand; else its reason is given.
     - A kind with one enum field keeps the values that expand.
-    - Any other kind is listed only if one combination of its values expands (`_probes`);
-      its values are not filtered. The search stops at the first that does, and after
+    - Any other kind is listed only if one combination of its values expands (`_probes`).
+      This check filters no value: `give` and `take` values are filtered before it, from
+      what is carried and what visible stores hold (`_fields_of`); a pairing the planner
+      cannot expand is left to it. The search stops at the first that does, and after
       `intent_menu_max_checks` tries, past which the kind is listed and left to the planner:
       the menu's cost per kind is bounded."""
     if not fields:
