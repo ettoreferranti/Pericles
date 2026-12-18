@@ -275,3 +275,22 @@ def test_max_tax_pct_is_validated(value: int) -> None:
         EngineConfig(max_tax_pct=value)
     assert EngineConfig(max_tax_pct=100).max_tax_pct == 100
     assert EngineConfig(max_tax_pct=1).max_tax_pct == 1
+
+
+@pytest.mark.req("REQ-SOC-008")
+def test_rule_problem_reasons_and_boundaries() -> None:
+    """AC1, AC4: reasons say what is wrong; a quota of 1 a day is valid."""
+    ctx = ctx_for(_registry())
+    assert law_problem(ctx, law(quota(per_day=1))) is None
+    reasons = {
+        "a gather tax cannot have a scope": tax(scope=Scope(building_type="storehouse")),
+        "an office tax needs an office": tax(beneficiary="office"),
+        "a village tax cannot name an office": tax(office="o-1"),
+        "a quota needs an item": quota(item=None),
+        "quota per_day must be at least 1": quota(per_day=0),
+        "tax pct must be in 1..50": tax(pct=51),
+        "a quota rule cannot have pct": quota(pct=10),
+        "a forbid rule cannot have item": Rule("forbid", "take", item="wood"),
+    }
+    for reason, rule in reasons.items():
+        assert law_problem(ctx, law(rule)) == reason
