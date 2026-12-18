@@ -14,12 +14,12 @@ from pericles.core.engine import Engine
 from pericles.core.events import Event, EventSink
 from pericles.core.geometry import Coord
 from pericles.core.intents import Craft, Intent, StartAction
-from pericles.core.inventory import Inventory
+from pericles.core.inventory import Inventory, Tool
 from pericles.core.laws import Law, enact
 from pericles.core.nodes import Node
 from pericles.core.offices import Office
 from pericles.core.state import Villager, WorldState
-from pericles.core.taxes import collect
+from pericles.core.taxes import collect, matching
 
 MakeWorld = Callable[..., WorldState]
 ROWS = ("........", "........", "........", "........")
@@ -345,3 +345,113 @@ def test_tax_carry_round_trips_and_old_snapshots_load_empty(
     assert WorldState.from_dict(data).tax_carry == {"t": {"law-1": {"berries": 30}}}
     del data["tax_carry"]
     assert WorldState.from_dict(data).tax_carry == {}
+
+
+def put_law(state: WorldState, law_id: str, rule: dict[str, Any] | None) -> None:
+    state.laws[law_id] = Law.from_dict(
+        {
+            "id": law_id,
+            "version": 1,
+            "text": "x",
+            "author": "villagers",
+            "enacted_tick": 0,
+            "mode": "by_villagers",
+            "penalty": None,
+            "rule": rule,
+        }
+    )
+
+
+@pytest.mark.req("REQ-SOC-008")
+def test_matching_picks_tax_laws_for_the_act_item_and_scope_oldest_first(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC3: `matching` skips other hooks, other actions, other items and out-of-scope laws,
+    and lists the rest by (id length, id), so law-10 follows law-9."""
+    state = world(make_world)
+    ctx = Context.build(registry, EngineConfig())
+    put_law(state, "law-1", {"hook": "forbid", "action": "gather", "scope": None})
+    put_law(state, "law-2", None)
+    put_law(state, "law-3", tax_rule(action="craft"))
+    put_law(state, "law-4", tax_rule(item="wood"))
+    put_law(state, "law-10", tax_rule())
+    put_law(state, "law-9", tax_rule(item="berries"))
+    put_law(state, "law-11", tax_rule(action="craft", scope={"building_type": "storehouse"}))
+    assert [law.id for law in matching(ctx, state, "gather", None, "berries")] == [
+        "law-9",
+        "law-10",
+    ]
+    assert [law.id for law in matching(ctx, state, "craft", None, "berries")] == ["law-3"]
+
+
+@pytest.mark.req("REQ-SOC-008")
+def test_matching_judges_a_not_may_use_scope_for_the_payer(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC3: a craft tax scoped to places the payer may not use applies at another's store and
+    not at a communal one; without a payer a scoped tax is not judged to apply."""
+    state = world(make_world, others=[Villager("o", "Olu", Coord(5, 3))])
+    ctx = Context.build(registry, EngineConfig())
+    put_law(state, "law-1", tax_rule(action="craft", scope={"not_may_use": True}))
+    theirs = Building("p1", "storehouse", Coord(0, 0), Ownership("personal", ("o",)), complete=True)
+    payer = state.villagers["t"]
+    assert [law.id for law in matching(ctx, state, "craft", theirs, "plank", payer)] == ["law-1"]
+    assert matching(ctx, state, "craft", state.buildings["s0"], "plank", payer) == []
+    assert matching(ctx, state, "craft", theirs, "plank") == []
+
+
+@pytest.mark.req("REQ-SOC-008")
+def test_a_taxed_tool_moves_as_a_tool_and_a_store_owner_sees_no_loss(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC3: of 4 axes made at 50%, two worn axes move as tools into the village store and an
+    owner's view of it shifts by what came in, so it is not found as a gain or loss."""
+    state = world(make_world)
+    ctx = enacted(registry, state, tax_rule(pct=50))
+    state.villagers["t"].inventory.add_tools([Tool("axe", 10), Tool("axe", 90)])
+    sink = EventSink(0)
+    state.villagers["t"].inventory.add_tools([Tool("axe", 50), Tool("axe", 70)])
+    collect(ctx, state, "t", "gather", None, {"axe": 4}, sink)
+    assert [(e.data["qty"], e.data["carry"]) for e in sink.events] == [(2, 0)]
+    assert sorted(t.durability for t in state.buildings["s0"].storage.tools) == [10, 50]
+    assert sorted(t.durability for t in state.villagers["t"].inventory.tools) == [70, 90]
+
+
+@pytest.mark.req("REQ-SOC-008")
+def test_the_share_that_does_not_fit_returns_to_the_payer_as_tools(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC3: with room for one unit in the store, two taxed axes leave one with the payer, who
+    keeps the least worn, and the shortfall says 1."""
+    state = world(make_world, store_wood=299)
+    ctx = enacted(registry, state, tax_rule(pct=100 // 2))
+    state.villagers["t"].inventory.add_tools([Tool("axe", 10), Tool("axe", 90)])
+    sink = EventSink(0)
+    collect(ctx, state, "t", "gather", None, {"axe": 4}, sink)
+    assert [(e.data["qty"], e.data["shortfall"], e.data["carry"]) for e in sink.events] == [
+        (1, 1, 100)
+    ]
+    assert [t.durability for t in state.buildings["s0"].storage.tools] == [10]
+    assert [t.durability for t in state.villagers["t"].inventory.tools] == [90]
+
+
+@pytest.mark.req("REQ-SOC-008")
+def test_an_office_holder_receives_tools_in_hands_then_home_store(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC3: an office tax on axes puts them in the holder's hands up to what they carry, and
+    the rest into their complete home store, as tools, with the owner's view shifted."""
+    ctx, state = office_world(registry, make_world, seat_holder=True)
+    state.villagers["h"].inventory.add(registry, "wood", 14)  # 28 of 30 carried: room for one axe
+    state.buildings["h0"] = Building(
+        "h0", "storehouse", Coord(6, 0), Ownership("personal", ("h",)), complete=True
+    )
+    state.villagers["h"].home = "h0"
+    state.store_seen["h"] = {"h0": {}}
+    state.villagers["t"].inventory.add_tools([Tool("axe", 10), Tool("axe", 20), Tool("axe", 30)])
+    sink = EventSink(0)
+    collect(ctx, state, "t", "gather", None, {"axe": 4}, sink)
+    assert [(e.data["qty"], e.data["to"]) for e in sink.events] == [(2, "h")]
+    assert [t.durability for t in state.villagers["h"].inventory.tools] == [10]
+    assert [t.durability for t in state.buildings["h0"].storage.tools] == [20]
+    assert state.store_seen["h"]["h0"] == {"axe": 1}
