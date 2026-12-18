@@ -15,11 +15,30 @@ from pericles.core.buildings import Building, may_use
 from pericles.core.context import Context
 from pericles.core.events import EventSink
 from pericles.core.intents import Construct, Craft, Deposit, Eat, Intent, StartAction, Take
-from pericles.core.laws import Rule
+from pericles.core.laws import Rule, Scope
 from pericles.core.state import Villager, WorldState
 
 BLOCK = "block"
 FORBIDDEN = "forbidden_by_law"  # the rejection reason is `forbidden_by_law:<law id>`
+
+
+def in_scope(
+    ctx: Context,
+    state: WorldState,
+    scope: Scope | None,
+    villager: Villager,
+    store: Building | None,
+) -> bool:
+    """Whether `villager` acting at `store` is within `scope` (no scope: anywhere)."""
+    if scope is None:
+        return True
+    if store is None:
+        return False
+    if scope.building_type is not None:
+        return store.kind == scope.building_type
+    if scope.building_tag is not None:
+        return scope.building_tag in ctx.registry.buildings[store.kind].tags
+    return scope.not_may_use is True and not may_use(villager, store, state)
 
 
 def _rule_matches(
@@ -36,16 +55,7 @@ def _rule_matches(
         return False
     if rule.action != act:
         return False
-    scope = rule.scope
-    if scope is None:
-        return True
-    if store is None:
-        return False
-    if scope.building_type is not None:
-        return store.kind == scope.building_type
-    if scope.building_tag is not None:
-        return scope.building_tag in ctx.registry.buildings[store.kind].tags
-    return scope.not_may_use is True and not may_use(villager, store, state)
+    return in_scope(ctx, state, rule.scope, villager, store)
 
 
 def _matching(

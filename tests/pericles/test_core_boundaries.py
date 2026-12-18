@@ -117,6 +117,7 @@ ALLOWED_NUMBERS: dict[tuple[str, str, float], str] = {
     ("engine.py", "Engine._cost_field", 2): "index of the field in the cache tuple",
     ("life.py", "<module>", 60): "MINUTES_PER_HOUR, a unit definition",
     ("penalties.py", "<module>", 60): "MINUTES_PER_HOUR, a unit definition",
+    ("taxes.py", "<module>", 100): "PERCENT, hundredths in a whole item: a unit definition",
 }
 # Modules whose literals are parameter defaults or content validation bounds.
 PARAMETER_MODULES = {"config.py", "calendar.py", "content/schema.py"}

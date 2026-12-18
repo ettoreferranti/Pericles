@@ -333,6 +333,9 @@ class WorldState:
     # Communal goals set by meetings (M3d), by id, and the id counter.
     goals: dict[str, Goal] = field(default_factory=dict)
     next_goal: int = 0
+    # Taxes (M3f): the hundredths of an item a payer owes a tax law but has not yet paid, as
+    # payer -> law id -> item -> hundredths. Written to the snapshot only when non-empty.
+    tax_carry: dict[str, dict[str, dict[str, int]]] = field(default_factory=dict)
 
     @classmethod
     def new(
@@ -363,6 +366,15 @@ class WorldState:
         )
 
     def to_dict(self) -> dict[str, Any]:
+        data = self._core_dict()
+        if self.tax_carry:
+            data["tax_carry"] = {
+                payer: {law: dict(sorted(items.items())) for law, items in sorted(by_law.items())}
+                for payer, by_law in sorted(self.tax_carry.items())
+            }
+        return data
+
+    def _core_dict(self) -> dict[str, Any]:
         return {
             "seed": self.seed,
             "tick": self.tick,
@@ -495,6 +507,13 @@ class WorldState:
             next_contract=int(data.get("next_contract", 0)),
             goals={g.id: g for g in (Goal.from_dict(x) for x in data.get("goals", ()))},
             next_goal=int(data.get("next_goal", 0)),
+            tax_carry={
+                str(payer): {
+                    str(law): {str(item): int(n) for item, n in items.items()}
+                    for law, items in by_law.items()
+                }
+                for payer, by_law in data.get("tax_carry", {}).items()
+            },
         )
 
     def digest(self) -> str:

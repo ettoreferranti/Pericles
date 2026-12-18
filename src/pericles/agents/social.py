@@ -587,6 +587,8 @@ class Social:
     ) -> list[str]:
         if event.kind in ("need_critical", "tool_broken"):
             return [vid for vid in about if vid in state.villagers]
+        if event.kind == "tax_collected":  # the payer, and the holder who received
+            return [vid for vid in about if vid in state.villagers]
         if event.kind in ONLY_BY:  # only the villager concerned remembers
             target = str(event.data[ONLY_BY[event.kind]])
             return [target] if target in state.villagers else []

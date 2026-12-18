@@ -222,7 +222,21 @@ def _exchange_text(
             f"for {float(d['hours']):g} h: '{d['reason']}'."
         )
         return text, (str(d["target"]), str(d["by"]))
+    if kind == "tax_collected":
+        return _tax_text(event, name)
     return _office_text(event)
+
+
+def _tax_text(event: Event, name: Callable[[str], str]) -> tuple[str, tuple[str, ...]] | None:
+    """What the payer, and an office holder who received it, remember of a tax taken. A
+    collection that moved nothing is not remembered: nothing was seen to be taken."""
+    d = event.data
+    if int(d["qty"]) == 0:
+        return None
+    paid = f"{name('payer')} paid {d['qty']} {d['item']} in tax under {d['law_id']}"
+    if d["beneficiary"] == "office":
+        return f"{paid} to {name('to')}.", (str(d["payer"]), str(d["to"]))
+    return f"{paid} to the village.", (str(d["payer"]),)
 
 
 VACATED = {

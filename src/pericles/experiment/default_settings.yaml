@@ -170,6 +170,7 @@ agents:
     office_seated: 7                    # the seated villager remembers it
     office_vacated: 6                   # the villager who left the office remembers it
     office_pay_short: 7                 # the holder remembers being paid short
+    tax_collected: 5                    # the payer, and an office holder who received, remember a tax taken
     detained: 8                         # the detainee remembers it
     assembly_report: 7                  # each attendee remembers the assembly's report
     goal_set: 6                         # each attendee remembers a goal the meeting set

@@ -222,6 +222,7 @@ IGNORED_KINDS = frozenset(
         "claim_made",
         "topic_proposed",  # told when its topic is heard, or as a lapse of the assembly
         "office_learned",
+        "tax_collected",  # told by the daily tax line (M3f)
         "contract_paid",  # restated by the period's `contract_fulfilled`
         "outcome_rejected",  # a dialogue outcome dropped for a bad speaker: nothing happened
         "intent_expanded",  # the steps of an intention, told by its `plan_step` events
