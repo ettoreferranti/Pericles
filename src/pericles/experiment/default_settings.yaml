@@ -45,6 +45,7 @@ engine:
   square_radius: 4                      # Manhattan distance from a complete board that counts as the town square
   law_text_max_chars: 200               # a law's text may be at most this long
   law_awareness: known                  # known: villagers learn laws by being told; universal: every adult knows at once
+  max_tax_pct: 50                       # the highest share of an output (percent) a tax law may take
   report_window_hours: 24.0             # a claim within this many hours of a violation can bring its automatic penalty
   witness_radius: 6                     # Manhattan distance within which an awake adult witnesses an act, for automatic penalties
   watch_radius: 12                      # the same for a guard or patroller; must exceed witness_radius

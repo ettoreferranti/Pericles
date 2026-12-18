@@ -55,6 +55,7 @@ Must · M3 · Accepted
 - AC3: `tax` transfers the configured share of matching transfers or production to the beneficiary automatically.
 - AC4: An unknown hook type is rejected when the law is created.
 - Note (M3c): only `forbid` and `penalty` are built in M3c; `tax` and `quota` come later, and the law and penalty formats leave room for them.
+- Note (M3f): M3f builds `tax` (on production: gather, craft) and `quota` (on `take`); taxes on transfers stay for later.
 
 ### REQ-SOC-009: Ground-truth violation detection
 Must · M3 · Accepted
