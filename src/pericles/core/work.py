@@ -152,7 +152,9 @@ def interrupt(
         transfer(ctx.registry, activity.reserved, villager.inventory, item, qty)
     villager.activity = None
     if activity.kind == "take":
-        violations.note_interrupted_take(ctx, state, villager, activity.target, sink)
+        violations.note_interrupted_take(
+            ctx, state, villager, activity.target, activity.ident, activity.qty, sink
+        )
     sink.emit(
         "work_interrupted",
         actor=villager.id,

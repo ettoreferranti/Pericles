@@ -336,6 +336,9 @@ class WorldState:
     # Taxes (M3f): the hundredths of an item a payer owes a tax law but has not yet paid, as
     # payer -> law id -> item -> hundredths. Written to the snapshot only when non-empty.
     tax_carry: dict[str, dict[str, dict[str, int]]] = field(default_factory=dict)
+    # Quotas (M3f): a villager's takes under a quota law today, as villager -> law id ->
+    # [day, qty]; a different day restarts at 0. Written to the snapshot only when non-empty.
+    quota_taken: dict[str, dict[str, list[int]]] = field(default_factory=dict)
 
     @classmethod
     def new(
@@ -371,6 +374,11 @@ class WorldState:
             data["tax_carry"] = {
                 payer: {law: dict(sorted(items.items())) for law, items in sorted(by_law.items())}
                 for payer, by_law in sorted(self.tax_carry.items())
+            }
+        if self.quota_taken:
+            data["quota_taken"] = {
+                villager: {law: list(tally) for law, tally in sorted(by_law.items())}
+                for villager, by_law in sorted(self.quota_taken.items())
             }
         return data
 
@@ -513,6 +521,10 @@ class WorldState:
                     for law, items in by_law.items()
                 }
                 for payer, by_law in data.get("tax_carry", {}).items()
+            },
+            quota_taken={
+                str(villager): {str(law): [int(n) for n in tally] for law, tally in by_law.items()}
+                for villager, by_law in data.get("quota_taken", {}).items()
             },
         )
 
