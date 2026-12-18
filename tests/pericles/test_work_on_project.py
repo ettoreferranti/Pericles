@@ -12,7 +12,7 @@ from test_meeting_soon import llm_world, mind_of, plan_calls
 from pericles.agents import prompt
 from pericles.agents.config import HOURS_PER_DAY, STEERING, AgentConfig, ticks_for_hours
 from pericles.agents.executor import Progress, advance, begin
-from pericles.agents.expand import Unexpandable, expand
+from pericles.agents.expand import Unexpandable, expand, project_sites
 from pericles.agents.intents import ACTIONS_OF, SELF_INTENTS, TEXT, Intent, menu_for
 from pericles.agents.plan import Plan, Step, catalog_for, check_plan
 from pericles.agents.planmind import Record
@@ -27,6 +27,7 @@ from pericles.core.geometry import Coord
 from pericles.core.intents import Construct, MoveTo
 from pericles.core.inventory import Inventory
 from pericles.core.laws import Law, enact
+from pericles.core.nodes import Node
 from pericles.core.state import Activity, Villager, WorldState
 
 MakeWorld = Callable[..., WorldState]
@@ -447,3 +448,69 @@ def test_project_work_hours_is_finite_and_at_most_a_day() -> None:
         with pytest.raises(ValueError, match="project_work_hours"):
             AgentConfig(project_work_hours=bad)
     assert AgentConfig(project_work_hours=float(HOURS_PER_DAY)).project_work_hours == HOURS_PER_DAY
+
+
+def offered_sites(
+    engine: Engine, state: WorldState, memory: dict[str, Memory] | None = None
+) -> tuple[str, ...]:
+    view, ana = view_for(engine, state, memory)
+    return project_sites(view, ana)
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_only_the_site_the_build_would_join_is_offered(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC5: the executor joins the first site of a kind the villager does not avoid, so with two
+    communal mills only that one is offered; a private site first of its kind is joined instead
+    and offers nothing; avoiding the first leaves the second."""
+    state, engine = make(registry, make_world)
+    state.buildings["m2"] = Building("m2", "mill", Coord(8, 8), Ownership("communal"))
+    assert offered_sites(engine, state) == (SITE,)
+    memory = {"a": Memory(avoid={SITE: state.tick + 100})}
+    assert offered_sites(engine, state, memory) == ("m2",)
+    state.buildings["m0"] = Building("m0", "mill", Coord(10, 1), Ownership("personal", ("b",)))
+    assert offered_sites(engine, state) == ()
+    found = plan_of(engine, state, SITE)
+    assert isinstance(found, Unexpandable) and SITE in found.reason
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_the_project_gathers_what_the_stores_lack(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC5: with an empty storehouse and a tree in reach the plan gathers wood, then builds; with
+    a little wood in the storehouse it takes that first and gathers the rest."""
+    state, engine = make(registry, make_world, stock={})
+    state.nodes["t0"] = Node("t0", "tree", Coord(5, 3), 40)
+    plan = plan_of(engine, state)
+    assert isinstance(plan, Plan)
+    assert [(s.action, s.target) for s in plan.steps] == [
+        ("gather", "wood"),
+        ("build", "mill"),
+    ]
+    assert plan.steps[0].qty is not None and plan.steps[0].qty > 0
+    state, engine = make(registry, make_world, stock={"wood": 4})
+    state.nodes["t0"] = Node("t0", "tree", Coord(5, 3), 40)
+    plan = plan_of(engine, state)
+    assert isinstance(plan, Plan)
+    assert [(s.action, s.target) for s in plan.steps[:2]] == [("take", "wood"), ("gather", "wood")]
+    assert plan.steps[0].qty == 4
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_a_full_load_with_nothing_the_site_needs_is_not_offered(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC5: a villager who can carry no more and holds nothing the site needs cannot bring
+    anything, so the project is not offered; one with the site's needs in hand still is."""
+    heavy = {"berries": 10_000}
+    state, engine = make(registry, make_world, carrying=heavy)
+    view, ana = view_for(engine, state)
+    assert ana.inventory.weight(registry) >= engine.context.config.carry_limit
+    found = plan_of(engine, state)
+    assert isinstance(found, Unexpandable) and "brought" in found.reason
+    menu = menu_for(view, ana, catalog_for(view, ana), carry_on=False, config=CONFIG)
+    assert menu.option("work_on_project") is None
+    state, engine = make(registry, make_world, carrying={**heavy, "wood": 1})
+    assert isinstance(plan_of(engine, state), Plan)

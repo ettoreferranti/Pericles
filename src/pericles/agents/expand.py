@@ -27,7 +27,7 @@ from pericles.agents.expand_job import (
 from pericles.agents.intents_base import CARRY_ON, Intent
 from pericles.agents.plan import Catalog, Plan, Step, check_plan
 from pericles.agents.view import View
-from pericles.core.buildings import COMMUNAL, remaining_cost
+from pericles.core.buildings import COMMUNAL, Building, remaining_cost
 from pericles.core.inventory import capacity_for, fits
 from pericles.core.life import MINUTES_PER_HOUR
 from pericles.core.penalties import BROKE_LAW
@@ -75,23 +75,28 @@ def _fetch(
         if amount <= 0:
             continue
         stocked = sum(view.held(b).get(item, 0) for b in view.stores(villager))
-        if partial and 0 < stocked < amount:
-            amount = stocked
         if stocked >= amount:
             steps.append(Step(action="take", target=item, qty=amount))
-        elif item in job.catalog.targets["gather"]:
-            problem = _gather_problem(job, item)
-            if problem is not None and whole:
-                return Unexpandable(problem)
-            if problem is not None:  # a build delivers what it can; this item waits
-                skipped = skipped or problem
-                continue
-            steps.append(Step(action="gather", target=item, qty=amount))
-        elif partial:
-            skipped = skipped or f"no {item} to take or gather"
-            continue
         else:
-            return Unexpandable(f"no {item} to take or gather")
+            took = partial and stocked > 0  # the stores give what they hold, the rest is gathered
+            if took:
+                steps.append(Step(action="take", target=item, qty=stocked))
+                added += registry.items[item].weight * stocked
+                amount -= stocked
+            if item in job.catalog.targets["gather"]:
+                problem = _gather_problem(job, item)
+                if problem is not None and whole:
+                    return Unexpandable(problem)
+                if problem is not None:  # a build delivers what it can; this item waits
+                    skipped = skipped or problem
+                    continue
+                steps.append(Step(action="gather", target=item, qty=amount))
+            elif partial:
+                if not took:
+                    skipped = skipped or f"no {item} to take or gather"
+                continue
+            else:
+                return Unexpandable(f"no {item} to take or gather")
         added += registry.items[item].weight * amount
     if skipped is not None and not steps and not any(villager.inventory.count(i) for i in needs):
         return Unexpandable(skipped)  # nothing to bring and nothing in hand
@@ -227,13 +232,14 @@ def _build_my_house(job: Job) -> Plan | Unexpandable:
 
 
 def project_sites(view: View, villager: Villager) -> tuple[str, ...]:
-    """The village building sites `villager` may work on: the unfinished communal ones it does
-    not avoid, by id."""
-    return tuple(
-        b.id
-        for b in view.sites()
-        if b.ownership.kind == COMMUNAL and not view.avoided(villager, b.id)
-    )
+    """The village building sites `villager` may work on, by id: the unfinished communal ones
+    that the executor's `build` would join, which is the first site of each kind (by id) the
+    villager does not avoid, so a site is never named that the work would not reach."""
+    joined: dict[str, Building] = {}
+    for b in view.sites():
+        if not view.avoided(villager, b.id):
+            joined.setdefault(b.kind, b)
+    return tuple(b.id for b in joined.values() if b.ownership.kind == COMMUNAL)
 
 
 def _work_on_project(job: Job) -> Plan | Unexpandable:
@@ -251,6 +257,8 @@ def _work_on_project(job: Job) -> Plan | Unexpandable:
     fetched = _fetch(job, needs, whole=False, partial=True)
     if isinstance(fetched, Unexpandable):
         return fetched
+    if needs and not fetched and not any(job.villager.inventory.count(i) for i in needs):
+        return Unexpandable(f"nothing the {site.kind} needs can be brought now")
     return job.plan(
         *fetched, Step(action="build", target=site.kind, hours=job.config.project_work_hours)
     )
