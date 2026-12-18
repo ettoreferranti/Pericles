@@ -235,7 +235,7 @@ def _tax_text(event: Event, name: Callable[[str], str]) -> tuple[str, tuple[str,
         return None
     paid = f"{name('payer')} paid {d['qty']} {d['item']} in tax under {d['law_id']}"
     if d["beneficiary"] == "office":
-        return f"{paid} to {name('to')}.", (str(d["payer"]), str(d["to"]))
+        return f"{paid} for the office.", (str(d["payer"]),)
     return f"{paid} to the village.", (str(d["payer"]),)
 
 

@@ -214,7 +214,10 @@ def test_two_taxes_never_take_more_than_was_made(registry: Registry, make_world:
     state.villagers["t"].inventory.remove("berries", 1)
     # 1 made, carries of 50 each: the first tax takes it, the second finds nothing left to take
     events = of(pay(ctx, state, {"berries": 1}), "tax_collected")
-    assert [(e["qty"], e["carry"]) for e in events] == [(1, 0), (0, 100)]
+    assert [(e["qty"], e["carry"], e["shortfall"], e["to"]) for e in events] == [
+        (1, 0, 0, "s0"),
+        (0, 0, 1, None),
+    ]
     assert state.villagers["t"].inventory.count("berries") == 0
 
 
@@ -223,15 +226,15 @@ def test_full_store_leaves_the_share_with_the_payer_as_shortfall(
     registry: Registry, make_world: MakeWorld
 ) -> None:
     """AC3: a store with no room takes nothing; the share stays with the payer as shortfall and
-    the carry is not reduced for it."""
+    the carry still drops by what was due, so no backlog builds."""
     state = world(make_world, store_wood=300)
     ctx = enacted(registry, state, tax_rule(pct=40))
     (event,) = of(pay(ctx, state, {"berries": 5}), "tax_collected")
-    assert (event["qty"], event["to"], event["shortfall"], event["carry"]) == (0, "s0", 2, 200)
+    assert (event["qty"], event["to"], event["shortfall"], event["carry"]) == (0, None, 2, 0)
     assert state.villagers["t"].inventory.count("berries") == 5
     state.buildings["s0"].storage.remove("wood", 1)  # room for exactly one
     (event,) = of(pay(ctx, state, {"berries": 5}), "tax_collected")
-    assert (event["qty"], event["shortfall"], event["carry"]) == (1, 3, 300)
+    assert (event["qty"], event["to"], event["shortfall"], event["carry"]) == (1, "s0", 1, 0)
     assert state.buildings["s0"].storage.count("berries") == 1
 
 
@@ -259,7 +262,7 @@ def test_office_tax_goes_to_the_first_holder_and_without_a_holder_is_shortfall(
     are full; with no holder nothing moves and the whole share is shortfall."""
     ctx, state = office_world(registry, make_world, seat_holder=False)
     (event,) = of(pay(ctx, state, {"berries": 4}), "tax_collected")
-    assert (event["qty"], event["to"], event["shortfall"], event["carry"]) == (0, None, 2, 200)
+    assert (event["qty"], event["to"], event["shortfall"], event["carry"]) == (0, None, 2, 0)
     assert state.villagers["t"].inventory.count("berries") == 4
 
     ctx, state = office_world(registry, make_world, seat_holder=True)
@@ -280,11 +283,11 @@ def test_office_tax_goes_to_the_first_holder_and_without_a_holder_is_shortfall(
     )
     state.villagers["h"].home = "h0"
     (event,) = of(pay(ctx, state, {"berries": 4}), "tax_collected")
-    assert (event["qty"], event["to"], event["shortfall"]) == (2, "h", 0)
+    assert (event["qty"], event["to"], event["shortfall"]) == (2, "h0", 0)
     assert state.buildings["h0"].storage.count("berries") == 2
     state.buildings["h0"].complete = False
     (event,) = of(pay(ctx, state, {"berries": 4}), "tax_collected")
-    assert (event["qty"], event["shortfall"]) == (0, 2)
+    assert (event["qty"], event["to"], event["shortfall"]) == (0, None, 2)
 
 
 @pytest.mark.req("REQ-SOC-008")
@@ -429,7 +432,7 @@ def test_the_share_that_does_not_fit_returns_to_the_payer_as_tools(
     sink = EventSink(0)
     collect(ctx, state, "t", "gather", None, {"axe": 4}, sink)
     assert [(e.data["qty"], e.data["shortfall"], e.data["carry"]) for e in sink.events] == [
-        (1, 1, 100)
+        (1, 1, 0)
     ]
     assert [t.durability for t in state.buildings["s0"].storage.tools] == [10]
     assert [t.durability for t in state.villagers["t"].inventory.tools] == [90]

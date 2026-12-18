@@ -4,7 +4,9 @@ A law with a `tax` rule takes a percentage of what a finished gather or craft pr
 items move at once; what is left over is carried, in hundredths, per payer, law and item
 (`state.tax_carry`) until it reaches a whole item. The share leaves the payer for the
 beneficiary: the village store, or the first holder of the named office (hands, then home store).
-What the beneficiary cannot receive stays with the payer as `shortfall`. A tax is collected in
+The carry drops by every whole item due, moved or not: what the beneficiary cannot receive (a
+full store, no holder) or the payer no longer holds stays with the payer as `shortfall` and is
+not owed again, so no backlog builds. A tax is collected in
 every enforcement mode and is never a violation.
 """
 
@@ -87,11 +89,12 @@ def _apply(
     assert rule is not None and rule.pct is not None
     by_law = state.tax_carry.setdefault(payer.id, {}).setdefault(law.id, {})
     carry = by_law.get(item, 0) + made * rule.pct
-    wanted = min(carry // PERCENT, left, payer.inventory.count(item))
+    due = carry // PERCENT
+    wanted = min(due, left, payer.inventory.count(item))
     tools = payer.inventory.remove(item, wanted) if wanted else []
     to, moved = _receive(ctx, state, rule.beneficiary, rule.office, item, wanted, tools)
     put(ctx.registry, payer.inventory, item, wanted - moved, tools)  # what found no place
-    carry -= moved * PERCENT
+    carry -= due * PERCENT
     _store_carry(state, payer.id, law.id, item, carry)
     sink.emit(
         "tax_collected",
@@ -103,7 +106,7 @@ def _apply(
         beneficiary=rule.beneficiary,
         to=to,
         carry=carry,
-        shortfall=wanted - moved,
+        shortfall=due - moved,
     )
     return moved
 
@@ -130,13 +133,15 @@ def _receive(
     qty: int,
     tools: list[Tool],
 ) -> tuple[str | None, int]:
-    """Hand `qty` of `item` to the beneficiary; return who or what received it (None when
-    nothing could) and how many were received."""
+    """Hand `qty` of `item` to the beneficiary; return where the items landed (the village
+    store's id; for an office the holder's id when any went into their hands, else the id of
+    their home store) and how many were received. Where is None when none were."""
     if beneficiary == VILLAGE:
         store = village_store(ctx, state)
         if store is None:
             return None, 0
-        return store.id, _into_store(ctx, state, store, item, qty, tools)
+        fit = _into_store(ctx, state, store, item, qty, tools)
+        return (store.id if fit else None), fit
     office = None if office_id is None else state.offices.get(office_id)
     holder = next(
         (
@@ -154,7 +159,9 @@ def _receive(
     stored = 0
     if home is not None and home.complete:
         stored = _into_store(ctx, state, home, item, qty - carried, tools)
-    return holder.id, carried + stored
+    if carried:
+        return holder.id, carried + stored
+    return (home.id if stored and home is not None else None), stored
 
 
 def _into_store(

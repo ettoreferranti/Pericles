@@ -63,7 +63,7 @@ def test_office_holder_who_received_the_tax_remembers_it_too(make_world: MakeWor
     """AC3: an office holder who received the share remembers it as well."""
     state = world(make_world)
     found = remembered(state, taxed(beneficiary="office", to="c"))
-    assert found["a"] == ["Ana paid 2 berries in tax under law-3 to Cy."]
+    assert found["a"] == ["Ana paid 2 berries in tax under law-3 for the office."]
     assert found["c"] == found["a"]
     assert found["b"] == []
 
@@ -73,3 +73,18 @@ def test_nothing_taken_is_not_remembered(make_world: MakeWorld) -> None:
     """AC3: a collection that moved nothing leaves no memory."""
     state = world(make_world)
     assert remembered(state, taxed(qty=0, carry=40)) == {"a": [], "b": [], "c": []}
+
+
+@pytest.mark.req("REQ-SOC-008")
+def test_holder_remembers_a_tax_that_went_into_their_home_store(make_world: MakeWorld) -> None:
+    """AC3: when the share landed in the holder's home store (`to` is the store), its owner, the
+    holder, still remembers it."""
+    from pericles.core.buildings import Building, Ownership
+
+    state = world(make_world)
+    state.buildings["h0"] = Building(
+        "h0", "storehouse", Coord(9, 0), Ownership("personal", ("c",)), complete=True
+    )
+    found = remembered(state, taxed(beneficiary="office", to="h0"))
+    assert found["c"] == found["a"] == ["Ana paid 2 berries in tax under law-3 for the office."]
+    assert found["b"] == []
