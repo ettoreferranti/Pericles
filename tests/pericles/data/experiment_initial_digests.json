@@ -1,0 +1,15 @@
+{
+  "baseline.yaml": "7a150b7e0f59ee201a21e57bb37343d6cfa563b8d991abfd26ab256cfa86a9ec",
+  "lean-village-assembly-intent-mistral.yaml": "56a88c6b5b32c73f644826a5807d9418cc2590879c2058b6dc082afefd8fc723",
+  "lean-village-assembly-intent.yaml": "907c06025bfc5c06d7ed7ce0f85becedf4e61ab4677c377705d4b4d577b571a8",
+  "lean-village-assembly-mistral.yaml": "56a88c6b5b32c73f644826a5807d9418cc2590879c2058b6dc082afefd8fc723",
+  "lean-village-assembly.yaml": "907c06025bfc5c06d7ed7ce0f85becedf4e61ab4677c377705d4b4d577b571a8",
+  "lean-village-imposed-mistral.yaml": "0548165eca141bb560e49821cf3d907228126a47143b211c8e00a6fac84d10c1",
+  "lean-village-imposed.yaml": "6f905bdfd28c60b05b51c896e2c8a9c5b4f11dc6a9686766ccd1a8e21f48e2e2",
+  "lean-village-law-mistral.yaml": "0548165eca141bb560e49821cf3d907228126a47143b211c8e00a6fac84d10c1",
+  "lean-village-law.yaml": "6f905bdfd28c60b05b51c896e2c8a9c5b4f11dc6a9686766ccd1a8e21f48e2e2",
+  "lean-village-mistral.yaml": "ffc9bf591c418cb70fee99d15dc133943937b875db5572bb3b124923345f9632",
+  "lean-village.yaml": "47aa6e2149a8e68c921ce4d2e0afec65730a537b14ef0f7d3d739ca411fa2845",
+  "llm-village-mistral.yaml": "555adbeb3ae034f601e1ad41cbfa11233141092a3a4bf052506a4cebafc9fea5",
+  "llm-village.yaml": "df8f616d29bdcfa0ce8554cedf8a2dda9565d6cab4a9f70840153babeebc55da"
+}

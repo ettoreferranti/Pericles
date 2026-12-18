@@ -1,0 +1,69 @@
+# The M3f tax scenario (REQ-EXP-014): the M3e intent twin lean-village-assembly-intent.yaml plus an unfinished
+# communal mill and the goal "Build the mill". Nothing in a prompt says to tax; whether the village
+# funds the mill, by tax, quota or work, is what the run shows.
+# Needs `ollama serve`, `ollama pull llama3.1:8b` and `ollama pull nomic-embed-text`.
+# Replay a recorded run with llm: {cache: replay, cache_from: ../runs/<name>}
+# (paths resolve against this file).
+seed: 1
+packs: [base, lean-pack]
+map:
+  width: 64
+  height: 64
+  bands:
+    - {terrain: water, share: 0.12}
+    - {terrain: fertile_soil, share: 0.18}
+    - {terrain: grass, share: 0.35}
+    - {terrain: forest, share: 0.25}
+    - {terrain: rock, share: 0.10}
+  veins:
+    - {terrain: iron_vein, share: 0.02, host: rock}
+    - {terrain: gold_vein, share: 0.005, host: rock}
+  start_terrain: grass
+  start_radius: 6
+population:
+  - {id: ada, name: Ada, sex: female, age_days: 210, model: llama, skills: {foraging: 20.0}, inventory: {berries: 1}}
+  - {id: bram, name: Bram, sex: male, age_days: 260, model: llama, skills: {woodcutting: 25.0}, inventory: {berries: 1}}
+  - {id: cora, name: Cora, sex: female, age_days: 180, model: llama, skills: {masonry: 20.0}, inventory: {berries: 1}}
+  - {id: dov, name: Dov, sex: male, age_days: 300, model: llama, skills: {woodcutting: 15.0, masonry: 10.0}, inventory: {berries: 1}}
+  - {id: elin, name: Elin, sex: female, age_days: 150, model: llama, skills: {fishing: 20.0}, inventory: {berries: 1}}
+  - {id: fenn, name: Fenn, sex: male, age_days: 140, model: llama, skills: {hunting: 20.0}, inventory: {berries: 1}}
+  - {id: greta, name: Greta, sex: female, age_days: 380, traits: [fearful], skills: {foraging: 30.0}, inventory: {berries: 1}}
+  - {id: hugo, name: Hugo, sex: male, age_days: 220, traits: [], skills: {masonry: 25.0}, inventory: {berries: 1}}
+buildings:
+  # A starting storehouse departs from the M3c baseline on purpose (spec "The communal store",
+  # ADR-0025). The opportunist stays idle while the store holds food (it only acts when no store
+  # it may use holds food). 52 berries is about one village-day: 8 adults x 4.0/h x 24 h / 15.
+  - {kind: board, ownership: communal}
+  - {kind: town_hall, ownership: communal}
+  - {kind: storehouse, ownership: communal, stock: {berries: 52}}
+  - {kind: house, ownership: personal, owner: ada, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: bram, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: cora, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: dov, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: elin, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: fenn, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: greta, stock: {berries: 4}}
+  - {kind: house, ownership: personal, owner: hugo, stock: {berries: 4}}
+  - {kind: mill, ownership: communal, complete: false}  # the scenario's unfinished site; costs more than one villager can carry
+goals: ["Build the mill"]
+engine:
+  town_hall_building: town_hall
+  assembly_enabled: true
+  assembly_every_days: 1
+  village_store_building: storehouse
+agents:
+  # the M3e intent twin (REQ-EXP-013): the M3d assembly config with only mind_mode changed
+  mind_mode: intent
+  drawn_traits: 2
+  house_ownership: personal
+  scripted: {opportunist: true}
+llm:
+  backends:
+    local: {kind: ollama}
+  models:
+    llama: {backend: local, name: "llama3.1:8b"}
+  embedder: {backend: local, name: nomic-embed-text}
+  budget_per_adult_day: 40  # meetings add calls; raised from the default 30 (ADR-0024)
+run:
+  days: 3
+  snapshot_every_days: 1
