@@ -10,7 +10,7 @@ import pytest
 from test_meeting_soon import llm_world, mind_of, plan_calls
 
 from pericles.agents import prompt
-from pericles.agents.config import STEERING, AgentConfig, ticks_for_hours
+from pericles.agents.config import HOURS_PER_DAY, STEERING, AgentConfig, ticks_for_hours
 from pericles.agents.executor import Progress, advance, begin
 from pericles.agents.expand import Unexpandable, expand
 from pericles.agents.intents import ACTIONS_OF, SELF_INTENTS, TEXT, Intent, menu_for
@@ -139,7 +139,12 @@ def test_work_on_project_takes_from_the_storehouse_delivers_and_builds(
         Step(action="build", target="mill", hours=CONFIG.project_work_hours),
     )
     view, ana = view_for(engine, state)
-    assert check_plan(plan, catalog_for(view, ana), CONFIG.max_plan_steps) is None
+    assert (
+        check_plan(
+            plan, catalog_for(view, ana), CONFIG.max_plan_steps, max_build_hours=HOURS_PER_DAY
+        )
+        is None
+    )
     events, failed, finished = drive(engine, state, plan)
     assert failed == []
     assert finished == len(plan.steps)
@@ -408,3 +413,37 @@ def test_a_villager_working_on_the_project_is_made_due_when_the_hours_are_up(
     assert not (record.plan is not None and record.plan.goal == "work_on_project")
     ana.activity = None
     assert not mind.step_due(controller.view(state), ana)  # nothing running, nothing due
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_hours_on_build_are_only_for_the_step_planner(
+    registry: Registry, make_world: MakeWorld
+) -> None:
+    """AC5: a model-written plan (check_plan as plan mode calls it) cannot carry hours on a
+    build; the step planner's plans can, if finite, positive and at most a day."""
+    state, engine = make(registry, make_world)
+    view, ana = view_for(engine, state)
+    catalog = catalog_for(view, ana)
+
+    def build(hours: float) -> Plan:
+        step = Step.model_construct(action="build", target="mill", hours=hours)
+        return Plan.model_construct(goal="g", steps=(step,), reason="r")
+
+    plan = build(2.0)
+    problem = check_plan(plan, catalog, CONFIG.max_plan_steps)
+    assert problem == "steps[0].hours: only detain takes hours"
+    day = float(HOURS_PER_DAY)
+    assert check_plan(plan, catalog, CONFIG.max_plan_steps, max_build_hours=day) is None
+    assert check_plan(build(day), catalog, 8, max_build_hours=day) is None
+    for bad in (float("inf"), float("nan"), day + 0.5, 0.0, -1.0):
+        found = check_plan(build(bad), catalog, 8, max_build_hours=day)
+        assert found is not None and found.startswith("steps[0].hours"), bad
+
+
+@pytest.mark.req("REQ-AGT-013")
+def test_project_work_hours_is_finite_and_at_most_a_day() -> None:
+    """AC5: the setting is bounded as the step planner's plans are."""
+    for bad in (float("inf"), float("nan"), HOURS_PER_DAY + 1.0):
+        with pytest.raises(ValueError, match="project_work_hours"):
+            AgentConfig(project_work_hours=bad)
+    assert AgentConfig(project_work_hours=float(HOURS_PER_DAY)).project_work_hours == HOURS_PER_DAY

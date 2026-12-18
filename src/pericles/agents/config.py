@@ -493,7 +493,10 @@ def _intent_checks(c: AgentConfig) -> list[tuple[bool, str]]:
             "intent_contract_notice_days must not be negative",
         ),
         (_ascending(c.intent_tax_pcts), "intent_tax_pcts must be ascending, unique and at least 1"),
-        (c.project_work_hours > 0, "project_work_hours must be positive"),
+        (
+            math.isfinite(c.project_work_hours) and 0 < c.project_work_hours <= HOURS_PER_DAY,
+            f"project_work_hours must be above 0 and at most {HOURS_PER_DAY}",
+        ),
         (
             _ascending(c.intent_quota_per_day),
             "intent_quota_per_day must be ascending, unique and at least 1",

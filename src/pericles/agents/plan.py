@@ -537,15 +537,21 @@ def _proposed(step: Step) -> dict[str, Any] | None:
     return step.payload
 
 
-def _institution_problem(step: Step, i: int, catalog: Catalog) -> str | None:
+def _institution_problem(
+    step: Step, i: int, catalog: Catalog, max_build_hours: float | None = None
+) -> str | None:
     """Why the office, contract, hours or place of `step` are wrong, or None (M3d)."""
     for name in INSTITUTION_FIELDS:
         owner = FIELD_ACTION[name]
-        timed_build = name == "hours" and step.action == "build"
+        timed_build = name == "hours" and step.action == "build" and max_build_hours is not None
         if getattr(step, name) is not None and step.action != owner and not timed_build:
             if not catalog.institutions:
                 return f"steps[{i}].{name}: no action you can use takes {name}"
             return f"steps[{i}].{name}: only {owner} takes {name}"
+    hours = step.hours  # inf and NaN fail the comparison below, as a day or more does
+    timed = step.action == "build" and hours is not None and max_build_hours is not None
+    if timed and not 0 < hours <= max_build_hours:  # type: ignore[operator]
+        return f"steps[{i}].hours: build takes hours above 0 and at most {max_build_hours:g}"
     if step.action == "resign" and step.office not in catalog.seats:
         return f"steps[{i}].office: resign needs office, one of {_listing(catalog.seats)}"
     if step.action == "terminate_contract" and step.contract not in catalog.contracts:
@@ -566,8 +572,12 @@ def _item_takers(catalog: Catalog) -> str:
     return "only give, fine, confiscate, spend_communal, and take or eat at a store do"
 
 
-def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
-    """None if every step's action and target is in `catalog`; else the first problem."""
+def check_plan(
+    plan: Plan, catalog: Catalog, max_steps: int, *, max_build_hours: float | None = None
+) -> str | None:
+    """None if every step's action and target is in `catalog`; else the first problem.
+    `max_build_hours` is set only by the step planner, whose project builds carry `hours` (at
+    most that many); a model's plan cannot."""
     if len(plan.steps) > max_steps:
         return f"steps: at most {max_steps} steps, got {len(plan.steps)}"
     for i, step in enumerate(plan.steps):
@@ -581,7 +591,7 @@ def check_plan(plan: Plan, catalog: Catalog, max_steps: int) -> str | None:
         problem = (
             _claim_problem(step, i, catalog)
             or _meeting_problem(step, i, catalog)
-            or _institution_problem(step, i, catalog)
+            or _institution_problem(step, i, catalog, max_build_hours)
         )
         if problem is not None:
             return problem

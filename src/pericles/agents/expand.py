@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from functools import partial
 
 from pericles.agents import rules
-from pericles.agents.config import RELIEFS, AgentConfig
+from pericles.agents.config import HOURS_PER_DAY, RELIEFS, AgentConfig
 from pericles.agents.expand_civic import CIVIC_RECIPES
 from pericles.agents.expand_job import (
     Job,
@@ -374,7 +374,9 @@ def expand(
         return Unexpandable(f"{intent.kind} needs {missing.args[0]}")
     if isinstance(found, Unexpandable):
         return found
-    problem = check_plan(found, catalog, config.max_plan_steps)
+    problem = check_plan(
+        found, catalog, config.max_plan_steps, max_build_hours=float(HOURS_PER_DAY)
+    )
     return found if problem is None else Unexpandable(problem)
 
 
