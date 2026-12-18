@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any
 
 from pericles.core.calendar import Calendar
@@ -402,6 +403,11 @@ class AgentConfig:
     intent_contract_duration_days: int | None = None  # a proposed contract's length; None: open
     intent_contract_notice_days: int | None = None  # a proposed contract's notice; None: none
     intent_contract_auto_pay: bool = True  # whether a proposed contract pays by itself
+    # the shares (percent) a tax intention may name, and the daily limits a quota intention may
+    # name; each ascending, unique and positive (a tax pct is at most the engine's max_tax_pct,
+    # checked when an experiment loads)
+    intent_tax_pcts: tuple[int, ...] = (5, 10, 20)
+    intent_quota_per_day: tuple[int, ...] = (2, 5, 10)
 
     def __post_init__(self) -> None:
         problems = _problems(self)
@@ -433,6 +439,11 @@ def _reputation_checks(c: AgentConfig) -> list[tuple[bool, str]]:
             "reputation.hearsay: a weight exceeds opinion_max_delta",
         ),
     ]
+
+
+def _ascending(values: tuple[int, ...]) -> bool:
+    """Whether `values` is not empty, each at least 1 and each greater than the one before."""
+    return bool(values) and values[0] >= 1 and all(a < b for a, b in pairwise(values))
 
 
 def _intent_checks(c: AgentConfig) -> list[tuple[bool, str]]:
@@ -478,6 +489,11 @@ def _intent_checks(c: AgentConfig) -> list[tuple[bool, str]]:
         (
             c.intent_contract_notice_days is None or c.intent_contract_notice_days >= 0,
             "intent_contract_notice_days must not be negative",
+        ),
+        (_ascending(c.intent_tax_pcts), "intent_tax_pcts must be ascending, unique and at least 1"),
+        (
+            _ascending(c.intent_quota_per_day),
+            "intent_quota_per_day must be ascending, unique and at least 1",
         ),
         (0 <= s.night_from < HOURS_PER_DAY, f"scorer.night_from must be in 0..{HOURS_PER_DAY - 1}"),
         (0 <= s.night_to < HOURS_PER_DAY, f"scorer.night_to must be in 0..{HOURS_PER_DAY - 1}"),

@@ -275,6 +275,7 @@ class Catalog:
     candidates: tuple[str, ...] = ()  # the living adults with a model, whom an election may seat
     # False for a plan.v6 or earlier prompt, which has no institutions (see for_template)
     institutions: bool = True
+    store_kinds: tuple[str, ...] = ()  # the building kinds that store, where a quota may apply
 
     def for_template(self, version: str) -> Catalog:
         """This catalog as the plan template `version` presents it."""
@@ -468,6 +469,7 @@ def catalog_for(view: View, villager: Villager, started_today: int = 0) -> Catal
         offices=tuple(o.id for o in known_offices),
         holders=tuple(sorted({h for o in known_offices for h in o.holder_ids()})),
         candidates=tuple(sorted(v.id for v in state.villagers.values() if v.adult and v.model)),
+        store_kinds=tuple(sorted(k for k, b in registry.buildings.items() if b.storage)),
     )
 
 

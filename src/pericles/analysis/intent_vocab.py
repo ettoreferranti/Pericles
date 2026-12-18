@@ -38,6 +38,8 @@ KIND_WORDS: Mapping[str, str] = {
     "attend": "attend a meeting",
     "propose_resolution": "propose a resolution",
     "propose_law": "propose a law",
+    "propose_tax": "propose a tax",
+    "propose_quota": "propose a quota",
     "amend_law": "amend a law",
     "repeal_law": "repeal a law",
     "propose_office": "propose an office",

@@ -174,6 +174,8 @@ def test_every_expansion_passes_check_plan(registry: Registry, make_world: MakeW
     assert set(chosen) == set(INTENT_KINDS)
     # the first get_item equals the first give_item, which core rejects as a contract
     chosen["propose_contract"]["get_item"] = NONE_VALUE
+    # the first office is not the village's to name
+    chosen["propose_tax"]["office"] = NONE_VALUE
     for kind, fields in chosen.items():
         if kind == CARRY_ON:
             continue

@@ -27,7 +27,7 @@ from pericles.agents.plan import Catalog, Plan, Step
 from pericles.agents.view import View
 from pericles.core.content.schema import ActionDef
 from pericles.core.state import Villager
-from pericles.core.violations import _rule_matches
+from pericles.core.violations import _rule_matches, quota_over
 
 SCORER_REASON = "scorer"  # the label of an intention the scorer chose, not a parameter
 EAT, SLEEP, SHELTER = RELIEFS
@@ -173,32 +173,61 @@ def _take_stores(view: View, villager: Villager, step: Step) -> list[str | None]
     return held or [None]
 
 
-def _acts(view: View, villager: Villager, plan: Plan) -> Iterable[tuple[str, str | None]]:
-    """The (core act, store id) each step of `plan` does. Eating from a store is a take
-    first. A take names its store, or names only its item and may take from every usable
-    store holding it (`_take_stores`). A store step names no store, so it gives one act for
-    every store it may use; acts at a node or a building the step does not name carry no
-    store."""
+@dataclass(frozen=True)
+class Act:
+    """One act a plan does: the core act, the store it is at, and for a take the item and how
+    many (the quantity a quota counts)."""
+
+    name: str
+    store: str | None = None
+    item: str | None = None
+    qty: int = 1
+
+
+def _takes(view: View, villager: Villager, step: Step) -> Iterable[Act]:
+    """The takes of a take or eat step: one per store it may take from. A step naming only
+    its item takes that item; one naming a store and an item takes that item there. Eating
+    takes one unit."""
+    item = step.item if step.item is not None else str(step.target)
+    qty = 1 if step.action == "eat" else step.qty or 1
+    for store in _take_stores(view, villager, step):
+        yield Act("take", store, item, qty)
+
+
+def _acts(view: View, villager: Villager, plan: Plan) -> Iterable[Act]:
+    """The acts each step of `plan` does. Eating from a store is a take first. A take names
+    its store, or names only its item and may take from every usable store holding it
+    (`_take_stores`). A store step names no store: the executor picks one with room, so it
+    gives one act for every store it may use; acts at a node or a building the step does not
+    name carry no store."""
     for step in plan.steps:
         if step.action == "eat" and step.target is not None:
-            yield from (("take", store) for store in _take_stores(view, villager, step))
+            yield from _takes(view, villager, step)
         if step.action == "take":
-            yield from (("take", store) for store in _take_stores(view, villager, step))
+            yield from _takes(view, villager, step)
         elif step.action == "store":
-            # the step names no store: the executor picks one with room, so judge each
             rooms: list[str | None] = [b.id for b in view.stores(villager) if view.room(b) > 0]
-            yield from (("deposit", room) for room in rooms or [None])
+            yield from (Act("deposit", room) for room in rooms or [None])
         else:
-            yield step.action, None
+            yield Act(step.action)
 
 
 def forbidden(view: View, villager: Villager, plan: Plan) -> bool:
-    """Whether a step of `plan` is an act a law `villager` knows forbids, by core's own test
-    of a rule against an act (so a scope is read as core reads it)."""
-    rule_laws = [law.rule for law in view.known_laws(villager) if law.rule is not None]
-    for act, store_id in _acts(view, villager, plan):
-        store = view.state.buildings.get(store_id) if store_id is not None else None
-        if any(_rule_matches(view.ctx, view.state, r, villager, act, store) for r in rule_laws):
+    """Whether a step of `plan` is an act a law `villager` knows forbids, or a take that
+    would take a known quota law's limit for the day past it, by core's own tests (so a scope
+    is read as core reads it)."""
+    laws = view.known_laws(villager)
+    rule_laws = [law.rule for law in laws if law.rule is not None]
+    for act in _acts(view, villager, plan):
+        store = view.state.buildings.get(act.store) if act.store is not None else None
+        if any(
+            _rule_matches(view.ctx, view.state, r, villager, act.name, store) for r in rule_laws
+        ):
+            return True
+        if act.name == "take" and any(
+            quota_over(view.ctx, view.state, villager, law, store, act.item, act.qty)
+            for law in laws
+        ):
             return True
     return False
 

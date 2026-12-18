@@ -328,6 +328,14 @@ def _check_witness_radii(engine: EngineConfig, agents: AgentConfig) -> None:
             raise ExperimentError(f"engine.{name} must equal agents.{name}")
 
 
+def _check_tax_pcts(engine: EngineConfig, agents: AgentConfig) -> None:
+    """A tax share the menu offers must be one core accepts."""
+    if agents.intent_tax_pcts[-1] > engine.max_tax_pct:
+        raise ExperimentError(
+            f"agents.intent_tax_pcts: at most engine.max_tax_pct {engine.max_tax_pct}"
+        )
+
+
 def _check_agents(agents: AgentConfig, registry: Registry) -> None:
     for name, attribute in (("house_building", "housing"), ("store_building", "storage")):
         kind = getattr(agents, name)
@@ -593,6 +601,7 @@ def experiment_from_mapping(raw: object, base_dir: Path) -> Experiment:
         _check_agents(agents, registry)
         _check_engine(engine, registry)
         _check_witness_radii(engine, agents)
+        _check_tax_pcts(engine, agents)
         params = _map(raw["map"], registry, engine)
         population = _population(raw["population"], registry, engine)
         _check_models(population, engine, llm)
