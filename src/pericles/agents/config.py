@@ -408,6 +408,8 @@ class AgentConfig:
     # checked when an experiment loads)
     intent_tax_pcts: tuple[int, ...] = (5, 10, 20)
     intent_quota_per_day: tuple[int, ...] = (2, 5, 10)
+    # how long a villager works on a village building site once its materials are delivered
+    project_work_hours: float = 2.0
 
     def __post_init__(self) -> None:
         problems = _problems(self)
@@ -491,6 +493,7 @@ def _intent_checks(c: AgentConfig) -> list[tuple[bool, str]]:
             "intent_contract_notice_days must not be negative",
         ),
         (_ascending(c.intent_tax_pcts), "intent_tax_pcts must be ascending, unique and at least 1"),
+        (c.project_work_hours > 0, "project_work_hours must be positive"),
         (
             _ascending(c.intent_quota_per_day),
             "intent_quota_per_day must be ascending, unique and at least 1",

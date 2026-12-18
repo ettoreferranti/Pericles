@@ -88,6 +88,13 @@ class Invitee(Protocol):
 
 
 @runtime_checkable
+class Timed(Protocol):
+    """A planner whose villagers move on when the hours of the work they are at are up."""
+
+    def step_due(self, view: View, villager: Villager) -> bool: ...
+
+
+@runtime_checkable
 class Talker(Protocol):
     """A planner whose villagers can ask to talk (REQ-SOC-001)."""
 
@@ -191,7 +198,12 @@ class Controller:
             if state.tick < memory.idle_until:
                 continue
             busy = villager.path or villager.activity is not None
-            if busy and not view.urgent(villager) and not self._meeting_soon(view, villager):
+            if (
+                busy
+                and not view.urgent(villager)
+                and not self._meeting_soon(view, villager)
+                and not self._step_due(view, villager)
+            ):
                 continue
             due.append(villager)
         if self._reflecting(state.tick):
@@ -292,6 +304,11 @@ class Controller:
         """Whether `villager`'s planner would fire `meeting_soon` for them now."""
         planner = self.minds.get(villager.model or "") if villager.adult else None
         return isinstance(planner, Invitee) and planner.meeting_soon_due(view, villager)
+
+    def _step_due(self, view: View, villager: Villager) -> bool:
+        """Whether `villager`'s planner says the hours of the work they are at are up."""
+        planner = self.minds.get(villager.model or "") if villager.adult else None
+        return isinstance(planner, Timed) and planner.step_due(view, villager)
 
     def _idle_until(self, tick: int, villager: Villager) -> int:
         """When a villager with nothing to do is asked again: after `idle_ticks`, but next tick

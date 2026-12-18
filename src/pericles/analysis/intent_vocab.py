@@ -21,6 +21,7 @@ KIND_WORDS: Mapping[str, str] = {
     "go_home": "go home",
     "work": "work",
     "build_my_house": "build a house",
+    "work_on_project": "work on the village project",
     "store": "store goods",
     "carry_on": "carry on",
     "talk": "talk to someone",

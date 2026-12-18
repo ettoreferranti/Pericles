@@ -576,6 +576,20 @@ class PlanMind:
         record = self.records.get(villager.id, Record())
         return view.tick >= record.fallback_until and bool(self._soon(view, villager, record))
 
+    def step_due(self, view: View, villager: Villager) -> bool:
+        """Whether the villager's step is a project's build whose hours are up while the work
+        goes on: the controller makes a working villager due for it, as the plan then moves on."""
+        record = self.records.get(villager.id)
+        if record is None or record.plan is None or villager.activity is None:
+            return False
+        if view.tick < record.fallback_until or record.index >= len(record.plan.steps):
+            return False
+        step, progress = record.plan.steps[record.index], record.progress
+        if step.action != "build" or step.hours is None or not progress.issued:
+            return False
+        hours = ticks_for_hours(view.ctx.config.calendar.tick_minutes, step.hours)
+        return view.tick >= progress.base + hours
+
     # -- Planning ----------------------------------------------------------------------
 
     def _routine(

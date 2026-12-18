@@ -48,6 +48,7 @@ def vocabulary_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(intents, "_with_call_refused", lambda view, villager, catalog: catalog)
     stocked = intents._stocked
     monkeypatch.setattr(intents, "_stocked", lambda catalog, view: stocked(catalog, None))
+    monkeypatch.setattr(intents, "_sites", lambda view, villager: ())
 
 
 HOURS = tuple(str(h) for h in range(1, 9))

@@ -642,8 +642,21 @@ def _contracts(view: View, villager: Villager) -> Section:
     return Section("Your contracts", lines, CONTRACTS)
 
 
+def village_sites(view: View) -> tuple[str, ...]:
+    """The unfinished communal building sites, each with what it still needs: plain facts."""
+    lines = []
+    for b in view.sites():
+        if b.ownership.kind != COMMUNAL:
+            continue
+        missing = remaining_cost(b, view.ctx.registry)
+        built = f"site needing {_bundle(dict(missing))}" if missing else "site ready to build"
+        lines.append(f"- {b.kind} {b.id}: {built}")
+    return tuple(lines)
+
+
 def _village_goals(view: View) -> Section:
-    lines = tuple(f"- {g.id} (day {_day(view, g.tick)}): {g.text}" for g in view.goals())
+    goals = tuple(f"- {g.id} (day {_day(view, g.tick)}): {g.text}" for g in view.goals())
+    lines = goals + village_sites(view)
     return Section("Village goals", lines, VILLAGE_GOALS)
 
 

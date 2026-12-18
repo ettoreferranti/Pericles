@@ -277,6 +277,7 @@ agents:
   intent_contract_auto_pay: true        # whether a proposed contract pays by itself
   intent_tax_pcts: [5, 10, 20]          # the shares (percent) a tax intention may name; at most engine.max_tax_pct
   intent_quota_per_day: [2, 5, 10]      # the daily limits a quota intention may name
+  project_work_hours: 2.0               # hours a villager works on a village building site once its materials are in
 
 # LLM gateway (ADR-0017 §9). An experiment adds backends, models and assign.
 llm:

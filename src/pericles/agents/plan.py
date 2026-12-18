@@ -90,7 +90,8 @@ PERMISSION_OF = {
     "spend_communal": "spend_communal",
 }
 NO_OFFICE = "you hold no office that allows it"
-# The one action that takes each new field
+# The one action that takes each new field (`hours` is also the length of a project's `build`,
+# which only the step planner writes: the plan templates do not offer it)
 FIELD_ACTION = {
     "office": "resign",
     "contract": "terminate_contract",
@@ -540,7 +541,8 @@ def _institution_problem(step: Step, i: int, catalog: Catalog) -> str | None:
     """Why the office, contract, hours or place of `step` are wrong, or None (M3d)."""
     for name in INSTITUTION_FIELDS:
         owner = FIELD_ACTION[name]
-        if getattr(step, name) is not None and step.action != owner:
+        timed_build = name == "hours" and step.action == "build"
+        if getattr(step, name) is not None and step.action != owner and not timed_build:
             if not catalog.institutions:
                 return f"steps[{i}].{name}: no action you can use takes {name}"
             return f"steps[{i}].{name}: only {owner} takes {name}"

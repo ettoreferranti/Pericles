@@ -168,7 +168,12 @@ def test_every_expansion_passes_check_plan(registry: Registry, make_world: MakeW
     """AC3 (no mechanical errors): in a world where every option is offered, each kind with the
     first menu value of every field expands to a plan that check_plan accepts, and each civic
     payload passes core's payload check (with Ana as proposer)."""
-    view, ana, catalog = setting(registry, make_world)
+    state = world(registry, make_world)
+    # an unfinished village mill, the storehouse holding what it needs
+    state.buildings["m1"] = Building("m1", "mill", Coord(16, 8), Ownership("communal"))
+    view = view_of(registry, state)
+    ana = state.villagers["a"]
+    catalog = catalog_for(view, ana)
     ana.inventory.add(registry, "hide", 1)  # something to store: the berries are her day's food
     chosen = first_values(view, ana, catalog)
     assert set(chosen) == set(INTENT_KINDS)
