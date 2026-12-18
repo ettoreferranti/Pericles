@@ -299,6 +299,12 @@ def test_law_line_states_tax_and_quota_terms(registry: Registry, make_world: Mak
     assert prompt._law_line(view, scoped) == (
         f"{head}W. (at most 5 wood a day from storehouse){tail}"
     )
+    tagged = _law(Rule("quota", "take", Scope(building_tag="store"), "wood", per_day=5), "W.")
+    assert "(at most 5 wood a day from buildings tagged store)" in prompt._law_line(view, tagged)
+    shut = _law(Rule("quota", "take", Scope(not_may_use=True), "wood", per_day=5), "W.")
+    assert "from stores the villager may not use)" in prompt._law_line(view, shut)
+    gone = _law(Rule("tax", "craft", None, None, 20, "office", "office-99"))
+    assert "crafted for office-99)" in prompt._law_line(view, gone)
     forbid = _law(Rule("forbid", "take"), "No taking.")
     assert prompt._law_line(view, forbid) == f"{head}No taking.{tail}"
 
