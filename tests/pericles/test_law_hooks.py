@@ -294,3 +294,21 @@ def test_rule_problem_reasons_and_boundaries() -> None:
     }
     for reason, rule in reasons.items():
         assert law_problem(ctx, law(rule)) == reason
+
+
+@pytest.mark.req("REQ-SOC-008")
+@pytest.mark.parametrize(
+    ("rule", "reason"),
+    [
+        (tax(item=["berries"]), "tax item must be text"),
+        (quota(item={"a": 1}), "quota item must be text"),
+        (tax(beneficiary="office", office=["o"]), "tax office must be text"),
+        (tax(beneficiary=["village"]), "tax beneficiary must be text"),
+        (tax(pct=True), "tax pct must be a whole number"),
+        (quota(per_day=True), "quota per_day must be a whole number"),
+    ],
+)
+def test_wrongly_typed_hook_fields_are_a_problem_not_a_crash(rule: Rule, reason: str) -> None:
+    """AC1: each hook has a defined schema; model-written fields of the wrong type are
+    rejected with a reason, never an exception."""
+    assert law_problem(ctx_for(_registry()), law(rule)) == reason

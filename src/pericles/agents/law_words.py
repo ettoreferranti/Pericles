@@ -38,7 +38,9 @@ def terms(rule: Mapping[str, Any] | None, office_name: Callable[[str], str]) -> 
         item = rule.get("item") or EVERYTHING
         office = rule.get("office")
         to = VILLAGE_STORE if office is None else office_name(str(office))
-        return f"takes {rule['pct']}% of {item} {SOURCE_WORDS[rule['action']]} for {to}"
+        where = rule.get("scope")
+        in_store = "" if where is None else f" in {_store(where)}"
+        return f"takes {rule['pct']}% of {item} {SOURCE_WORDS[rule['action']]}{in_store} for {to}"
     if rule["hook"] == QUOTA_HOOK:
         return f"at most {rule['per_day']} {rule['item']} a day from {_store(rule.get('scope'))}"
     return None

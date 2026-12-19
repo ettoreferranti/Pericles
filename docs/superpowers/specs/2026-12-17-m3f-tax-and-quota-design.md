@@ -1,5 +1,13 @@
 # M3f — Tax and quota (design)
 
+Status note (amended 2026-12-19, see ADR-0027): the live check's pass rule (§8 Live check) was
+not met. On 2026-12-18 the user chose to record that and close M3f, carrying the behaviour goal
+(villagers setting a tax) to M3g. Two points of the body differ from what was built: the
+starting mill is recorded by its site and goal only, with no `project_placed` and no board
+notice (ADR-0027 decision 7); and the attendance fix (§7) cuts the agent-side rest
+`Record.rest_until` (the rest after an LLM failure), not the controller's `Memory.idle_until`.
+The body below is unchanged.
+
 Status: approved 2026-12-17. Milestone M3 (Society), part f. Closes REQ-SOC-008. The rest of the
 old M3f list moves to **M3g**: ban and exile (REQ-SOC-014 AC2–AC3), the LLM judge
 (REQ-SOC-009 AC3) and the sanctions section of the prompt (REQ-AGT-011). M3 is done after M3g.

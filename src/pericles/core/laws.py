@@ -248,8 +248,20 @@ def _rule_problem(ctx: Context, rule: Rule) -> str | None:
     return None
 
 
+_TEXT_KEYS = ("item", "beneficiary", "office")
+_COUNT_KEYS = ("pct", "per_day")
+
+
 def _hook_problem(ctx: Context, rule: Rule) -> str | None:
     """What is wrong with the fields `rule`'s hook takes or must not take."""
+    for key in _TEXT_KEYS:
+        value: object = getattr(rule, key)
+        if value is not None and not isinstance(value, str):
+            return f"{rule.hook} {key} must be text"
+    for key in _COUNT_KEYS:
+        value = getattr(rule, key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+            return f"{rule.hook} {key} must be a whole number"
     if rule.hook == "forbid":
         own: tuple[str, ...] = ()
         if rule.action not in RULE_ACTIONS:

@@ -32,9 +32,10 @@ REQ-SOC-008 asks for `tax` and `quota` beside `forbid` and `penalty`. The goal s
 | `work_on_project` chosen | 0 | 1 |
 | Mill completed | tick 3521 | tick 2914 |
 
-**The pass rule (a tax enacted that collects at least one item) was not met.** Both villages finished the mill on day 3, mostly from their own goods, after which nothing needed funding. Mistral's one law reads as a quota ("no more than 2 wood a day from the town hall") but was proposed as a plain `forbid take`, so every take from the town hall since counted as a violation (13). Llama lost three of five meetings to no quorum.
+**The pass rule (a tax enacted that collects at least one item) was not met.** Both villages finished the mill on day 3, mostly from their own goods, after which nothing needed funding. Mistral's one law reads as a quota ("no more than 2 wood a day from the town hall") but was proposed as a plain `forbid take` with scope null, so every take from any store counted as a violation. There were 15 `law_violation` events, all food (berries x12, meat x3): 9 at the town hall, 4 at the storehouse and 2 at the violators' own houses. The law's mode was `by_villagers`, so no penalty was automatic. Llama lost three of five meetings to no quorum.
 
 ## Consequences
 
 - The hooks are built and tested, so REQ-SOC-008 is Implemented. Whether villagers choose a tax is open behaviour, carried to M3g: a lasting reason for a treasury (a project they cannot finish from their own goods), and why quotas are proposed through the free-form law form as `forbid`.
 - M3 is not done: ban and exile, the LLM judge and the sanctions section of the prompt (REQ-SOC-014, REQ-SOC-009 judge, REQ-AGT-011) remain for M3g.
+- The live check's pass rule was not met. On 2026-12-18 the user chose to record that and close M3f, carrying the behaviour goal (villagers setting a tax) to M3g.

@@ -80,3 +80,32 @@ def test_chronicle_daily_tax_line_names_the_office() -> None:
     """AC4 (analysis): an office's tax is told as that office receiving it, by the law's rule."""
     found = texts([enacted(1, "law-1", OFFICE_TAX), taxed(2, 4, "office")])
     assert "The steward's office received 4 items in tax." in found
+
+
+@pytest.mark.req("REQ-SOC-008")
+def test_chronicle_quota_names_its_store_scope() -> None:
+    """AC4 (analysis): a scoped quota says which stores it covers."""
+    by_type = {**QUOTA, "scope": {"building_type": "storehouse"}}
+    by_tag = {**QUOTA, "scope": {"building_tag": "communal"}}
+    barred = {**QUOTA, "scope": {"not_may_use": True}}
+    found = texts([enacted(1, "law-1", by_type), enacted(2, "law-2", by_tag),
+                   enacted(3, "law-3", barred)])  # fmt: skip
+    assert "law-1 sets a quota: no more than 2 berries taken a day from storehouse." in found
+    assert (
+        "law-2 sets a quota: no more than 2 berries taken a day from buildings tagged communal."
+        in found
+    )
+    barred_text = "law-3 sets a quota: no more than 2 berries taken a day from stores the villager"
+    assert f"{barred_text} may not use." in found
+
+
+@pytest.mark.req("REQ-SOC-008")
+def test_chronicle_office_tax_names_the_office_not_its_id() -> None:
+    """AC4 (analysis): an office tax and its daily line use the office's name once an
+    `office_created` event has given it."""
+    created = Event(0, 0, "office_created", {"office": {"id": "office-1", "name": "Steward"},
+                    "by": "villagers", "meeting": "meeting-1"})  # fmt: skip
+    rule = {**OFFICE_TAX, "office": "office-1"}
+    found = texts([created, enacted(1, "law-1", rule), taxed(2, 4, "office")])
+    assert "law-1 taxes crafting: 20% of what is crafted goes to the Steward." in found
+    assert "The Steward's office received 4 items in tax." in found
