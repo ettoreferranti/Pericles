@@ -91,6 +91,7 @@ from pericles.analysis.chronicle.institutions import (
 from pericles.analysis.chronicle.intents import intention
 from pericles.analysis.chronicle.laws import _institution_lines
 from pericles.analysis.chronicle.load import MINUTES_PER_HOUR, Calendar
+from pericles.analysis.chronicle.taxes import tax_lines
 from pericles.analysis.intent_vocab import INTENT_MODE
 from pericles.analysis.metrics import OPPORTUNIST
 from pericles.core.events import Event
@@ -1230,6 +1231,7 @@ def narrate(
     lines += _assembly_lines(ctx, ordered, assemblies)
     lines += _office_lines(ctx, ordered, assemblies)
     lines += _contract_lines(ctx, ordered)
+    lines += tax_lines(ctx, ordered)
     promises = {_text(e.data, "id"): e.data for e in ordered if e.kind == "promise_made"}
     routine = _Routine(ctx)
     for pos, event in enumerate(ordered):

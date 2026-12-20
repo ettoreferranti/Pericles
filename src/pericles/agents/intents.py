@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from pericles.agents.config import AgentConfig
-from pericles.agents.expand import Unexpandable, expand
+from pericles.agents.expand import Unexpandable, expand, project_sites
 from pericles.agents.intents_base import CARRY_ON as CARRY_ON
 from pericles.agents.intents_base import NONE_VALUE as NONE_VALUE
 from pericles.agents.intents_base import Field as Field
@@ -49,6 +49,7 @@ INTENT_KINDS: tuple[str, ...] = (
     "go_home",
     "work",
     "build_my_house",
+    "work_on_project",
     "store",
     CARRY_ON,
     "talk",
@@ -72,6 +73,7 @@ TEXT = {
     "go_home": "walk home",
     "work": "do a job: gather an item from the land or craft a recipe",
     "build_my_house": "start or continue building your own house",
+    "work_on_project": "bring materials to a village building site and work on it",
     "store": "put items you carry into a store you may use",
     CARRY_ON: "carry on with what you were doing",
     "talk": "walk up to a villager and talk about something",
@@ -95,6 +97,7 @@ ACTIONS_OF = {
     "work": ("gather", "craft"),
     "shelter": ("go_home",),
     "build_my_house": ("build",),
+    "work_on_project": ("build",),
     **CIVIC_ACTIONS,
 }
 
@@ -132,6 +135,7 @@ def _fields_of(
     acts = tuple(a for a in CLAIM_ACTS if a != "broke_law" or catalog.laws)
     by_kind: dict[str, tuple[Field, ...]] = {
         "work": (_enum("job", (*t["gather"], *t["craft"])),),
+        "work_on_project": (_enum("site", _sites(view, villager)),),
         "talk": (_enum("person", t["talk"]), Field("about", None, text)),
         "give": (_enum("person", t["give"]), _enum("item", carried), _enum("qty", qty)),
         "court": (_enum("person", t["court"]),),
@@ -156,6 +160,12 @@ def _fields_of(
     if view is not None and kind in CIVIC_KINDS:
         return civic_fields(kind, catalog, config, view.ctx.config)
     return by_kind.get(kind, ())
+
+
+def _sites(view: View | None, villager: Villager) -> tuple[str, ...]:
+    """The village sites `villager` may work on; without a view (the vocabulary's own tests)
+    none is known."""
+    return () if view is None else project_sites(view, villager)
 
 
 def _stocked(catalog: Catalog, view: View | None) -> dict[str, frozenset[str]]:

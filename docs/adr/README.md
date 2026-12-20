@@ -30,5 +30,6 @@ Format: Michael Nygard. New ADRs get the next number. Superseded ADRs stay, with
 | [0024](0024-meetings-and-laws.md) | Meetings, laws and trials | Accepted |
 | [0025](0025-assembly-and-institutions.md) | Assembly and institutions | Accepted |
 | [0026](0026-intention-minds.md) | Intention minds: the LLM chooses what, the engine works out how | Accepted |
+| [0027](0027-tax-and-quota.md) | Tax and quota hooks, and a village project to fund | Accepted |
 
 Template: copy any ADR and keep the sections Context / Decision / Consequences.

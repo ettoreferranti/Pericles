@@ -587,6 +587,10 @@ class Social:
     ) -> list[str]:
         if event.kind in ("need_critical", "tool_broken"):
             return [vid for vid in about if vid in state.villagers]
+        if event.kind == "tax_collected":  # the payer, and the holder who received
+            return [
+                vid for vid in (*about, *self._tax_holder(state, event)) if vid in state.villagers
+            ]
         if event.kind in ONLY_BY:  # only the villager concerned remembers
             target = str(event.data[ONLY_BY[event.kind]])
             return [target] if target in state.villagers else []
@@ -602,6 +606,18 @@ class Social:
             or any(self._kin(state, vid, other) for other in about)
             or any(state.villagers[vid].pos.manhattan(p) <= radius for p in points)
         ]
+
+    @staticmethod
+    def _tax_holder(state: WorldState, event: Event) -> tuple[str, ...]:
+        """The office holder a tax went to: `to` is their id, or their home store's (whose owner
+        is then the holder)."""
+        to = event.data["to"]
+        if event.data["beneficiary"] != "office" or to is None:
+            return ()
+        if str(to) in state.villagers:
+            return (str(to),)
+        store = state.buildings.get(str(to))
+        return () if store is None else tuple(store.ownership.owners)
 
     def _onlookers(self, state: WorldState, actor: str, config: AgentConfig) -> list[str]:
         """Awake adults other than `actor` within their witness range of them, by id."""

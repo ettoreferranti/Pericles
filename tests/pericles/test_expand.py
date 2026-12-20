@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from pericles.agents.config import AgentConfig
+from pericles.agents.config import HOURS_PER_DAY, AgentConfig
 from pericles.agents.expand import NOTHING_TO_STORE, RECIPES, Unexpandable, expand, still_possible
 from pericles.agents.intents import CARRY_ON, INTENT_KINDS, NONE_VALUE, Intent, menu_for
 from pericles.agents.intents_civic import TOPIC_OF
@@ -168,18 +168,27 @@ def test_every_expansion_passes_check_plan(registry: Registry, make_world: MakeW
     """AC3 (no mechanical errors): in a world where every option is offered, each kind with the
     first menu value of every field expands to a plan that check_plan accepts, and each civic
     payload passes core's payload check (with Ana as proposer)."""
-    view, ana, catalog = setting(registry, make_world)
+    state = world(registry, make_world)
+    # an unfinished village mill, the storehouse holding what it needs
+    state.buildings["m1"] = Building("m1", "mill", Coord(16, 8), Ownership("communal"))
+    view = view_of(registry, state)
+    ana = state.villagers["a"]
+    catalog = catalog_for(view, ana)
     ana.inventory.add(registry, "hide", 1)  # something to store: the berries are her day's food
     chosen = first_values(view, ana, catalog)
     assert set(chosen) == set(INTENT_KINDS)
     # the first get_item equals the first give_item, which core rejects as a contract
     chosen["propose_contract"]["get_item"] = NONE_VALUE
+    # the first office is not the village's to name
+    chosen["propose_tax"]["office"] = NONE_VALUE
     for kind, fields in chosen.items():
         if kind == CARRY_ON:
             continue
         plan = expand(view, ana, intent(kind, **fields), catalog, CONFIG)
         assert isinstance(plan, Plan), (kind, plan)
-        assert check_plan(plan, catalog, CONFIG.max_plan_steps) is None, kind
+        assert (
+            check_plan(plan, catalog, CONFIG.max_plan_steps, max_build_hours=HOURS_PER_DAY) is None
+        ), kind
         assert (plan.goal, plan.reason) == (kind, "Because.")
         if kind in TOPIC_OF:
             topic, payload = payload_of(plan)

@@ -6,9 +6,11 @@ import math
 import string
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 
+from pericles.agents import law_words
 from pericles.agents.config import MINUTES_PER_HOUR, RELIEFS, day_and_year
 from pericles.agents.memories import MemoryItem
 from pericles.agents.opinions import Opinion
@@ -453,21 +455,24 @@ PENALTY_MODES = {
 AUTHORS = {"villagers": "the villagers", "authority": "the authority"}
 
 
-def _law_line(law: Law) -> str:
+def _law_line(view: View, law: Law) -> str:
     penalty = law.penalty
+    rule = None if law.rule is None else law.rule.to_dict()
+    words = law_words.terms(rule, partial(law_words.office_name, view))
+    said = law.text if words is None else f"{law.text} ({words})"
     cost = (
         "no penalty"
         if penalty is None
         else f"penalty: {penalty.kind} {_bundle(dict(penalty.items))}"
     )
     return (
-        f"- {law.id} (v{law.version}, by {AUTHORS[law.author]}): {law.text} "
+        f"- {law.id} (v{law.version}, by {AUTHORS[law.author]}): {said} "
         f"\u2014 {cost} ({PENALTY_MODES[law.mode]})"
     )
 
 
 def _laws(view: View, villager: Villager) -> Section:
-    lines = tuple(_law_line(law) for law in view.known_laws(villager))
+    lines = tuple(_law_line(view, law) for law in view.known_laws(villager))
     return Section("Laws you know", lines, LAWS)
 
 
@@ -637,8 +642,21 @@ def _contracts(view: View, villager: Villager) -> Section:
     return Section("Your contracts", lines, CONTRACTS)
 
 
+def village_sites(view: View) -> tuple[str, ...]:
+    """The unfinished communal building sites, each with what it still needs: plain facts."""
+    lines = []
+    for b in view.sites():
+        if b.ownership.kind != COMMUNAL:
+            continue
+        missing = remaining_cost(b, view.ctx.registry)
+        built = f"site needing {_bundle(dict(missing))}" if missing else "site ready to build"
+        lines.append(f"- {b.kind} {b.id}: {built}")
+    return tuple(lines)
+
+
 def _village_goals(view: View) -> Section:
-    lines = tuple(f"- {g.id} (day {_day(view, g.tick)}): {g.text}" for g in view.goals())
+    goals = tuple(f"- {g.id} (day {_day(view, g.tick)}): {g.text}" for g in view.goals())
+    lines = goals + village_sites(view)
     return Section("Village goals", lines, VILLAGE_GOALS)
 
 
