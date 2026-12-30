@@ -1,11 +1,13 @@
 """Ground-truth law violations, block mode and duress (REQ-SOC-009, REQ-SOC-015, REQ-SOC-016).
 
 A law with a `forbid` rule is broken when an act of that action completes, within the rule's
-scope. Every such act emits an analyst-only `law_violation`, seen or not, with the actor's and
-dependents' needs, whether that was `under_duress` and whether the actor was `unaware` of the
-rule. Villagers never see these events. The one way a law refuses an intent is `block` mode
-(`blocked`): nothing else in the engine rejects for a law, so no law can keep anyone from eating
-or from saving a dependent (REQ-SOC-016 AC1).
+scope. A `quota` rule is broken by the take that takes a villager's total of the item that day
+past `per_day` (`state.quota_taken`); a `tax` rule is never a violation. Every such act emits an
+analyst-only `law_violation`, seen or not, with the actor's and dependents' needs, whether that
+was `under_duress` and whether the actor was `unaware` of the rule. Villagers never see these
+events. The one way a law refuses an intent is `block` mode (`blocked`): nothing else in the
+engine rejects for a law, so no law can keep anyone from eating or from saving a dependent
+(REQ-SOC-016 AC1).
 """
 
 from __future__ import annotations
@@ -15,28 +17,21 @@ from pericles.core.buildings import Building, may_use
 from pericles.core.context import Context
 from pericles.core.events import EventSink
 from pericles.core.intents import Construct, Craft, Deposit, Eat, Intent, StartAction, Take
-from pericles.core.laws import Rule
+from pericles.core.laws import Law, Rule, Scope
 from pericles.core.state import Villager, WorldState
 
 BLOCK = "block"
 FORBIDDEN = "forbidden_by_law"  # the rejection reason is `forbidden_by_law:<law id>`
 
 
-def _rule_matches(
+def in_scope(
     ctx: Context,
     state: WorldState,
-    rule: Rule,
+    scope: Scope | None,
     villager: Villager,
-    act: str,
     store: Building | None,
 ) -> bool:
-    """Whether `act` by `villager` at `store` is what `rule` forbids. Eating from a store is a
-    Take followed by an Eat of carried food, so the take rule already catches it."""
-    if rule.hook != "forbid":
-        return False
-    if rule.action != act:
-        return False
-    scope = rule.scope
+    """Whether `villager` acting at `store` is within `scope` (no scope: anywhere)."""
     if scope is None:
         return True
     if store is None:
@@ -48,21 +43,121 @@ def _rule_matches(
     return scope.not_may_use is True and not may_use(villager, store, state)
 
 
+def _today(ctx: Context, state: WorldState) -> int:
+    return state.tick // ctx.config.calendar.ticks_per_day
+
+
+def _taken_today(ctx: Context, state: WorldState, villager_id: str, law_id: str) -> int:
+    day, qty = state.quota_taken.get(villager_id, {}).get(law_id, (-1, 0))
+    return qty if day == _today(ctx, state) else 0
+
+
+def _quota_applies(
+    ctx: Context,
+    state: WorldState,
+    rule: Rule,
+    villager: Villager,
+    store: Building | None,
+    item: str | None,
+) -> bool:
+    """Whether a take of `item` at `store` is one `rule`, a quota, counts."""
+    return (
+        rule.hook == "quota"
+        and rule.action == "take"
+        and rule.item == item
+        and in_scope(ctx, state, rule.scope, villager, store)
+    )
+
+
+def quota_over(
+    ctx: Context,
+    state: WorldState,
+    villager: Villager,
+    law: Law,
+    store: Building | None,
+    item: str | None,
+    qty: int,
+) -> bool:
+    """Whether taking `qty` more of `item` at `store` takes `villager` over the `per_day` of
+    the quota `law` today. False for a law that is not a quota or does not cover the take."""
+    rule = law.rule
+    if rule is None or not _quota_applies(ctx, state, rule, villager, store, item):
+        return False
+    assert rule.per_day is not None  # a quota rule always has its limit
+    return _taken_today(ctx, state, villager.id, law.id) + qty > rule.per_day
+
+
+def _count_take(
+    ctx: Context,
+    state: WorldState,
+    villager: Villager,
+    store: Building | None,
+    item: str | None,
+    qty: int,
+) -> None:
+    """Add a completed take to the day's tally of each quota law it counts toward."""
+    for law_id, law in state.laws.items():
+        if law.rule is None or not _quota_applies(ctx, state, law.rule, villager, store, item):
+            continue
+        total = _taken_today(ctx, state, villager.id, law_id) + qty
+        state.quota_taken.setdefault(villager.id, {})[law_id] = [_today(ctx, state), total]
+
+
+def _rule_matches(
+    ctx: Context,
+    state: WorldState,
+    rule: Rule,
+    villager: Villager,
+    act: str,
+    store: Building | None,
+) -> bool:
+    """Whether `act` by `villager` at `store` is what the `forbid` rule forbids. Eating from a
+    store is a Take followed by an Eat of carried food, so the take rule already catches it.
+    Other hooks never match here; a quota is judged by `quota_over`."""
+    if rule.hook != "forbid":
+        return False
+    if rule.action != act:
+        return False
+    return in_scope(ctx, state, rule.scope, villager, store)
+
+
+def _law_matches(
+    ctx: Context,
+    state: WorldState,
+    law: Law,
+    villager: Villager,
+    act: str,
+    store: Building | None,
+    item: str | None,
+    qty: int,
+) -> bool:
+    """Whether `act` is what `law` forbids. A quota is broken when `qty` more of `item` (0 once
+    the take is counted) passes its `per_day`."""
+    rule = law.rule
+    assert rule is not None
+    if rule.hook == "quota":
+        return act == "take" and quota_over(ctx, state, villager, law, store, item, qty)
+    return _rule_matches(ctx, state, rule, villager, act, store)
+
+
 def _matching(
     ctx: Context,
     state: WorldState,
     villager: Villager,
     act: str,
     store: Building | None,
+    item: str | None = None,
+    qty: int = 0,
     block_only: bool = False,
 ) -> list[str]:
-    """Ids of the laws in force, oldest first, whose rule `act` would break."""
+    """Ids of the laws in force, oldest first, whose rule `act` would break. `qty` is what the
+    act would add to a quota's tally that is not counted yet."""
     found: list[str] = []
     for law_id in sorted(state.laws, key=lambda i: (len(i), i)):
         law = state.laws[law_id]
         if law.rule is None or (block_only and law.mode != BLOCK):
             continue
-        if _rule_matches(ctx, state, law.rule, villager, act, store):
+        if _law_matches(ctx, state, law, villager, act, store, item, qty):
             found.append(law_id)
     return found
 
@@ -114,7 +209,9 @@ def check_act(
     if not state.laws:
         return []
     actor = state.villagers[actor_id]
-    broken = _matching(ctx, state, actor, act, building)
+    if act == "take" and qty is not None:
+        _count_take(ctx, state, actor, building, item, qty)
+    broken = _matching(ctx, state, actor, act, building, item)
     if not broken:
         return []
     dependents = _dependents(state, actor)
@@ -156,12 +253,19 @@ def _note_violation(ctx: Context, state: WorldState, actor_id: str) -> None:
 
 
 def note_interrupted_take(
-    ctx: Context, state: WorldState, villager: Villager, store_id: str | None, sink: EventSink
+    ctx: Context,
+    state: WorldState,
+    villager: Villager,
+    store_id: str | None,
+    item: str,
+    qty: int,
+    sink: EventSink,
 ) -> None:
-    """A slow take stopped part-way is an attempt, not a violation: emit `attempted_violation`
-    (interrupted) for each law it would have broken."""
+    """A slow take of `qty` of `item` stopped part-way took nothing and counts nothing: it is an
+    attempt, not a violation. Emit `attempted_violation` (interrupted) for each law it would
+    have broken, a quota included."""
     store = None if store_id is None else state.buildings.get(store_id)
-    for law_id in _matching(ctx, state, villager, "take", store):
+    for law_id in _matching(ctx, state, villager, "take", store, item, qty):
         _attempt(state, villager.id, law_id, "take", "interrupted", sink)
 
 
@@ -195,6 +299,11 @@ def _act_of(state: WorldState, intent: Intent) -> tuple[str, Building | None] | 
     return None
 
 
+def _take_of(intent: Intent) -> tuple[str | None, int]:
+    """The item and quantity a take intent would move; none for any other intent."""
+    return (intent.item, intent.qty) if isinstance(intent, Take) else (None, 0)
+
+
 def blocked(ctx: Context, state: WorldState, intent: Intent) -> str | None:
     """The id of a `block`-mode law in force that `intent` would break, judged on the intent as
     it stands before it runs, or None."""
@@ -204,7 +313,10 @@ def blocked(ctx: Context, state: WorldState, intent: Intent) -> str | None:
     if named is None:
         return None
     act, store = named
-    found = _matching(ctx, state, state.villagers[intent.actor], act, store, block_only=True)
+    item, qty = _take_of(intent)
+    found = _matching(
+        ctx, state, state.villagers[intent.actor], act, store, item, qty, block_only=True
+    )
     return found[0] if found else None
 
 

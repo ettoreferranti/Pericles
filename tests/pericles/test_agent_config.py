@@ -165,6 +165,7 @@ def test_memory_and_reflection_defaults() -> None:
         "office_seated": 7,
         "office_vacated": 6,
         "office_pay_short": 7,
+        "tax_collected": 5,
         "detained": 8,
         "assembly_report": 7,
         "goal_set": 6,

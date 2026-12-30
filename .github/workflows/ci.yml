@@ -44,7 +44,7 @@ jobs:
   mutation:
     # Split into shards that run side by side: one run of every changed module took longer
     # than GitHub's 6-hour job limit. Each shard writes its results; `mutation-gate` judges
-    # the scores over all shards together.
+    # the scores over all shards together. 12 shards since M3f: two of 6 hit the job limit.
     if: github.event_name == 'pull_request'
     needs: python
     runs-on: ubuntu-latest
@@ -52,7 +52,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,7 +69,7 @@ jobs:
         # at 2 GiB that process left pyarrow no room for its threads. 4 workers x 3 GiB < 16 GB.
         run: |
           ulimit -d 3145728
-          uv run python -m pericles_tools.mutation_gate run --changed-since origin/${{ github.base_ref }} --shard ${{ matrix.shard }}/6 --results-out mutation-${{ matrix.shard }}.txt
+          uv run python -m pericles_tools.mutation_gate run --changed-since origin/${{ github.base_ref }} --shard ${{ matrix.shard }}/12 --results-out mutation-${{ matrix.shard }}.txt
       - uses: actions/upload-artifact@v4
         with:
           name: mutation-${{ matrix.shard }}

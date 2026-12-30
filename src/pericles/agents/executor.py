@@ -392,12 +392,23 @@ def _site(view: View, villager: Villager, kind: str, p: Progress) -> Building | 
 
 
 def _build(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
+    """Place or join a site of the kind, deliver what is carried, then construct. A step with
+    `hours` (a village project, intent mode) joins a site only, is done once it has delivered
+    what it could, and constructs for `hours`; one without them fails when materials are
+    missing and builds until the site is complete."""
     kind = str(step.target)
+    if step.hours is not None and p.site is None and not _joinable(view, villager, kind):
+        return fail(f"no {kind} site to work on")
     site = _site(view, villager, kind, p)
     if isinstance(site, Outcome):
         return site
     if site.complete:
         return DONE
+    if step.hours is not None and p.issued:
+        if view.tick >= p.base + _hours_in_ticks(view, step.hours):
+            return DONE
+        if villager.activity is not None:
+            return CARRY_ON
     remaining = remaining_cost(site, view.ctx.registry)
     for item, qty in remaining.items():
         have = villager.inventory.count(item)
@@ -408,12 +419,25 @@ def _build(view: View, villager: Villager, step: Step, p: Progress) -> Outcome:
             deliver = Deliver(villager.id, site.id, item, min(have, qty))
             return act(Decision(deliver, target=site.id))
     if remaining:
+        if step.hours is not None:
+            return DONE  # it delivered what it could
         needs = ", ".join(f"{qty} {item}" for item, qty in remaining.items())
         return fail(f"the {kind} still needs {needs}")
     move = view.go(villager, view.tiles(site))
     if move is not None:
         return act(Decision(move, target=site.id, job=CONSTRUCT))
+    if step.hours is not None and not p.issued:
+        p.issued, p.base = True, view.tick  # the hours run from the start of the work
     return act(Decision(Construct(villager.id, site.id), target=site.id, job=CONSTRUCT))
+
+
+def _joinable(view: View, villager: Villager, kind: str) -> bool:
+    """Whether there is a site of `kind` that `villager` does not avoid, as `_site` joins."""
+    return any(b.kind == kind and not view.avoided(villager, b.id) for b in view.sites())
+
+
+def _hours_in_ticks(view: View, hours: float) -> int:
+    return ticks_for_hours(view.ctx.config.calendar.tick_minutes, hours)
 
 
 def _work_at(

@@ -49,12 +49,13 @@ Must · M3 · Implemented
 - AC3: Laws can be added, amended or repealed by experimenter interventions or meeting outcomes, each with an event.
 
 ### REQ-SOC-008: Enforcement hooks
-Must · M3 · Accepted
+Must · M3 · Implemented
 - AC1: The hook vocabulary includes at least `tax`, `forbid`, `quota` and `penalty`, each with a defined schema.
 - AC2: `forbid` and `quota` define which actions count as violations. They do **not** block those actions unless the law's enforcement mode is `block` (REQ-SOC-015).
 - AC3: `tax` transfers the configured share of matching transfers or production to the beneficiary automatically.
 - AC4: An unknown hook type is rejected when the law is created.
 - Note (M3c): only `forbid` and `penalty` are built in M3c; `tax` and `quota` come later, and the law and penalty formats leave room for them.
+- Note (M3f): M3f builds `tax` (on production: gather, craft) and `quota` (on `take`); taxes on transfers stay for later.
 
 ### REQ-SOC-009: Ground-truth violation detection
 Must · M3 · Accepted

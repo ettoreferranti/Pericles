@@ -22,10 +22,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from pericles.agents import law_words
 from pericles.agents.config import AgentConfig
 from pericles.agents.dialogue import _one_line
 from pericles.agents.memories import report_text
@@ -120,9 +122,12 @@ def _penalty(penalty: Mapping[str, Any] | None) -> str:
     return f"{penalty['kind']} {_bundle(penalty['items'])}, paid to {who}"
 
 
-def _rule(rule: Mapping[str, Any] | None) -> str:
+def _rule(view: View, rule: Mapping[str, Any] | None) -> str:
     if rule is None:
         return "no rule the engine checks"
+    words = law_words.terms(rule, partial(law_words.office_name, view))
+    if words is not None:  # a tax or a quota; a forbidding rule is told below
+        return words
     scope = rule.get("scope")
     where = ""
     if scope is not None and "building_type" in scope:
@@ -134,12 +139,12 @@ def _rule(rule: Mapping[str, Any] | None) -> str:
     return f"forbids the act '{rule['action']}'{where}"
 
 
-def _draft(law: Mapping[str, Any]) -> list[str]:
+def _draft(view: View, law: Mapping[str, Any]) -> list[str]:
     return [
         f"Text: {law['text']}",
         f"Mode: {PENALTY_MODES.get(str(law['mode']), law['mode'])}",
         f"Penalty: {_penalty(law.get('penalty'))}",
-        f"Rule: {_rule(law.get('rule'))}",
+        f"Rule: {_rule(view, law.get('rule'))}",
     ]
 
 
@@ -276,7 +281,7 @@ def _sanction(view: View, payload: Mapping[str, Any]) -> list[str]:
 def _law(view: View, payload: Mapping[str, Any]) -> list[str]:
     op = payload["op"]
     if op == "enact":
-        return ["Proposal: a new law.", *_draft(payload["law"])]
+        return ["Proposal: a new law.", *_draft(view, payload["law"])]
     law_id = str(payload["law_id"])
     if op == "repeal":
         return [f"Proposal: repeal the law {_law_text(view, law_id)}"]
@@ -284,7 +289,7 @@ def _law(view: View, payload: Mapping[str, Any]) -> list[str]:
     lines = [f"Proposal: change the law {_law_text(view, law_id)}"]
     for key in sorted(changes):
         value = changes[key]
-        words = {"penalty": _penalty, "rule": _rule}.get(key, str)(value)
+        words = _rule(view, value) if key == "rule" else {"penalty": _penalty}.get(key, str)(value)
         lines.append(f"- {key} becomes: {words}")
     return lines
 
@@ -467,7 +472,7 @@ class Meetings:
 
     def _person(self, view: View, villager_id: str) -> list[Section]:
         villager = view.state.villagers[villager_id]
-        known = tuple(_law_line(law) for law in view.known_laws(villager))
+        known = tuple(_law_line(view, law) for law in view.known_laws(villager))
         goals = self.social.goals.get(villager_id, ())
         return [
             _you(view, villager),

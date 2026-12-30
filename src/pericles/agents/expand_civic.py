@@ -18,10 +18,11 @@ from pericles.agents.expand_job import Job, Recipe, Unexpandable, notice, public
 from pericles.agents.intents_civic import TOPIC_OF, VENUE_ACTIONS, WHERE
 from pericles.agents.meeting_call import hall_to_call
 from pericles.agents.plan import Plan, Step
-from pericles.core.laws import HOOKS
+from pericles.core.laws import HOOKS, MODES, Law, law_problem, state_problem
 from pericles.core.penalties import BROKE_LAW
 
 NO_HALL = "there is no town hall"
+_, TAX_HOOK, QUOTA_HOOK = HOOKS
 
 
 def _venue(job: Job, kind: str, text: str, payload: dict[str, Any]) -> Plan | Unexpandable:
@@ -64,6 +65,51 @@ def _law(job: Job) -> Plan | Unexpandable:
     text = job.value("text")
     law = {"text": text, "mode": job.value("mode"), "penalty": penalty, "rule": rule}
     return _venue(job, "propose_law", text, {"op": "enact", "law": law})
+
+
+def _drafted(
+    job: Job, kind: str, mode: str, penalty: dict[str, Any] | None, rule: dict[str, Any]
+) -> Plan | Unexpandable:
+    """A tax or quota law to enact, once core would accept the draft: its own reason if not."""
+    text = job.value("text")
+    law = {"text": text, "mode": mode, "penalty": penalty, "rule": rule}
+    if text.strip():  # an empty text is `_venue`'s to name
+        draft = Law.from_dict({**law, "author": "villagers"})
+        ctx, state = job.view.ctx, job.view.state
+        problem = law_problem(ctx, draft) or state_problem(ctx, state, draft)
+        if problem is not None:
+            return Unexpandable(problem)
+    return _venue(job, kind, text, {"op": "enact", "law": law})
+
+
+def _tax(job: Job) -> Plan | Unexpandable:
+    """A tax on what villagers gather or craft; it is by_villagers and has no penalty."""
+    rule = {
+        "hook": TAX_HOOK,
+        "action": job.value("source"),
+        "item": job.chosen("item"),
+        "pct": job.number("pct"),
+        "beneficiary": job.value("beneficiary"),
+        "office": job.chosen("office"),
+        "scope": None,
+    }
+    return _drafted(job, "propose_tax", MODES[0], None, rule)
+
+
+def _quota(job: Job) -> Plan | Unexpandable:
+    """A daily limit on what each villager takes of an item, at one kind of store or any."""
+    penalty = _penalty(job, job.chosen("penalty"), job.chosen("penalty_item"))
+    if isinstance(penalty, Unexpandable):
+        return penalty
+    store = job.chosen("store")
+    rule = {
+        "hook": QUOTA_HOOK,
+        "action": "take",
+        "item": job.value("item"),
+        "per_day": job.number("per_day"),
+        "scope": None if store is None else {"building_type": store},
+    }
+    return _drafted(job, "propose_quota", job.value("mode"), penalty, rule)
 
 
 def _amend(job: Job) -> Plan | Unexpandable:
@@ -234,6 +280,8 @@ CIVIC_RECIPES: Mapping[str, Recipe] = {
     "attend": _attend,
     "propose_resolution": _resolution,
     "propose_law": _law,
+    "propose_tax": _tax,
+    "propose_quota": _quota,
     "amend_law": _amend,
     "repeal_law": _repeal,
     "propose_office": _office,

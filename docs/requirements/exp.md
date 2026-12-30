@@ -79,3 +79,10 @@ Should · M3 · Implemented
 - AC1: Intent twins of the M3d assembly configs exist, differing only in `mind_mode`.
 - Note (M3e second live check): the twins were run again after Task 14 (`runs/m3e-intent2-*`); results in ADR-0026 "Second live check".
 - Note (M3e third live check): run again after Task 15 (`runs/m3e-intent3-*`); results in ADR-0026 "Third live check".
+
+### REQ-EXP-014: Tax scenario
+Should · M3 · Implemented
+- AC1: A starting building may be an unfinished communal site (`complete: false`: no work done, nothing delivered, no stock); a personal or stocked unfinished building is a config error.
+- AC2: Top-level `goals` in an experiment become scenario goals in the starting state, shown to every villager like meeting goals.
+- AC3: Tax twins (`experiments/lean-village-tax.yaml` for llama, `lean-village-tax-mistral.yaml` for mistral) are the intent twins plus an unfinished communal mill (costing more than one villager can carry) and the goal "Build the mill", and nothing else.
+- AC4: Every earlier experiment builds the same initial state as before.

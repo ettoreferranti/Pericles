@@ -22,6 +22,8 @@ from pericles.analysis.metrics import (
     m3d_metrics,
 )
 from pericles.analysis.metrics_m3e import m3e_metrics
+from pericles.analysis.metrics_m3f import m3f_metrics
+from pericles.core.buildings import COMMUNAL
 from pericles.core.engine import Engine
 from pericles.core.state import WorldState
 from pericles.experiment.config import Experiment, build_world, experiment_from_mapping
@@ -229,4 +231,6 @@ def _write_metrics(session: Session) -> None:
         adults=adults,
     )
     rows += m3e_metrics(events, groups, per_day=calendar.ticks_per_day)
+    communal = [b.id for b in state.buildings.values() if b.ownership.kind == COMMUNAL]
+    rows += m3f_metrics(events, per_day=calendar.ticks_per_day, sites=communal)
     session.run_dir.write_metrics(rows)

@@ -45,6 +45,7 @@ engine:
   square_radius: 4                      # Manhattan distance from a complete board that counts as the town square
   law_text_max_chars: 200               # a law's text may be at most this long
   law_awareness: known                  # known: villagers learn laws by being told; universal: every adult knows at once
+  max_tax_pct: 50                       # the highest share of an output (percent) a tax law may take
   report_window_hours: 24.0             # a claim within this many hours of a violation can bring its automatic penalty
   witness_radius: 6                     # Manhattan distance within which an awake adult witnesses an act, for automatic penalties
   watch_radius: 12                      # the same for a guard or patroller; must exceed witness_radius
@@ -169,6 +170,7 @@ agents:
     office_seated: 7                    # the seated villager remembers it
     office_vacated: 6                   # the villager who left the office remembers it
     office_pay_short: 7                 # the holder remembers being paid short
+    tax_collected: 5                    # the payer, and an office holder who received, remember a tax taken
     detained: 8                         # the detainee remembers it
     assembly_report: 7                  # each attendee remembers the assembly's report
     goal_set: 6                         # each attendee remembers a goal the meeting set
@@ -273,6 +275,9 @@ agents:
   intent_contract_duration_days: null   # a proposed contract's length in days; null: until ended
   intent_contract_notice_days: null     # a proposed contract's notice in days; null: none
   intent_contract_auto_pay: true        # whether a proposed contract pays by itself
+  intent_tax_pcts: [5, 10, 20]          # the shares (percent) a tax intention may name; at most engine.max_tax_pct
+  intent_quota_per_day: [2, 5, 10]      # the daily limits a quota intention may name
+  project_work_hours: 2.0               # hours a villager works on a village building site once its materials are in
 
 # LLM gateway (ADR-0017 §9). An experiment adds backends, models and assign.
 llm:

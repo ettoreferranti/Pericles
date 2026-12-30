@@ -34,7 +34,7 @@ from pericles.core.inventory import bundle_weight
 from pericles.core.laws import CHANGE_KEYS, Law, law_problem
 from pericles.core.mapgen import Band, MapParams, Vein, generate_map, start_area, validate
 from pericles.core.nodes import place_nodes
-from pericles.core.state import Villager, WorldState
+from pericles.core.state import Goal, Villager, WorldState
 from pericles.experiment.defaults import default_settings_mapping
 from pericles.experiment.models import assign_models
 from pericles.experiment.settings import (
@@ -58,6 +58,7 @@ SECTIONS = (
     "buildings",
     "run",
     "laws",
+    "goals",
     "engine",
     "agents",
     "llm",
@@ -98,6 +99,7 @@ class BuildingSpec(_Spec):
     ownership: Literal["communal", "personal"]
     owner: Annotated[StrictStr, Field(pattern=ID)] | None = None
     stock: dict[StrictStr, Annotated[StrictInt, Field(gt=0)]] = Field(default_factory=dict)
+    complete: StrictBool = True  # false: an unfinished communal site, as a meeting would place it
 
 
 class RunSpec(_Spec):
@@ -214,6 +216,7 @@ class Experiment:
     restricted: frozenset[str] = frozenset()
     buildings: tuple[BuildingSpec, ...] = ()
     laws: LawsSpec = LawsSpec()
+    goals: tuple[str, ...] = ()
 
 
 def _path(loc: Sequence[int | str]) -> str:
@@ -328,6 +331,14 @@ def _check_witness_radii(engine: EngineConfig, agents: AgentConfig) -> None:
             raise ExperimentError(f"engine.{name} must equal agents.{name}")
 
 
+def _check_tax_pcts(engine: EngineConfig, agents: AgentConfig) -> None:
+    """A tax share the menu offers must be one core accepts."""
+    if agents.intent_tax_pcts[-1] > engine.max_tax_pct:
+        raise ExperimentError(
+            f"agents.intent_tax_pcts: at most engine.max_tax_pct {engine.max_tax_pct}"
+        )
+
+
 def _check_agents(agents: AgentConfig, registry: Registry) -> None:
     for name, attribute in (("house_building", "housing"), ("store_building", "storage")):
         kind = getattr(agents, name)
@@ -417,8 +428,30 @@ def _buildings(
                 raise ExperimentError(f"{where}.owner: unknown villager {spec.owner!r}")
         elif spec.owner is not None:
             raise ExperimentError(f"{where}.owner: only a personal building has an owner")
+        if not spec.complete:
+            if spec.ownership != "communal":
+                raise ExperimentError(f"{where}.complete: only a communal building can be a site")
+            if spec.stock:
+                raise ExperimentError(f"{where}.stock: an unfinished site holds nothing")
         specs.append(spec)
     return tuple(specs)
+
+
+def _building_dict(spec: BuildingSpec) -> dict[str, Any]:
+    """The resolved form: `complete` appears only for a site, so earlier configs read the same."""
+    data = spec.model_dump(mode="json", exclude_none=True)
+    if spec.complete:
+        del data["complete"]
+    return data
+
+
+def _goals(data: object) -> tuple[str, ...]:
+    goals: list[str] = []
+    for i, entry in enumerate(_list([] if data is None else data, "goals")):
+        if not isinstance(entry, str) or not entry.strip():
+            raise ExperimentError(f"goals[{i}]: expected a non-empty string")
+        goals.append(entry.strip())
+    return tuple(goals)
 
 
 def _llm_paths(llm: LLMConfig, base_dir: Path) -> LLMConfig:
@@ -593,6 +626,7 @@ def experiment_from_mapping(raw: object, base_dir: Path) -> Experiment:
         _check_agents(agents, registry)
         _check_engine(engine, registry)
         _check_witness_radii(engine, agents)
+        _check_tax_pcts(engine, agents)
         params = _map(raw["map"], registry, engine)
         population = _population(raw["population"], registry, engine)
         _check_models(population, engine, llm)
@@ -605,6 +639,7 @@ def experiment_from_mapping(raw: object, base_dir: Path) -> Experiment:
             raise ExperimentError(f"agents.{error}") from None
         restricted = _restricted(raw.get("knowledge"), registry)
         buildings = _buildings(raw.get("buildings"), registry, population)
+        goals = _goals(raw.get("goals"))
         run: RunSpec = _pydantic(RunSpec, raw["run"], "run")
         laws = _laws(
             raw.get("laws"),
@@ -620,12 +655,14 @@ def experiment_from_mapping(raw: object, base_dir: Path) -> Experiment:
         "map": json.loads(json.dumps(dataclasses.asdict(params))),
         "population": [spec.model_dump(mode="json", exclude_defaults=True) for spec in population],
         "knowledge": {"restricted": list(restricted)},
-        "buildings": [spec.model_dump(mode="json", exclude_none=True) for spec in buildings],
+        "buildings": [_building_dict(spec) for spec in buildings],
         "run": run.model_dump(mode="json"),
         "engine": engine_data,
         "agents": agents_data,
         "llm": llm_config_to_mapping(llm),
     }
+    if goals:
+        resolved["goals"] = list(goals)
     if raw.get("laws") is not None:
         resolved["laws"] = _pydantic(LawsSection, raw["laws"], "laws").model_dump(
             mode="json", exclude_unset=True
@@ -644,6 +681,7 @@ def experiment_from_mapping(raw: object, base_dir: Path) -> Experiment:
         frozenset(restricted),
         buildings,
         laws,
+        goals,
     )
 
 
@@ -692,11 +730,15 @@ def build_world(experiment: Experiment) -> WorldState:
     nodes = place_nodes(experiment.seed, tilemap, registry)
     state = WorldState.new(experiment.seed, tilemap, villagers, nodes)
     _place_buildings(experiment, state, centre)
+    for text in experiment.goals:
+        state.next_goal += 1
+        goal = Goal(f"goal-{state.next_goal}", text, "scenario", 0)
+        state.goals[goal.id] = goal
     return state
 
 
 def _place_buildings(experiment: Experiment, state: WorldState, centre: Coord) -> None:
-    """Starting buildings stand complete, nearest the start centre, in list order."""
+    """Starting buildings stand complete (a site excepted), nearest the start, in list order."""
     ctx = Context.build(experiment.registry, experiment.engine, experiment.restricted)
     tilemap = state.tilemap
     origins = sorted(
@@ -716,8 +758,9 @@ def _place_buildings(experiment: Experiment, state: WorldState, centre: Coord) -
             spec.kind,
             origin,
             Ownership(spec.ownership, owners),
-            work_done=float(definition.build_work),  # as construction leaves a finished building
-            complete=True,
+            # a finished building as construction leaves it, or a site with no work or materials in
+            work_done=float(definition.build_work) if spec.complete else 0.0,
+            complete=spec.complete,
         )
         for item, qty in spec.stock.items():
             building.storage.add(experiment.registry, item, qty)

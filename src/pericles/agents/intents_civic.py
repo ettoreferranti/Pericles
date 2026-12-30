@@ -18,7 +18,15 @@ from pericles.agents.intents_base import (
 )
 from pericles.agents.plan import CLAIM_ACTS, Catalog
 from pericles.core.config import EngineConfig
-from pericles.core.laws import AUTHORS, BENEFICIARIES, MODES, PENALTY_KINDS, RULE_ACTIONS
+from pericles.core.laws import (
+    AUTHORS,
+    BENEFICIARIES,
+    MODES,
+    PENALTY_KINDS,
+    RULE_ACTIONS,
+    TAX_BENEFICIARIES,
+    TAX_SOURCES,
+)
 from pericles.core.offices import PERMISSION_KINDS
 
 WHERE = ("meeting", "assembly")  # call a meeting at a town hall, or queue a topic for the assembly
@@ -26,6 +34,8 @@ CIVIC_KINDS: tuple[str, ...] = (
     "attend",
     "propose_resolution",
     "propose_law",
+    "propose_tax",
+    "propose_quota",
     "amend_law",
     "repeal_law",
     "propose_office",
@@ -45,6 +55,10 @@ CIVIC_TEXT = {
     "attend": "walk to a meeting you are invited to and take part",
     "propose_resolution": "put a resolution to a meeting or to the next assembly",
     "propose_law": "put a new law to a meeting or to the next assembly",
+    "propose_tax": "put a law to a meeting or to the next assembly that takes a share of what "
+    "villagers gather or craft for the village or an office",
+    "propose_quota": "put a law to a meeting or to the next assembly that limits how much of an "
+    "item each villager takes from a store each day",
     "amend_law": "put a change to a law you know to a meeting or to the next assembly",
     "repeal_law": "put the end of a law you know to a meeting or to the next assembly",
     "propose_office": "put a new office, with its duties, seats and pay, to a meeting or to "
@@ -69,6 +83,8 @@ CIVIC_TEXT = {
 TOPIC_OF = {
     "propose_resolution": "proposal",
     "propose_law": "law",
+    "propose_tax": "law",
+    "propose_quota": "law",
     "amend_law": "law",
     "repeal_law": "law",
     "propose_office": "office",
@@ -122,6 +138,8 @@ def civic_fields(
     items = enum_field("item", catalog.items)
     resolution = Field("text", None, core.proposal_text_max_chars)
     law_text = Field("text", None, core.law_text_max_chars)
+    # an office tax is possible only while an office is in force
+    tax_beneficiaries = TAX_BENEFICIARIES if catalog.offices else TAX_BENEFICIARIES[:1]
     acts = tuple(a for a in CLAIM_ACTS if a != "broke_law" or catalog.laws)
     by_kind: dict[str, tuple[Field, ...]] = {
         "attend": (enum_field("meeting", t["attend"]),),
@@ -130,6 +148,27 @@ def civic_fields(
             where,
             law_text,
             enum_field("forbid", _plus_none(RULE_ACTIONS)),
+            enum_field("mode", LAW_MODES),
+            enum_field("penalty", _plus_none(PENALTY_KINDS)),
+            enum_field("penalty_item", _plus_none(catalog.items)),
+            enum_field("penalty_qty", qty),
+            enum_field("beneficiary", BENEFICIARY_VALUES),
+        ),
+        "propose_tax": (
+            where,
+            law_text,
+            enum_field("source", TAX_SOURCES),
+            enum_field("item", _plus_none(catalog.items)),
+            enum_field("pct", tuple(str(p) for p in config.intent_tax_pcts)),
+            enum_field("beneficiary", tax_beneficiaries),
+            enum_field("office", (*catalog.offices, NONE_VALUE)),
+        ),
+        "propose_quota": (
+            where,
+            law_text,
+            items,
+            enum_field("per_day", tuple(str(n) for n in config.intent_quota_per_day)),
+            enum_field("store", _plus_none(catalog.store_kinds)),
             enum_field("mode", LAW_MODES),
             enum_field("penalty", _plus_none(PENALTY_KINDS)),
             enum_field("penalty_item", _plus_none(catalog.items)),

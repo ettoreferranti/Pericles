@@ -78,6 +78,8 @@ class EngineConfig:
     # Laws (M3c): the longest law text, and whether every adult knows each law at once
     law_text_max_chars: int = 200
     law_awareness: str = "known"
+    # Taxes (M3f): the highest share of an output a tax law may take, in percent
+    max_tax_pct: int = 50
     # Detection (M3c): a claim counts within `report_window_hours` of the act; an awake adult
     # within `witness_radius` (`watch_radius` for a guard or patroller) of the act witnesses it
     report_window_hours: float = 24.0
@@ -177,6 +179,7 @@ def _problems(c: EngineConfig) -> list[str]:
         (c.square_radius >= 1, "square_radius must be at least 1"),
         (c.board_post_max_chars >= 1, "board_post_max_chars must be at least 1"),
         (c.law_text_max_chars >= 1, "law_text_max_chars must be at least 1"),
+        (1 <= c.max_tax_pct <= 100, "max_tax_pct must be in 1..100"),
         (c.law_awareness in LAW_AWARENESS, f"law_awareness must be one of {LAW_AWARENESS}"),
         (c.report_window_hours > 0, "report_window_hours must be positive"),
         (c.witness_radius >= 1, "witness_radius must be at least 1"),

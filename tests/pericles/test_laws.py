@@ -165,11 +165,11 @@ def test_unknown_hook_rejected(registry: Registry, make_world: MakeWorld) -> Non
     """AC4: an unknown hook type is rejected when the law is created."""
     state, ctx = world(make_world), ctx_for(registry)
     sink = EventSink(0)
-    tax = draft(rule={"hook": "tax", "action": "take", "scope": None})
-    problem = enact(ctx, state, tax, "villagers", None, sink)
+    levy = draft(rule={"hook": "levy", "action": "take", "scope": None})
+    problem = enact(ctx, state, levy, "villagers", None, sink)
     assert problem is not None and "unknown hook" in problem
     assert not state.laws and not sink.events
-    assert HOOKS == ("forbid",) and "take" in RULE_ACTIONS
+    assert HOOKS == ("forbid", "tax", "quota") and "take" in RULE_ACTIONS
 
 
 @pytest.mark.req("REQ-SOC-008")
@@ -177,7 +177,7 @@ def test_amend_cannot_introduce_unknown_hook(registry: Registry, make_world: Mak
     """AC4: an amendment is checked like a new law and leaves the law untouched when refused."""
     state, ctx = world(make_world), ctx_for(registry)
     assert enact(ctx, state, draft(), "villagers", None, EventSink(0)) is None
-    bad = {"rule": {"hook": "quota", "action": "take", "scope": None}}
+    bad = {"rule": {"hook": "levy", "action": "take", "scope": None}}
     problem = amend(ctx, state, "law-1", bad, "villagers", None, EventSink(0))
     assert problem is not None and "unknown hook" in problem
     assert state.laws["law-1"].version == 1 and not state.law_history

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Mapping
 
-from pericles.core import inspection, violations
+from pericles.core import inspection, taxes, violations
 from pericles.core.buildings import Building, building_tiles, may_use, near
 from pericles.core.context import Context, knows, reject
 from pericles.core.events import EventSink
@@ -152,7 +152,9 @@ def interrupt(
         transfer(ctx.registry, activity.reserved, villager.inventory, item, qty)
     villager.activity = None
     if activity.kind == "take":
-        violations.note_interrupted_take(ctx, state, villager, activity.target, sink)
+        violations.note_interrupted_take(
+            ctx, state, villager, activity.target, activity.ident, activity.qty, sink
+        )
     sink.emit(
         "work_interrupted",
         actor=villager.id,
@@ -473,16 +475,18 @@ def _finish_action(
         tools=tools,
     )
     primary = next(iter(created), None)  # the node's yield first, then the rest by name
+    place = None if activity.target is None else state.buildings.get(activity.target)
     violations.check_act(
         ctx,
         state,
         villager.id,
         "gather",
-        None if activity.target is None else state.buildings.get(activity.target),
+        place,
         primary,
         None if primary is None else created[primary],
         sink,
     )
+    taxes.collect(ctx, state, villager.id, "gather", place, created, sink)
 
 
 def _finish_recipe(
@@ -503,16 +507,18 @@ def _finish_recipe(
         tools=tools,
     )
     primary = min(recipe.outputs, default=None)
+    place = None if activity.target is None else state.buildings.get(activity.target)
     violations.check_act(
         ctx,
         state,
         villager.id,
         "craft",
-        None if activity.target is None else state.buildings.get(activity.target),
+        place,
         primary,
         None if primary is None else recipe.outputs[primary],
         sink,
     )
+    taxes.collect(ctx, state, villager.id, "craft", place, recipe.outputs, sink)
 
 
 def _finish_research(

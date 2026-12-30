@@ -129,6 +129,8 @@ def test_every_existing_experiment_is_pinned_to_plan() -> None:
     for path in paths:
         if path.stem.endswith("intent") or "-intent-" in path.stem:
             continue
+        if path.stem.startswith("lean-village-tax"):  # the M3f tax twins copy the intent twins
+            continue
         assert load_experiment(path).agents.mind_mode == "plan", path.name
 
 

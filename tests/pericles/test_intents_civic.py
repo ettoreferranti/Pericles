@@ -48,6 +48,7 @@ def vocabulary_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(intents, "_with_call_refused", lambda view, villager, catalog: catalog)
     stocked = intents._stocked
     monkeypatch.setattr(intents, "_stocked", lambda catalog, view: stocked(catalog, None))
+    monkeypatch.setattr(intents, "_sites", lambda view, villager: ())
 
 
 HOURS = tuple(str(h) for h in range(1, 9))
@@ -92,6 +93,7 @@ CIVIC = catalog(
     offices=("office-1", "office-2"),
     candidates=("bram", "dora"),
     holders=("bram",),
+    store_kinds=("storehouse",),
 )
 
 
@@ -116,6 +118,27 @@ def test_every_civic_kind_has_exactly_these_fields() -> None:
             ("where", where, None, False),
             law_text,
             ("forbid", (*RULE_ACTIONS, NONE_VALUE), None, False),
+            ("mode", ("by_villagers", "on_detection", "certain"), None, False),
+            ("penalty", (*pen, NONE_VALUE), None, False),
+            ("penalty_item", (*items, NONE_VALUE), None, False),
+            ("penalty_qty", QTY, None, False),
+            ("beneficiary", ("victim", "village"), None, False),
+        ],
+        "propose_tax": [
+            ("where", where, None, False),
+            law_text,
+            ("source", ("gather", "craft"), None, False),
+            ("item", (*items, NONE_VALUE), None, False),
+            ("pct", ("5", "10", "20"), None, False),
+            ("beneficiary", ("village", "office"), None, False),
+            ("office", ("office-1", "office-2", NONE_VALUE), None, False),
+        ],
+        "propose_quota": [
+            ("where", where, None, False),
+            law_text,
+            ("item", items, None, False),
+            ("per_day", ("2", "5", "10"), None, False),
+            ("store", ("storehouse", NONE_VALUE), None, False),
             ("mode", ("by_villagers", "on_detection", "certain"), None, False),
             ("penalty", (*pen, NONE_VALUE), None, False),
             ("penalty_item", (*items, NONE_VALUE), None, False),

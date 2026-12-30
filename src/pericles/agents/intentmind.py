@@ -45,12 +45,14 @@ from pericles.agents.social import Social
 from pericles.agents.view import Decision, View
 from pericles.core.events import Event
 from pericles.core.intents import Wait
+from pericles.core.life import sleeping
 from pericles.core.state import Villager, WorldState
 from pericles.llm.config import LLMConfig
 from pericles.llm.types import Request
 
 ANY_STORE = "every store you may use"  # where an untargeted take or eat fetches from
 MODE = "intent"  # the `mode` of an intention mind's `mind_fallback`; plan mode's has none
+MEETING_CALL = "trigger:meeting_soon"  # the route's reason for a meeting call (router.route)
 RESTING = "resting"  # why the scorer decides a no-relief moment: the LLM is resting
 URGENT = "urgent"  # why a relief cuts an LLM intention short: a need newly at urgent_at
 NOTHING = "the intention gave nothing to do"
@@ -227,10 +229,13 @@ class IntentMind(PlanMind):
             due = view.tick - record.planned_tick >= replan
             routed = route(fired, record.involved, due, choice, unrelieved, config.router)
         if routed.by == LLM and view.tick < record.rest_until:
-            if not (routed.why.startswith(NO_RELIEF) and choice is not None):
+            if routed.why == MEETING_CALL and not sleeping(villager):
+                record.rest_until = view.tick  # a meeting call cuts the rest: the LLM is asked
+            elif not (routed.why.startswith(NO_RELIEF) and choice is not None):
                 self.asked.pop(villager.id, None)
                 return True  # no ask: a running intention goes on uninterrupted
-            routed = Route(SCORER, RESTING)  # the fallback is the scorer only
+            else:
+                routed = Route(SCORER, RESTING)  # the fallback is the scorer only
         if routed.by == LLM:
             if cuts:
                 record.interrupted = record.intent

@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from functools import partial
 
 from pericles.agents import rules
-from pericles.agents.config import RELIEFS, AgentConfig
+from pericles.agents.config import HOURS_PER_DAY, RELIEFS, AgentConfig
 from pericles.agents.expand_civic import CIVIC_RECIPES
 from pericles.agents.expand_job import (
     Job,
@@ -27,13 +27,13 @@ from pericles.agents.expand_job import (
 from pericles.agents.intents_base import CARRY_ON, Intent
 from pericles.agents.plan import Catalog, Plan, Step, check_plan
 from pericles.agents.view import View
-from pericles.core.buildings import remaining_cost
+from pericles.core.buildings import COMMUNAL, Building, remaining_cost
 from pericles.core.inventory import capacity_for, fits
 from pericles.core.life import MINUTES_PER_HOUR
 from pericles.core.penalties import BROKE_LAW
 from pericles.core.state import Villager
 
-__all__ = ["RECIPES", "Unexpandable", "expand", "house_need", "still_possible"]
+__all__ = ["RECIPES", "Unexpandable", "expand", "house_need", "project_sites", "still_possible"]
 
 NO_FOOD = "no food you may use within reach"
 RESTED = "you are rested"
@@ -52,12 +52,16 @@ CLAIM_WORDS = {
 }
 
 
-def _fetch(job: Job, needs: Mapping[str, int], *, whole: bool) -> list[Step] | Unexpandable:
+def _fetch(
+    job: Job, needs: Mapping[str, int], *, whole: bool, partial: bool = False
+) -> list[Step] | Unexpandable:
     """The steps that bring what `needs` lacks into the villager's hands: taken from the
     stores the villager may use when they hold enough, else gathered from a source in reach
     (as the executor gathers). With `whole`, all of it or nothing; else as much as fits and can
     be gathered (a build delivers what is carried and goes on later), unexpandable only when
-    it would bring nothing and none of it is in hand."""
+    it would bring nothing and none of it is in hand. With `partial`, a store that holds some
+    but not all of an item gives what it holds, and an item that can be neither taken nor
+    gathered is left out like one that cannot be gathered now."""
     view, villager = job.view, job.villager
     registry, limit = view.ctx.registry, view.ctx.config.carry_limit
     steps: list[Step] = []
@@ -73,16 +77,26 @@ def _fetch(job: Job, needs: Mapping[str, int], *, whole: bool) -> list[Step] | U
         stocked = sum(view.held(b).get(item, 0) for b in view.stores(villager))
         if stocked >= amount:
             steps.append(Step(action="take", target=item, qty=amount))
-        elif item in job.catalog.targets["gather"]:
-            problem = _gather_problem(job, item)
-            if problem is not None and whole:
-                return Unexpandable(problem)
-            if problem is not None:  # a build delivers what it can; this item waits
-                skipped = skipped or problem
-                continue
-            steps.append(Step(action="gather", target=item, qty=amount))
         else:
-            return Unexpandable(f"no {item} to take or gather")
+            took = partial and stocked > 0  # the stores give what they hold, the rest is gathered
+            if took:
+                steps.append(Step(action="take", target=item, qty=stocked))
+                added += registry.items[item].weight * stocked
+                amount -= stocked
+            if item in job.catalog.targets["gather"]:
+                problem = _gather_problem(job, item)
+                if problem is not None and whole:
+                    return Unexpandable(problem)
+                if problem is not None:  # a build delivers what it can; this item waits
+                    skipped = skipped or problem
+                    continue
+                steps.append(Step(action="gather", target=item, qty=amount))
+            elif partial:
+                if not took:
+                    skipped = skipped or f"no {item} to take or gather"
+                continue
+            else:
+                return Unexpandable(f"no {item} to take or gather")
         added += registry.items[item].weight * amount
     if skipped is not None and not steps and not any(villager.inventory.count(i) for i in needs):
         return Unexpandable(skipped)  # nothing to bring and nothing in hand
@@ -217,6 +231,39 @@ def _build_my_house(job: Job) -> Plan | Unexpandable:
     return job.plan(*fetched, Step(action="build", target=kind))
 
 
+def project_sites(view: View, villager: Villager) -> tuple[str, ...]:
+    """The village building sites `villager` may work on, by id: the unfinished communal ones
+    that the executor's `build` would join, which is the first site of each kind (by id) the
+    villager does not avoid, so a site is never named that the work would not reach."""
+    joined: dict[str, Building] = {}
+    for b in view.sites():
+        if not view.avoided(villager, b.id):
+            joined.setdefault(b.kind, b)
+    return tuple(b.id for b in joined.values() if b.ownership.kind == COMMUNAL)
+
+
+def _work_on_project(job: Job) -> Plan | Unexpandable:
+    """Bring what a village site still needs, from the villager's hands first, then the stores
+    they may use (and what can be gathered), and work on it for `project_work_hours`. The
+    executor's `build` finds the first site of the kind the villager does not avoid; the field
+    names that site so the menu is honest, and the step targets its kind."""
+    view, site_id = job.view, job.value("site")
+    if site_id not in project_sites(view, job.villager):
+        return Unexpandable(f"{site_id} is not a village building site you can work on")
+    site = view.state.buildings[site_id]
+    if site.kind not in job.catalog.targets["build"]:
+        return Unexpandable(f"you cannot build a {site.kind} now")
+    needs = remaining_cost(site, view.ctx.registry)
+    fetched = _fetch(job, needs, whole=False, partial=True)
+    if isinstance(fetched, Unexpandable):
+        return fetched
+    if needs and not fetched and not any(job.villager.inventory.count(i) for i in needs):
+        return Unexpandable(f"nothing the {site.kind} needs can be brought now")
+    return job.plan(
+        *fetched, Step(action="build", target=site.kind, hours=job.config.project_work_hours)
+    )
+
+
 def _house_cost(view: View, villager: Villager, kind: str) -> Mapping[str, int]:
     """What the house `villager` would build still needs: the first site of `kind` it does
     not avoid, else a new house's whole cost."""
@@ -301,6 +348,7 @@ RECIPES: Mapping[str, Callable[[Job], Plan | Unexpandable]] = {
     "go_home": _go_home,
     "work": _work,
     "build_my_house": _build_my_house,
+    "work_on_project": _work_on_project,
     "store": _store,
     CARRY_ON: _carry_on,
     "talk": partial(_one, "talk", "person"),
@@ -334,7 +382,9 @@ def expand(
         return Unexpandable(f"{intent.kind} needs {missing.args[0]}")
     if isinstance(found, Unexpandable):
         return found
-    problem = check_plan(found, catalog, config.max_plan_steps)
+    problem = check_plan(
+        found, catalog, config.max_plan_steps, max_build_hours=float(HOURS_PER_DAY)
+    )
     return found if problem is None else Unexpandable(problem)
 
 

@@ -130,7 +130,10 @@ def test_carry_on_only_when_allowed() -> None:
 def test_menu_covers_the_vocabulary_in_order() -> None:
     """AC1: a catalog with everything offers every kind, self kinds first."""
     menu = menu_of(FULL, carry_on=True)
-    assert kinds(menu) == [k for k in INTENT_KINDS if k not in CIVIC_KINDS]
+    # a village site is known from a view, which these tests have none of
+    assert kinds(menu) == [
+        k for k in INTENT_KINDS if k not in CIVIC_KINDS and k != "work_on_project"
+    ]
     assert {
         "eat", "sleep", "shelter", "go_home", "work", "build_my_house", "store", "carry_on"
     } == SELF_INTENTS  # fmt: skip

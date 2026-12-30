@@ -194,6 +194,7 @@ CONTRACT_KINDS = frozenset(
         "contract_ended",
     }
 )
+TAX_KINDS = frozenset({"tax_collected"})  # told by the daily tax line of `taxes.tax_lines` (M3f)
 INSTITUTION_KINDS = (
     MEETING_KINDS
     | LAW_KINDS
@@ -203,6 +204,7 @@ INSTITUTION_KINDS = (
     | ASSEMBLY_KINDS
     | OFFICE_KINDS
     | CONTRACT_KINDS
+    | TAX_KINDS
 )
 # M3e (REQ-EXP-009): an LLM `intent_chosen` and every `intent_failed` are told by `_single`; a
 # scorer's `intent_chosen` is routine, counted in the daily summary as `SCORED_KIND`. The kinds
